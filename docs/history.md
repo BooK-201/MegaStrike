@@ -316,6 +316,17 @@
 - 尚未实现：地图预设、随机选图、准备界面地图名称、墙/屏障碰撞层与 AI 地形查询。
 - 本轮只改文档与正式决策，没有新增或修改游戏代码。
 
+## 2026-12-16：实现地图预设、地形碰撞、Run 种子选图与 AI 地形寻路
+
+- 用户明确说“开始实现”后，按 D-040～D-042 落地地图与地形方案。
+- 新增 `MapPreset`、`MapTable` 与共享 `scenes/match/map_table.tres`、三张预设资源（标准球场、中央石墙、屏障走廊）；预设只配置内部墙/屏障格。
+- 新增 `MapTerrain`：运行时绘制并生成碰撞；墙在碰撞层 1 同时阻挡球员与球，屏障在碰撞层 4 只阻挡球；球碰撞掩码改为 9，保留墙/球门层 1。
+- 新增 `TerrainMap`：15×9 格地形查询；球员可走层只排除墙（AStarGrid2D 寻路），球可通层同时排除墙与屏障；`WorldView` 增加地形查询、下一路点与球路线检查，拦截预测加入内部墙/屏障近似反弹。
+- `Pitch.configure_map()` 接入当前预设与调试默认地图；`RunState` 增加独立地图随机流与 `roll_next_map_index()`；`flow` 每场准备前抽图，`match_prepare` 新增 `%MapLabel` 显示地图名称。
+- AI 踢球候选加入球路线过滤与绕圈兜底；门将方向限制按 D-039 保持取消。
+- 文档同步：`project_index.md`、`docs/match.md`、`docs/flow.md`、`docs/run.md`、`docs/game_framework.md`、`AGENTS.md`、`project_rules.md`。
+- 只读验证：`--import`、`pitch.tscn` 600 帧与 `game_flow.tscn` 60 帧 headless smoke，退出码均 0；仅有环境级证书库错误。未做弹窗试玩与视觉验收；地图选择/准备界面显示的实际点击流程与屏障碰撞手感仍待试玩确认。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

@@ -27,8 +27,8 @@
   - `core` 框架外壳：`World`/`UILayer` 挂载点、外壳显隐与退出。
   - `flow` 流程骨架：主界面 → 角色选择 → 比赛准备 → 比赛 → 结算 → 下一场准备（`scenes/flow/`）。
   - `flow` 角色选择：种子输入框（留空自动生成）、角色列表（只能选 Alex）、确认后进入比赛准备。
-  - `flow` 比赛准备：显示本轮随机种子与队伍（玩家 + 两名队友）。
-  - `run` 数据（部分）：`RunState` 持有随机种子与队伍，`UnitProfile` 保存个体快照；选角确认时由 `RunState` 生成玩家个体，再按种子随机抽取 2 名队友。
+  - `flow` 比赛准备：显示本轮随机种子、当前地图名称与队伍（玩家 + 两名队友）。
+  - `run` 数据（部分）：`RunState` 持有随机种子、队伍与独立地图随机流，`UnitProfile` 保存个体快照；选角确认时由 `RunState` 生成玩家个体，再按种子随机抽取 2 名队友；每场准备前由流程层用地图随机流抽取地图索引。
   - `match` 基础球场 `scenes/match/pitch.tscn`：纯黑墙 `TileMapLayer`、内部 15×9 格、以世界原点为中心、墙体碰撞与左右球门开口、居中的 `Camera2D`、`CanvasLayer` 计分板、左侧我方成员列表与屏幕中央开球倒计时、进球后回位、任一方先到 3 分时结束并发出 `match_finished`。
   - `match` 开球倒计时：每场开场与进球回位完成后，屏幕中央显示 3→2→1（`UILayer/Countdown`，白色大字加黑色描边）；倒计时结束前球与角色冻结、玩家不能移动；每档时长由 `Pitch.countdown_step` 控制。
   - `match` 开场镜头：仅每场开场倒计时期间，`Camera2D.zoom` 由 `Pitch.intro_zoom_start` 平滑过渡到正常取景（由远到近）；进球后的开球不触发。
@@ -41,6 +41,10 @@
   - `match` 左侧我方成员列表：`UILayer/TeamList` 自上而下显示玩家与准备阶段队友；每行左侧纯色方形头像占位，右侧上方名字、下方血条，随单位生命值刷新。
   - 角色模板库 `scenes/match/character_table.tres`：`CharacterTable` 持有 `CharacterTemplate` 行，记录角色 `id`/`name`/`tag` 与可调数值；已实现按 `id` 查表与校验，已被选角界面与敌方重生点引用。
   - 球门 `scenes/match/goal.tscn`：左右各一，1×5 格封闭矩形占位，生命值归零触发得分。
+  - `match` 地图预设：`MapPreset`（`scripts/match/map_preset.gd`）与 `MapTable`（`scripts/match/map_table.gd`）定义内部墙/屏障格子；共享 `scenes/match/map_table.tres` 与 `scenes/match/maps/` 下的 3 张预设（标准球场、中央石墙、屏障走廊）。预设共用球场尺寸、左右球门与六个重生点。
+  - `match` 地形层：`MapTerrain` 运行时按预设生成内部墙与屏障的可见形状和碰撞；墙在碰撞层 1 同时阻挡球员与球，屏障在碰撞层 4 只阻挡球；球碰撞掩码为 9。`Pitch.configure_map()` 接收当前预设，直接打开球场时使用调试默认地图。
+  - `match` 地图选图：每场进入准备阶段前，`flow` 通过 `RunState` 的独立地图随机流抽取地图；准备界面显示地图名称，开始比赛时把同一预设交给球场。
+  - `match` 地形寻路与踢球：`TerrainMap` 提供球员可走层与球可通层查询；AI 用 `AStarGrid2D` 绕墙寻路，踢球候选按球路线过滤，拦截预测按内部墙/屏障近似反弹。
 - 当前没有完整比赛状态机（`KICKOFF`/`PLAYING`/`GOAL`）与结算数据；结算界面只是流程占位。
 - 球员目前只有生命值接口、血条与成员列表显示，尚无扣血来源、生命值归零规则与球员离场机制。
 - 玩家已可直接操控；队友与敌方由重生点生成并由 AI 控制；球与球员按 D-030 不做实体碰撞，触球只靠攻击范围内的击打。
@@ -50,7 +54,7 @@
 - AI 踢球方向：进入攻击范围后按局面在射门、传球、边路空当（解围/推进）间评分选择；守门员不选择射门候选，但其传球/解围方向可直指对方球门（D-039），任何 AI 不选择直指本方球门的方向（D-038、D-039、`docs/match.md` 7.11）。
 - AI 调试：`Pitch.ai_debug_enabled` 默认关闭；运行中按 O 键切换，打开时在左下角显示职责、状态、主追球者与目标点。
 - AI 难度（P3，仅敌方）：`Pitch.ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale` 已接入；默认中性，我方 AI 队友不随难度变弱。
-- AI 当前仍缺：战术接入（P4）、难度曲线（与 Run 场次挂钩）与自动对战评估；球路预测按矩形场地近似，实际效果待试玩调参。
+- AI 当前仍缺：战术接入（P4）、难度曲线（与 Run 场次挂钩）与自动对战评估；球路预测按网格近似内部墙/屏障反弹，忽略球门击破与球门开口，实际效果待试玩调参。
 - 球场由 `flow` 在比赛阶段挂到 `Main.World`；球、双方球员、球门、计分板与成员列表随球场一起加载。
 - 主场景：`res://scenes/flow/game_flow.tscn`；由 `flow` 在运行时实例化 `scenes/core/main.tscn` 作为框架外壳。
 - 输入映射：玩家移动 `player_move_up/down/left/right`（WASD 与方向键）与击打 `player_strike`（鼠标左键）；核心外壳只用内置 `ui_cancel`（Esc）退出，外壳隐藏后 Esc 归玩法，当前流程未实现返回或退出。
@@ -84,7 +88,7 @@ E:\Godot\MegaStrike\
 │   │   ├── game_flow.tscn        # 流程入口（主场景）：实例化 core 与流程界面
 │   │   ├── main_menu.tscn        # 主界面：开始游戏
 │   │   ├── character_select.tscn # 角色选择：角色列表 + 随机种子输入 + 确认
-│   │   ├── match_prepare.tscn    # 比赛准备：种子/队伍摘要 + 开始比赛
+│   │   ├── match_prepare.tscn    # 比赛准备：种子/地图/队伍摘要 + 开始比赛
 │   │   └── match_result.tscn     # 结算：下一场
 │   └── match\
 │       ├── pitch.tscn            # 基础球场：墙/球门/球重生点/双方 3 个重生点/计分板/开球倒计时/结束判定
@@ -95,28 +99,37 @@ E:\Godot\MegaStrike\
 │       ├── unit.tscn             # 球员模板：圆形碰撞、八方向移动、攻击范围、击打踢球
 │       ├── unit_visual.tscn      # 球员圆形占位图案
 │       ├── character_table.tres  # 角色模板库：CharacterTable，行是具体角色
+│       ├── map_table.tres        # 地图预设表：MapTable
+│       ├── maps\                 # 地图预设资源
+│       │   ├── map_standard.tres # 标准球场
+│       │   ├── map_central_walls.tres # 中央石墙
+│       │   └── map_barrier_lanes.tres # 屏障走廊
 │       ├── team_member_row.tscn  # 成员列表行：头像占位 + 名字 + 血条
 │       └── player.tscn           # 玩家：继承 Unit，键鼠操控、朝鼠标击打
 ├── scripts\
 │   ├── core\main.gd              # 核心外壳脚本：挂载点与外壳开关
 │   ├── flow\
-│   │   ├── game_flow.gd          # 流程：界面切换、种子解析、Run 创建、比赛挂载与回收
+│   │   ├── game_flow.gd          # 流程：界面切换、种子解析、Run 创建、地图抽取、比赛挂载与回收
 │   │   ├── flow_screen.gd        # 流程界面通用脚本：按钮点击发出 advanced
 │   │   ├── character_select.gd   # 角色选择：填角色列表（只可选 Alex）、发出确认
-│   │   └── match_prepare.gd      # 比赛准备：显示种子与队伍摘要
+│   │   └── match_prepare.gd      # 比赛准备：显示种子、地图名与队伍摘要
 │   ├── run\
-│   │   ├── run_state.gd          # Run 数据：随机种子、队伍、种子随机流
+│   │   ├── run_state.gd          # Run 数据：随机种子、队伍、种子随机流与独立地图随机流
 │   │   └── unit_profile.gd       # 球员个体：从角色模板拷贝的数值快照
 │   └── match\
-│       ├── ai_controller.gd      # AI 控制器：门将/前锋职责、追球/接应/击打决策
+│       ├── ai_controller.gd      # AI 控制器：门将/前锋职责、追球/接应/击打与地形感知踢球方向
 │       ├── ai_intent.gd          # AI 意图：移动方向、是否击打、击打方向
 │       ├── team_ai.gd            # 队伍 AI：主追球者选择与保持
-│       ├── world_view.gd         # AI 只读世界快照与球路拦截预测
+│       ├── world_view.gd         # AI 只读世界快照、地形直线/寻路查询与球路拦截预测
+│       ├── map_preset.gd         # 地图预设资源：id、名称、内部墙/屏障格
+│       ├── map_table.gd          # 地图预设表：按 id 查预设
+│       ├── map_terrain.gd        # 运行时地形节点：绘制墙/屏障并生成各自碰撞层
+│       ├── terrain_map.gd        # 地形查询层：格子阻挡、球员寻路、球路直线检查
 │       ├── ball.gd               # 球物理与 redirect()/respawn()、球门命中通知、半径查询
 │       ├── ball_spawn.gd         # 球重生点：运行时生成球并绑定重生位置
 │       ├── ball_visual.gd        # 生成圆形多边形图案
 │       ├── goal.gd               # 球门生命值、hit/depleted 信号与破门期碰撞开关
-│       ├── pitch.gd              # 比分、球门命中编排、开球倒计时、进球慢动作与镜头反馈、成员列表接入、AI 装配与生命周期
+│       ├── pitch.gd              # 比分、球门命中编排、地形装配、开球倒计时、进球慢动作与镜头反馈、成员列表接入、AI 装配与生命周期
 │       ├── team_hud.gd           # 左侧我方成员列表：按单位生成成员行并绑定
 │       ├── team_member_row.gd    # 成员行：头像、名字、血条与单位生命值信号绑定
 │       ├── unit.gd               # 球员模板：移动、攻击力、攻击范围（含绘制）、击打冷却、生命值与头顶血条
@@ -179,7 +192,7 @@ E:\Godot\MegaStrike\
 | core | `scenes/core/main.tscn` | [docs/core.md](docs/core.md) | 框架外壳：World/UILayer 挂载点、外壳显隐与退出 |
 | flow | `scenes/flow/game_flow.tscn`（主场景） | [docs/flow.md](docs/flow.md) | 流程骨架：主界面 → 选角（种子 + Alex）→ 准备（显示种子与队伍）→ 比赛 → 结算 → 下一场准备 |
 | run（部分） | `scripts/run/run_state.gd` | [docs/run.md](docs/run.md) | Run 数据（数据部分）：随机种子、队伍、`UnitProfile` 个体；金币/战术/战绩/结算未实现 |
-| match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 基础球场 + 球门 + 球重生点（运行时生成球） + 双方重生点（玩家、准备阶段队友、随机敌方） + 球员模板（生命值与头顶血条） + 角色模板库 + 计分板与我方成员列表 + 开球倒计时与进球演出 + 基础 AI（门将/前锋职责、主追球者、预测追球、按局面选踢球方向、接应/门将、敌方难度参数） + 先到 3 分结束；无完整比赛状态 |
+| match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 基础球场 + 球门 + 球重生点（运行时生成球） + 双方重生点（玩家、准备阶段队友、随机敌方） + 球员模板（生命值与头顶血条） + 角色模板库 + 地图预设与墙/屏障地形 + 计分板与我方成员列表 + 开球倒计时与进球演出 + 基础 AI（门将/前锋职责、主追球者、预测追球、按局面选踢球方向、接应/门将、地形寻路、敌方难度参数） + 先到 3 分结束；无完整比赛状态 |
 
 ## 6. 设计态模块（未建，勿当现状）
 
