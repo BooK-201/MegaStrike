@@ -58,6 +58,12 @@ extends Node2D
 @export var ai_keeper_advance_limit: float = 48.0
 ## 接应球员随球前压/回收的最大位移，单位：像素。
 @export var ai_support_advance: float = 80.0
+## 射门判定的最大球到对方球门距离，单位：像素。
+@export var ai_shot_range: float = 220.0
+## 传球判定的最大球到队友距离，单位：像素。
+@export var ai_pass_range: float = 260.0
+## 判定踢球线路通畅所需的最小对手间距，单位：像素。
+@export var ai_kick_lane_clearance: float = 48.0
 ## 球路预测的时间范围，单位：秒。
 @export var ai_prediction_horizon: float = 1.5
 ## 球路预测的采样步长，单位：秒。
@@ -218,6 +224,9 @@ func _setup_ai_teams() -> void:
 		controller.keeper_lane_limit = ai_keeper_lane_limit
 		controller.keeper_advance_limit = ai_keeper_advance_limit
 		controller.support_advance = ai_support_advance
+		controller.shot_range = maxf(ai_shot_range, 0.0)
+		controller.pass_range = maxf(ai_pass_range, 0.0)
+		controller.kick_lane_clearance = maxf(ai_kick_lane_clearance, 0.001)
 		if controller.team == AiController.Team.ENEMY:
 			controller.prediction_error = clampf(ai_enemy_prediction_error, 0.0, 1.0)
 			controller.aim_error_radians = maxf(ai_enemy_aim_error_radians, 0.0)
