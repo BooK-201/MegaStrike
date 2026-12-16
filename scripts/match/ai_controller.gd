@@ -12,8 +12,6 @@ enum KickKind { SHOT, PASS, SPACE }
 const STOP_DISTANCE := 2.0
 ## 目标点离场地内框的最小边距，避免把单位指挥进墙体。
 const EDGE_MARGIN := 12.0
-## 球门开口高度占场地内部高度的比例（5 格 / 9 格），用于判断踢球射线是否会进入球门。
-const GOAL_MOUTH_HALF_HEIGHT_RATIO := 5.0 / 18.0
 
 ## 所属单位；由 Pitch 在生成单位时注入。
 var unit: Unit
@@ -290,7 +288,7 @@ func _aims_at_goal(world: WorldView, target: Vector2, goal_position: Vector2) ->
 	var scale := (goal_position.x - world.ball_position.x) / direction.x
 	if scale <= 0.0:
 		return false
-	var mouth_half_height := world.field_bounds.size.y * GOAL_MOUTH_HALF_HEIGHT_RATIO
+	var mouth_half_height := MapPreset.CELL_SIZE * MapPreset.GOAL_OPENING_CELLS * 0.5
 	var y_at_goal := world.ball_position.y + direction.y * scale
 	return absf(y_at_goal) <= mouth_half_height
 

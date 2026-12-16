@@ -40,8 +40,8 @@ extends Node2D
 ## 敌方单位的占位颜色，用于和队友区分。
 @export var enemy_color: Color = Color(1, 0.35, 0.35, 1)
 
-## 球场内部可活动矩形（世界坐标，不含墙体）；AI 用它约束目标点与模拟球路。
-@export var field_bounds: Rect2 = Rect2(-240, -144, 480, 288)
+## 当前地图的球场内部可活动矩形（世界坐标，不含墙体）；由地图预设尺寸在运行时计算。
+var field_bounds := Rect2(-240, -144, 480, 288)
 
 @export_group("AI")
 ## 是否启用 AI；关闭后 AI 单位保持静止。
@@ -87,7 +87,14 @@ const UNIT_SCENE: PackedScene = preload("res://scenes/match/unit.tscn")
 
 ## 地图预设表；直接打开球场调试时用其中一张作为默认地图。
 const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
-const FALLBACK_MAP_ID: StringName = &"barrier_lanes"
+const FALLBACK_MAP_ID: StringName = &"wide_court"
+
+## 球门中心相对球场内侧边缘的外移距离：一格外墙 + 半个球门宽度。
+const GOAL_OUTSET := MapPreset.CELL_SIZE + 16.0
+## 我方门将/前锋槽位相对场地半宽、半高的比例；敌方左右镜像。
+const KEEPER_SPAWN_X_FRACTION := 0.8
+const FORWARD_SPAWN_X_FRACTION := 4.0 / 15.0
+const FORWARD_SPAWN_Y_FRACTION := 2.0 / 3.0
 
 ## 开球倒计时的起始数字，按 3 → 2 → 1 递减。
 const COUNTDOWN_START := 3
@@ -394,11 +401,19 @@ func configure_map(map_preset: MapPreset) -> void:
 	_map_preset = map_preset
 
 
-## 根据当前地图预设构建内部墙/屏障的可见节点与地形查询层。
+## 根据当前地图预设构建外围墙/内部墙/屏障、场地尺寸、球门与重生点。
 func _setup_map_terrain() -> void:
 	var selected_map := _map_preset
 	if selected_map == null and MAP_TABLE != null:
 		selected_map = MAP_TABLE.get_by_id(FALLBACK_MAP_ID)
+
+	if selected_map != null:
+		var grid_size := Vector2i(maxi(selected_map.width_cells, 1), maxi(selected_map.height_cells, 1))
+		var field_size := Vector2(grid_size) * MapPreset.CELL_SIZE
+		field_bounds = Rect2(-field_size * 0.5, field_size)
+
+	_clear_legacy_walls()
+	_apply_map_geometry()
 
 	_map_terrain = MapTerrain.new()
 	_map_terrain.name = "MapTerrain"
@@ -407,6 +422,36 @@ func _setup_map_terrain() -> void:
 	add_child(_map_terrain)
 
 	_terrain_map = TerrainMap.new(selected_map, field_bounds)
+
+
+## 旧场景里的 15×9 外墙 TileMapLayer 已由 MapTerrain 按当前地图尺寸重建，清掉旧格子避免残留碰撞。
+func _clear_legacy_walls() -> void:
+	var legacy_walls := get_node_or_null("Walls") as TileMapLayer
+	if legacy_walls == null:
+		return
+	for cell in legacy_walls.get_used_cells():
+		legacy_walls.erase_cell(cell)
+	legacy_walls.visible = false
+
+
+## 球门、球重生点与双方重生点跟随当前场地尺寸与中心位置。
+func _apply_map_geometry() -> void:
+	var half_width := field_bounds.size.x * 0.5
+	var half_height := field_bounds.size.y * 0.5
+
+	left_goal.position = Vector2(field_bounds.position.x - GOAL_OUTSET, 0.0)
+	right_goal.position = Vector2(field_bounds.end.x + GOAL_OUTSET, 0.0)
+	ball_spawn.position = field_bounds.position + field_bounds.size * 0.5
+
+	own_goal_spawn.position = Vector2(-half_width * KEEPER_SPAWN_X_FRACTION, 0.0)
+	enemy_goal_spawn.position = Vector2(half_width * KEEPER_SPAWN_X_FRACTION, 0.0)
+
+	var forward_x := half_width * FORWARD_SPAWN_X_FRACTION
+	var forward_y := half_height * FORWARD_SPAWN_Y_FRACTION
+	own_forward_top_spawn.position = Vector2(-forward_x, -forward_y)
+	own_forward_bottom_spawn.position = Vector2(-forward_x, forward_y)
+	enemy_forward_top_spawn.position = Vector2(forward_x, -forward_y)
+	enemy_forward_bottom_spawn.position = Vector2(forward_x, forward_y)
 
 
 ## 按重生点生成双方：中间重生点生成玩家本人，上/下前场生成准备阶段的队友，敌方镜像且随机。

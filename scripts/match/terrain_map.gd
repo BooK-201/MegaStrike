@@ -9,7 +9,8 @@ extends RefCounted
 ## AStarGrid2D 只用于球员寻路。
 
 var field_bounds := Rect2(-240, -144, 480, 288)
-var cell_size := 32.0
+var cell_size := MapPreset.CELL_SIZE
+var grid_size := Vector2i(15, 9)
 var walls := {}
 var barriers := {}
 
@@ -18,15 +19,15 @@ var _astar := AStarGrid2D.new()
 
 func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)) -> void:
 	field_bounds = bounds
-	cell_size = field_bounds.size.x / float(MapPreset.GRID_SIZE.x)
-
 	if preset != null:
+		grid_size = Vector2i(maxi(preset.width_cells, 1), maxi(preset.height_cells, 1))
 		for cell in preset.wall_cells:
 			walls[cell] = true
 		for cell in preset.barrier_cells:
 			barriers[cell] = true
 
-	_astar.region = Rect2i(0, 0, MapPreset.GRID_SIZE.x, MapPreset.GRID_SIZE.y)
+	cell_size = field_bounds.size.x / float(grid_size.x)
+	_astar.region = Rect2i(0, 0, grid_size.x, grid_size.y)
 	_astar.cell_size = Vector2.ONE
 	_astar.offset = Vector2.ZERO
 	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
@@ -37,16 +38,16 @@ func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)
 			_astar.set_point_solid(cell, true)
 
 
-## 格子是否在 15×9 内部网格内。
+## 格子是否在当前地图的内部网格内。
 func is_inside(cell: Vector2i) -> bool:
-	return cell.x >= 0 and cell.y >= 0 and cell.x < MapPreset.GRID_SIZE.x and cell.y < MapPreset.GRID_SIZE.y
+	return cell.x >= 0 and cell.y >= 0 and cell.x < grid_size.x and cell.y < grid_size.y
 
 
 ## 世界坐标所在的格子；场地外的点会夹到边缘格。
 func world_to_cell(position: Vector2) -> Vector2i:
 	var local := position - field_bounds.position
 	var cell := Vector2i(int(floor(local.x / cell_size)), int(floor(local.y / cell_size)))
-	return Vector2i(clampi(cell.x, 0, MapPreset.GRID_SIZE.x - 1), clampi(cell.y, 0, MapPreset.GRID_SIZE.y - 1))
+	return Vector2i(clampi(cell.x, 0, grid_size.x - 1), clampi(cell.y, 0, grid_size.y - 1))
 
 
 ## 格子中心的世界坐标。
@@ -131,8 +132,8 @@ func _is_point_in_grid(point: Vector2) -> bool:
 func _nearest_walkable(cell: Vector2i) -> Vector2i:
 	var best := cell
 	var best_distance := INF
-	for y in range(MapPreset.GRID_SIZE.y):
-		for x in range(MapPreset.GRID_SIZE.x):
+	for y in range(grid_size.y):
+		for x in range(grid_size.x):
 			var candidate := Vector2i(x, y)
 			if walls.has(candidate):
 				continue

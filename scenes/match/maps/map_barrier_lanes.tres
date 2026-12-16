@@ -6,5 +6,7 @@
 script = ExtResource("1_preset")
 id = &"barrier_lanes"
 display_name = "屏障走廊"
+width_cells = 15
+height_cells = 9
 wall_cells = Array[Vector2i]([Vector2i(3, 2), Vector2i(3, 6), Vector2i(11, 2), Vector2i(11, 6)])
 barrier_cells = Array[Vector2i]([Vector2i(7, 1), Vector2i(7, 2), Vector2i(7, 3), Vector2i(7, 5), Vector2i(7, 6), Vector2i(7, 7)])

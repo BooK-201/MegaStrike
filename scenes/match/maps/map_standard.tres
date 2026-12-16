@@ -6,5 +6,7 @@
 script = ExtResource("1_preset")
 id = &"standard"
 display_name = "标准球场"
+width_cells = 15
+height_cells = 9
 wall_cells = Array[Vector2i]([])
 barrier_cells = Array[Vector2i]([])

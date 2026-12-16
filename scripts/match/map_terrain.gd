@@ -1,8 +1,8 @@
 class_name MapTerrain
 extends Node2D
 
-## 根据地图预设构建内部墙与屏障的视觉和碰撞。
-## 墙在碰撞层 1（与外墙相同），同时阻挡球员与球；
+## 根据地图预设构建外围墙、内部墙与屏障的视觉和碰撞。
+## 墙在碰撞层 1（与旧外墙相同），同时阻挡球员与球；
 ## 屏障在碰撞层 4（掩码值 8），只被球的掩码包含，不阻挡球员。
 
 const WALL_COLOR := Color(0, 0, 0, 1)
@@ -21,11 +21,11 @@ func _ready() -> void:
 
 
 func _draw() -> void:
+	for cell in _wall_cells():
+		draw_rect(_cell_rect(cell), WALL_COLOR)
+
 	if map_preset == null:
 		return
-
-	for cell in map_preset.wall_cells:
-		draw_rect(_cell_rect(cell), WALL_COLOR)
 
 	for cell in map_preset.barrier_cells:
 		var rect := _cell_rect(cell)
@@ -34,24 +34,20 @@ func _draw() -> void:
 
 
 func _build_collision() -> void:
-	if map_preset == null:
-		return
-	if map_preset.wall_cells.is_empty() and map_preset.barrier_cells.is_empty():
-		return
-
-	var cell_width := field_bounds.size.x / float(MapPreset.GRID_SIZE.x)
+	var cell_width := _cell_width()
 	var cell_shape := RectangleShape2D.new()
 	cell_shape.size = Vector2(cell_width, cell_width)
 
-	if not map_preset.wall_cells.is_empty():
+	var wall_cells := _wall_cells()
+	if not wall_cells.is_empty():
 		var wall_body := StaticBody2D.new()
 		wall_body.name = "WallColliders"
 		wall_body.collision_layer = WALL_LAYER
 		wall_body.collision_mask = 0
 		add_child(wall_body)
-		_add_cell_shapes(wall_body, map_preset.wall_cells, cell_shape, cell_width)
+		_add_cell_shapes(wall_body, wall_cells, cell_shape, cell_width)
 
-	if not map_preset.barrier_cells.is_empty():
+	if map_preset != null and not map_preset.barrier_cells.is_empty():
 		var barrier_body := StaticBody2D.new()
 		barrier_body.name = "BarrierColliders"
 		barrier_body.collision_layer = BARRIER_LAYER
@@ -68,7 +64,40 @@ func _add_cell_shapes(body: StaticBody2D, cells: Array[Vector2i], shape: Shape2D
 		body.add_child(collision)
 
 
+## 外围墙环与内部墙格（外围墙的格子坐标以内部网格为基准，向外多出一圈）。
+func _wall_cells() -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	var size := _grid_size()
+	var opening_start := maxi((size.y - MapPreset.GOAL_OPENING_CELLS) / 2, 0)
+	var opening_end := opening_start + MapPreset.GOAL_OPENING_CELLS
+
+	for x in range(-1, size.x + 1):
+		cells.append(Vector2i(x, -1))
+		cells.append(Vector2i(x, size.y))
+
+	for y in range(0, size.y):
+		if y >= opening_start and y < opening_end:
+			continue
+		cells.append(Vector2i(-1, y))
+		cells.append(Vector2i(size.x, y))
+
+	if map_preset != null:
+		for cell in map_preset.wall_cells:
+			cells.append(cell)
+	return cells
+
+
+func _grid_size() -> Vector2i:
+	if map_preset == null:
+		return Vector2i(15, 9)
+	return Vector2i(maxi(map_preset.width_cells, 1), maxi(map_preset.height_cells, 1))
+
+
+func _cell_width() -> float:
+	return field_bounds.size.x / float(_grid_size().x)
+
+
 func _cell_rect(cell: Vector2i) -> Rect2:
-	var cell_width := field_bounds.size.x / float(MapPreset.GRID_SIZE.x)
+	var cell_width := _cell_width()
 	var origin := field_bounds.position + Vector2(cell) * cell_width
 	return Rect2(origin, Vector2(cell_width, cell_width))

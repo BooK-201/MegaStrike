@@ -28,9 +28,6 @@ var units: Array[UnitSnapshot] = []
 ## 当前地图的只读地形查询层；没有地形时相关查询退化为空场地。
 var terrain: TerrainMap
 
-## 球门开口高度占场地内部高度的比例（5 格 / 9 格），用于判断球路是否从球门开口出界。
-const GOAL_MOUTH_HALF_HEIGHT_RATIO := 5.0 / 18.0
-
 ## 球路预测的时间范围与采样步长，由 Pitch 的可调参数传入。
 var prediction_horizon := 1.5
 var prediction_step := 0.05
@@ -102,7 +99,7 @@ func _ball_goal_exit_clear(from: Vector2, to: Vector2, side_x: float) -> bool:
 		return false
 
 	var y_at_edge := from.y + (to.y - from.y) * scale
-	var mouth_half_height := field_bounds.size.y * GOAL_MOUTH_HALF_HEIGHT_RATIO - ball_radius
+	var mouth_half_height := MapPreset.CELL_SIZE * MapPreset.GOAL_OPENING_CELLS * 0.5 - ball_radius
 	return absf(y_at_edge) <= mouth_half_height
 
 

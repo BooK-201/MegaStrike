@@ -6,5 +6,7 @@
 script = ExtResource("1_preset")
 id = &"central_walls"
 display_name = "中央石墙"
+width_cells = 15
+height_cells = 9
 wall_cells = Array[Vector2i]([Vector2i(6, 3), Vector2i(7, 3), Vector2i(8, 3), Vector2i(6, 5), Vector2i(7, 5), Vector2i(8, 5)])
 barrier_cells = Array[Vector2i]([])
