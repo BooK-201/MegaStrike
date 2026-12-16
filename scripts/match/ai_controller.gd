@@ -59,11 +59,25 @@ func update(world: WorldView, _delta: float) -> void:
 		return
 	target_position = self_state.position
 
-	if role == Role.FORWARD and is_primary_chaser:
+	if role == Role.GOALKEEPER:
+		_update_goalkeeper(world, self_state)
+	elif is_primary_chaser:
 		_update_chaser(world, self_state)
-		_strike_if_possible(world, self_state)
 	else:
-		debug_state = "待机"
+		_update_support(world, self_state)
+
+	_strike_if_possible(world, self_state)
+
+
+## 门将：在球门附近横向跟球，并按可调上限适度向场内出击。
+func _update_goalkeeper(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var attack_sign := _attack_sign()
+	var lane_y := clampf(world.ball_position.y, -keeper_lane_limit, keeper_lane_limit)
+	var toward_field := (world.ball_position.x - home_position.x) * attack_sign
+	var advance := clampf(toward_field, 0.0, keeper_advance_limit)
+	var target := Vector2(home_position.x + attack_sign * advance, lane_y)
+	debug_state = "出击" if advance > 0.0 else "守位"
+	_set_move_target(world, self_state, target, 0.7)
 
 
 ## 主追球者：按球路预测选拦截点并移动，进入攻击范围后射向对方球门。
@@ -72,6 +86,21 @@ func _update_chaser(world: WorldView, self_state: WorldView.UnitSnapshot) -> voi
 	var target := world.find_intercept_position(self_state.position, self_state.move_speed, reach)
 	debug_state = "追球"
 	_set_move_target(world, self_state, target, 0.35)
+
+
+## 非主追球者前锋：保持自己的边路，随球的前压/回收适度移动接应。
+func _update_support(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var attack_sign := _attack_sign()
+	var half_width := maxf(world.field_bounds.size.x * 0.5, 1.0)
+	var push := clampf(world.ball_position.x * attack_sign / half_width, -1.0, 1.0)
+	var target := home_position + Vector2(attack_sign * support_advance * push, 0.0)
+	debug_state = "接应"
+	_set_move_target(world, self_state, target, 0.8)
+
+
+## 我方进攻方向为右（+1），敌方为左（-1）。
+func _attack_sign() -> float:
+	return 1.0 if team == Team.OWN else -1.0
 
 
 ## 设置移动目标：把目标约束到场地内，叠加队友/对手避让后输出意图。
