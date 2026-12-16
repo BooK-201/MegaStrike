@@ -39,6 +39,13 @@ var separation_distance := 36.0
 var keeper_lane_limit := 72.0
 var keeper_advance_limit := 48.0
 var support_advance := 80.0
+## 预测球速时按比例低估的幅度；0 表示完全准确。
+var prediction_error := 0.0
+## 瞄准方向上的摆动幅度，单位：弧度；0 表示无误差。
+var aim_error_radians := 0.0
+
+## 瞄准误差的确定性摆动频率；不引入随机数，保证同一参数下可复现。
+const AIM_ERROR_FREQUENCY := 2.3
 
 
 ## 重新开球/冻结时清空控制状态，单位由 Pitch 复位。
@@ -83,7 +90,8 @@ func _update_goalkeeper(world: WorldView, self_state: WorldView.UnitSnapshot) ->
 ## 主追球者：按球路预测选拦截点并移动，进入攻击范围后射向对方球门。
 func _update_chaser(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var reach := self_state.attack_radius + world.ball_radius
-	var target := world.find_intercept_position(self_state.position, self_state.move_speed, reach)
+	var velocity_scale := clampf(1.0 - prediction_error, 0.0, 1.0)
+	var target := world.find_intercept_position(self_state.position, self_state.move_speed, reach, velocity_scale)
 	debug_state = "追球"
 	_set_move_target(world, self_state, target, 0.35)
 
@@ -147,5 +155,15 @@ func _strike_if_possible(world: WorldView, self_state: WorldView.UnitSnapshot) -
 		return
 
 	intent.strike = true
-	intent.strike_direction = aim.normalized()
+	intent.strike_direction = _apply_aim_error(world, aim.normalized())
 	debug_state = "击球"
+
+
+## 按确定性摆动给射击方向叠加瞄准误差；aim_error_radians 为 0 时原样返回。
+func _apply_aim_error(world: WorldView, direction: Vector2) -> Vector2:
+	if aim_error_radians <= 0.0:
+		return direction
+
+	var phase := home_position.x * 0.031 + home_position.y * 0.017 + float(team) * 1.3 + float(role) * 0.9
+	var error_angle := sin(world.elapsed_time * AIM_ERROR_FREQUENCY + phase) * aim_error_radians
+	return direction.rotated(error_angle)

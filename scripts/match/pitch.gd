@@ -62,8 +62,16 @@ extends Node2D
 @export var ai_prediction_horizon: float = 1.5
 ## 球路预测的采样步长，单位：秒。
 @export var ai_prediction_step: float = 0.05
-## 是否显示 AI 调试信息；默认关闭，不属于正式界面设计。
+## 是否显示 AI 调试信息；默认关闭，不属于正式界面设计；运行中按 O 键切换。
 @export var ai_debug_enabled: bool = false
+## 敌方 AI 的决策刷新间隔，单位：秒；0 表示每帧更新。
+@export var ai_enemy_reaction_time: float = 0.0
+## 敌方 AI 预测球速时的低估比例；0 表示完全准确，越大越低估球速。
+@export var ai_enemy_prediction_error: float = 0.0
+## 敌方 AI 射击方向的摆动误差幅度，单位：弧度；0 表示无误差。
+@export var ai_enemy_aim_error_radians: float = 0.0
+## 敌方单位生成时对移动速度与攻击力的缩放；1 表示按模板原值。
+@export var ai_enemy_stat_scale: float = 1.0
 
 ## 任一方先到 score_to_win 分时发出；由外部流程切换到结算。
 signal match_finished
@@ -124,8 +132,10 @@ var _ai_controllers: Array[AiController] = []
 ## 双方队伍级 AI；只管理各自队伍的 AI 控制器，不接管玩家。
 var _own_team_ai: TeamAI
 var _enemy_team_ai: TeamAI
-## AI 调试文本；仅 ai_debug_enabled 为 true 时创建。
+## AI 调试文本；仅 ai_debug_enabled 为 true 时显示。
 var _ai_debug_label: Label
+## AI 活动累计时间，供瞄准误差做确定性摆动。
+var _ai_clock := 0.0
 
 
 func _ready() -> void:
@@ -162,6 +172,7 @@ func _physics_process(delta: float) -> void:
 		_update_ai_debug()
 		return
 
+	_ai_clock += delta
 	var view := _build_world_view()
 	if _own_team_ai != null:
 		_own_team_ai.update(view, delta)
@@ -199,12 +210,17 @@ func _setup_ai_teams() -> void:
 	_enemy_team_ai.chaser_hold_time = ai_chaser_hold_time
 	_own_team_ai.chaser_switch_margin = ai_chaser_switch_margin
 	_enemy_team_ai.chaser_switch_margin = ai_chaser_switch_margin
+	_own_team_ai.reaction_time = 0.0
+	_enemy_team_ai.reaction_time = maxf(ai_enemy_reaction_time, 0.0)
 
 	for controller in _ai_controllers:
 		controller.separation_distance = ai_separation_distance
 		controller.keeper_lane_limit = ai_keeper_lane_limit
 		controller.keeper_advance_limit = ai_keeper_advance_limit
 		controller.support_advance = ai_support_advance
+		if controller.team == AiController.Team.ENEMY:
+			controller.prediction_error = clampf(ai_enemy_prediction_error, 0.0, 1.0)
+			controller.aim_error_radians = maxf(ai_enemy_aim_error_radians, 0.0)
 
 
 ## 构建本帧只读世界快照；AI 不直接读取节点内部状态。
@@ -219,6 +235,7 @@ func _build_world_view() -> WorldView:
 	view.right_goal_position = right_goal.global_position
 	view.prediction_horizon = maxf(ai_prediction_horizon, 0.0)
 	view.prediction_step = maxf(ai_prediction_step, 0.001)
+	view.elapsed_time = _ai_clock
 
 	for unit in _units:
 		var snapshot := WorldView.UnitSnapshot.new()
@@ -242,6 +259,8 @@ func _apply_ai_intents() -> void:
 		controller.unit.move_in_direction(controller.intent.move_direction)
 		if controller.intent.strike:
 			controller.unit.try_strike(controller.intent.strike_direction)
+			# 反应间隔内重复使用同一意图时，不重复尝试击打。
+			controller.intent.strike = false
 
 
 ## 冻结或重新开球时清空 AI 控制器与队伍选择状态。
@@ -254,33 +273,52 @@ func _reset_ai_state() -> void:
 		_enemy_team_ai.reset_selection()
 
 
-## 按开关创建 AI 调试文本；不改变正式 HUD 的节点与布局。
-func _setup_ai_debug() -> void:
-	if not ai_debug_enabled:
+## 运行中按 O 切换 AI 调试显示；不新增输入映射，不改变正式 HUD 布局。
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var key_event := event as InputEventKey
+	if not key_event.pressed or key_event.echo:
+		return
+	if key_event.physical_keycode != KEY_O and key_event.keycode != KEY_O:
 		return
 
-	_ai_debug_label = Label.new()
-	_ai_debug_label.name = "AiDebug"
-	_ai_debug_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ai_debug_label.anchor_top = 1.0
-	_ai_debug_label.anchor_bottom = 1.0
-	_ai_debug_label.offset_left = 16.0
-	_ai_debug_label.offset_top = -170.0
-	_ai_debug_label.offset_right = 560.0
-	_ai_debug_label.offset_bottom = -16.0
-	_ai_debug_label.add_theme_font_size_override("font_size", 12)
-	_ai_debug_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 1.0))
-	_ai_debug_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_ai_debug_label.add_theme_constant_override("outline_size", 4)
+	ai_debug_enabled = not ai_debug_enabled
+	_setup_ai_debug()
+	_update_ai_debug()
+	get_viewport().set_input_as_handled()
 
-	var ui_layer := get_node_or_null("UILayer")
-	if ui_layer != null:
-		ui_layer.add_child(_ai_debug_label)
+
+## 创建并显示/隐藏 AI 调试文本；不改变正式 HUD 的节点与布局。
+func _setup_ai_debug() -> void:
+	if _ai_debug_label == null:
+		if not ai_debug_enabled:
+			return
+
+		_ai_debug_label = Label.new()
+		_ai_debug_label.name = "AiDebug"
+		_ai_debug_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_ai_debug_label.anchor_top = 1.0
+		_ai_debug_label.anchor_bottom = 1.0
+		_ai_debug_label.offset_left = 16.0
+		_ai_debug_label.offset_top = -170.0
+		_ai_debug_label.offset_right = 560.0
+		_ai_debug_label.offset_bottom = -16.0
+		_ai_debug_label.add_theme_font_size_override("font_size", 12)
+		_ai_debug_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 1.0))
+		_ai_debug_label.add_theme_color_override("font_outline_color", Color.BLACK)
+		_ai_debug_label.add_theme_constant_override("outline_size", 4)
+
+		var ui_layer := get_node_or_null("UILayer")
+		if ui_layer != null:
+			ui_layer.add_child(_ai_debug_label)
+
+	_ai_debug_label.visible = ai_debug_enabled
 
 
 ## 刷新调试文本：列出每个 AI 单位的职责、状态、主追球者标记和当前目标点。
 func _update_ai_debug() -> void:
-	if _ai_debug_label == null:
+	if _ai_debug_label == null or not _ai_debug_label.visible:
 		return
 
 	var lines := PackedStringArray()
@@ -392,7 +430,11 @@ func _spawn_enemies(spawns: Array[Marker2D]) -> void:
 			return
 
 		# 敌方不在 Run 队伍里，只借用个体快照把模板数值拷到单位上。
-		_apply_profile(unit, UnitProfile.from_template(template, false))
+		var profile := UnitProfile.from_template(template, false)
+		var stat_scale := maxf(ai_enemy_stat_scale, 0.0)
+		profile.move_speed *= stat_scale
+		profile.attack_power *= stat_scale
+		_apply_profile(unit, profile)
 		_register_unit(unit, spawn)
 		_tint(unit, enemy_color)
 

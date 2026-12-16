@@ -29,6 +29,9 @@ var units: Array[UnitSnapshot] = []
 var prediction_horizon := 1.5
 var prediction_step := 0.05
 
+## 本场已进行的 AI 活动时间；用于确定性摆动，不引入随机数。
+var elapsed_time := 0.0
+
 
 ## 查找某个单位在本帧快照中的状态；不在快照中时返回 null。
 func find_unit(unit: Unit) -> UnitSnapshot:
@@ -51,9 +54,9 @@ func clamp_to_field(position: Vector2, margin: float = 0.0) -> Vector2:
 ## 估算单位按恒定速度去拦截球时，最早能抵达的球位置。
 ## 球路按当前速度与固定减速模拟，并在场地矩形内沿墙反弹；
 ## 只用于 AI 选目标，不预测球门击破与球门开口，实际运动仍由物理决定。
-func find_intercept_position(unit_position: Vector2, move_speed: float, reach: float) -> Vector2:
+func find_intercept_position(unit_position: Vector2, move_speed: float, reach: float, velocity_scale: float = 1.0) -> Vector2:
 	var position := ball_position
-	var velocity := ball_velocity
+	var velocity := ball_velocity * velocity_scale
 	var elapsed := 0.0
 	var bounds := field_bounds.grow(-ball_radius)
 

@@ -7,27 +7,42 @@ var controllers: Array[AiController] = []
 ## 主追球者的最短保持时间与切换评分优势；由 Pitch 注入。
 var chaser_hold_time := 0.8
 var chaser_switch_margin := 20.0
+## 决策刷新间隔，单位：秒；0 表示每帧更新，大于 0 时按该间隔刷新目标与射门决策。
+var reaction_time := 0.0
 
 var _primary_chaser: AiController
 var _hold_left := 0.0
+var _decision_timer := 0.0
+var _pending_delta := 0.0
 
 
 func _init(team_controllers: Array[AiController] = []) -> void:
 	controllers = team_controllers
 
 
-## 每物理帧更新全队 AI：先选出主追球者，再把更新转发给每个控制器。
+## 每物理帧按反应间隔刷新队伍决策；间隔内沿用上一帧的移动/击打意图。
 func update(world: WorldView, delta: float) -> void:
-	_select_primary(world, delta)
+	_pending_delta += delta
+	if reaction_time > 0.0:
+		_decision_timer -= delta
+		if _decision_timer > 0.0:
+			return
+		_decision_timer = reaction_time
+
+	var decision_delta := _pending_delta
+	_pending_delta = 0.0
+	_select_primary(world, decision_delta)
 	for controller in controllers:
 		controller.is_primary_chaser = controller == _primary_chaser
-		controller.update(world, delta)
+		controller.update(world, decision_delta)
 
 
 ## 重新开球时清空队伍级选择状态。
 func reset_selection() -> void:
 	_primary_chaser = null
 	_hold_left = 0.0
+	_decision_timer = 0.0
+	_pending_delta = 0.0
 	for controller in controllers:
 		controller.is_primary_chaser = false
 
