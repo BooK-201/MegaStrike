@@ -95,8 +95,9 @@ func move_in_direction(direction: Vector2) -> void:
 
 
 ## 尝试击打：冷却中返回 false；否则进入冷却，并击打攻击范围内所有球。
+## direction 为零向量时沿用 _get_kick_direction()（玩家仍指向鼠标，AI 可显式指定瞄准方向）。
 ## 没有球在范围内也会进入冷却；返回本次是否击中了球。
-func try_strike() -> bool:
+func try_strike(direction: Vector2 = Vector2.ZERO) -> bool:
 	if _strike_cooldown_left > 0.0:
 		return false
 
@@ -107,9 +108,23 @@ func try_strike() -> bool:
 		var ball := body as Ball
 		if ball == null:
 			continue
-		_kick(ball)
+		_kick(ball, direction)
 		hit_ball = true
 	return hit_ball
+
+
+## 攻击范围内当前是否有球；供外部控制器判断是否击打，避免空挥进入冷却。
+func has_ball_in_attack_range() -> bool:
+	for body in attack_range.get_overlapping_bodies():
+		if body is Ball:
+			return true
+	return false
+
+
+## 当前攻击范围半径；由 _sync_attack_range() 同步后的攻击范围形状给出。
+func get_attack_radius() -> float:
+	var attack_circle := attack_shape.shape as CircleShape2D
+	return attack_circle.radius if attack_circle != null else 0.0
 
 
 ## 距离冷却结束还有多久；0 表示可以立即击打。
@@ -172,12 +187,14 @@ func _sync_attack_range() -> void:
 	attack_shape.shape = scaled
 
 
-## 把球沿击球方向踢出；初速由攻击力决定。
-func _kick(ball: Ball) -> void:
-	var direction := _get_kick_direction(ball)
-	if direction.is_zero_approx():
-		direction = facing
-	ball.redirect(get_kick_speed(), direction)
+## 把球沿击球方向踢出；初速由攻击力决定。显式传入的方向优先于模板默认方向。
+func _kick(ball: Ball, direction: Vector2 = Vector2.ZERO) -> void:
+	var kick_direction := direction
+	if kick_direction.is_zero_approx():
+		kick_direction = _get_kick_direction(ball)
+	if kick_direction.is_zero_approx():
+		kick_direction = facing
+	ball.redirect(get_kick_speed(), kick_direction)
 
 
 ## 按攻击力换算击球初速：攻击力越大球速越快；基准值非正时不产生球速。

@@ -15,6 +15,8 @@ const MAX_COLLISIONS_PER_FRAME := 4
 ## 当前重生点；由 BallSpawn 在生成球后绑定。
 var spawn_point: Node2D
 
+@onready var body_shape: CollisionShape2D = $CollisionShape2D
+
 
 func _physics_process(delta: float) -> void:
 	_slow_down(delta)
@@ -64,6 +66,12 @@ func redirect(speed: float, direction: Vector2) -> void:
 		return
 
 	velocity = direction.normalized() * speed
+
+
+## 当前碰撞半径；供 AI 判断有效击打距离。
+func get_radius() -> float:
+	var circle := body_shape.shape as CircleShape2D
+	return circle.radius if circle != null else 0.0
 
 
 ## 由球重生点绑定重生位置。

@@ -40,6 +40,29 @@ extends Node2D
 ## 敌方单位的占位颜色，用于和队友区分。
 @export var enemy_color: Color = Color(1, 0.35, 0.35, 1)
 
+## 球场内部可活动矩形（世界坐标，不含墙体）；AI 用它约束目标点与模拟球路。
+@export var field_bounds: Rect2 = Rect2(-240, -144, 480, 288)
+
+@export_group("AI")
+## 是否启用 AI；关闭后 AI 单位保持静止。
+@export var ai_enabled: bool = true
+## 主追球者的最短保持时间，单位：秒。
+@export var ai_chaser_hold_time: float = 0.8
+## 更换主追球者所需的最小评分优势，单位：像素。
+@export var ai_chaser_switch_margin: float = 20.0
+## 球员之间的避让距离，单位：像素。
+@export var ai_separation_distance: float = 36.0
+## 门将横向活动范围（距球门中心线的上/下距离），单位：像素。
+@export var ai_keeper_lane_limit: float = 72.0
+## 门将离开初始站位向场内推进的最大距离，单位：像素。
+@export var ai_keeper_advance_limit: float = 48.0
+## 接应球员随球前压/回收的最大位移，单位：像素。
+@export var ai_support_advance: float = 80.0
+## 球路预测的时间范围，单位：秒。
+@export var ai_prediction_horizon: float = 1.5
+## 球路预测的采样步长，单位：秒。
+@export var ai_prediction_step: float = 0.05
+
 ## 任一方先到 score_to_win 分时发出；由外部流程切换到结算。
 signal match_finished
 
@@ -93,10 +116,20 @@ var _camera_return_tween: Tween
 var _shake_tween: Tween
 var _is_slow_motion := false
 
+## 所有 AI 单位的控制器；玩家与门将以外的单位按重生点槽位挂接职责。
+var _ai_controllers: Array[AiController] = []
+
+## 双方队伍级 AI；只管理各自队伍的 AI 控制器，不接管玩家。
+var _own_team_ai: TeamAI
+var _enemy_team_ai: TeamAI
+
 
 func _ready() -> void:
+	# AI 决策先于单位物理执行，保证本帧意图在本帧移动中生效。
+	process_physics_priority = -10
 	ball = ball_spawn.spawn_ball()
 	_spawn_units()
+	_setup_ai_teams()
 	left_goal.hit.connect(_on_goal_hit, CONNECT_DEFERRED)
 	right_goal.hit.connect(_on_goal_hit, CONNECT_DEFERRED)
 	left_goal.depleted.connect(_on_goal_depleted.bind(left_goal), CONNECT_DEFERRED)
@@ -111,6 +144,107 @@ func _exit_tree() -> void:
 	if _is_slow_motion:
 		Engine.time_scale = 1.0
 		_is_slow_motion = false
+
+
+## 每物理帧驱动 AI：仅在正常比赛阶段构建世界视图、更新双方队伍并施加意图；
+## 倒计时、进球演出、结算与 AI 关闭时清空 AI 意图。
+func _physics_process(delta: float) -> void:
+	if _ai_controllers.is_empty():
+		return
+
+	if not _can_ai_act():
+		_set_ai_idle()
+		return
+
+	var view := _build_world_view()
+	if _own_team_ai != null:
+		_own_team_ai.update(view, delta)
+	if _enemy_team_ai != null:
+		_enemy_team_ai.update(view, delta)
+	_apply_ai_intents()
+
+
+## AI 只在正常对局阶段产生意图；冻结/回位/倒计时/慢动作/结束时暂停。
+func _can_ai_act() -> bool:
+	return ai_enabled and not _is_resetting and not _is_finished and not _is_slow_motion
+
+
+## 清空 AI 意图并让 AI 单位停下；玩家不受影响。
+func _set_ai_idle() -> void:
+	for controller in _ai_controllers:
+		controller.intent.reset()
+		controller.unit.move_in_direction(Vector2.ZERO)
+
+
+## 按双方 AI 控制器的队伍创建队伍协调层。
+func _setup_ai_teams() -> void:
+	var own_controllers: Array[AiController] = []
+	var enemy_controllers: Array[AiController] = []
+	for controller in _ai_controllers:
+		if controller.team == AiController.Team.OWN:
+			own_controllers.append(controller)
+		else:
+			enemy_controllers.append(controller)
+
+	_own_team_ai = TeamAI.new(own_controllers)
+	_enemy_team_ai = TeamAI.new(enemy_controllers)
+	_own_team_ai.chaser_hold_time = ai_chaser_hold_time
+	_enemy_team_ai.chaser_hold_time = ai_chaser_hold_time
+	_own_team_ai.chaser_switch_margin = ai_chaser_switch_margin
+	_enemy_team_ai.chaser_switch_margin = ai_chaser_switch_margin
+
+	for controller in _ai_controllers:
+		controller.separation_distance = ai_separation_distance
+		controller.keeper_lane_limit = ai_keeper_lane_limit
+		controller.keeper_advance_limit = ai_keeper_advance_limit
+		controller.support_advance = ai_support_advance
+
+
+## 构建本帧只读世界快照；AI 不直接读取节点内部状态。
+func _build_world_view() -> WorldView:
+	var view := WorldView.new()
+	view.ball_position = ball.global_position
+	view.ball_velocity = ball.velocity
+	view.ball_deceleration = ball.deceleration
+	view.ball_radius = ball.get_radius()
+	view.field_bounds = field_bounds
+	view.left_goal_position = left_goal.global_position
+	view.right_goal_position = right_goal.global_position
+	view.prediction_horizon = maxf(ai_prediction_horizon, 0.0)
+	view.prediction_step = maxf(ai_prediction_step, 0.001)
+
+	for unit in _units:
+		var snapshot := WorldView.UnitSnapshot.new()
+		snapshot.unit = unit
+		snapshot.team = AiController.Team.OWN if _own_units.has(unit) else AiController.Team.ENEMY
+		var spawn: Marker2D = _unit_spawns[unit]
+		snapshot.role = AiController.Role.GOALKEEPER if spawn == own_goal_spawn or spawn == enemy_goal_spawn else AiController.Role.FORWARD
+		snapshot.position = unit.global_position
+		snapshot.move_speed = unit.move_speed
+		snapshot.attack_radius = unit.get_attack_radius()
+		snapshot.strike_ready = unit.get_strike_cooldown_left() <= 0.0
+		snapshot.ball_in_range = unit.has_ball_in_attack_range()
+		view.units.append(snapshot)
+
+	return view
+
+
+## 把本帧 AI 意图施加到对应单位：移动与可选击打。
+func _apply_ai_intents() -> void:
+	for controller in _ai_controllers:
+		controller.unit.move_in_direction(controller.intent.move_direction)
+		if controller.intent.strike:
+			controller.unit.try_strike(controller.intent.strike_direction)
+
+
+## 冻结或重新开球时清空 AI 控制器与队伍选择状态。
+func _reset_ai_state() -> void:
+	for controller in _ai_controllers:
+		controller.reset()
+	if _own_team_ai != null:
+		_own_team_ai.reset_selection()
+	if _enemy_team_ai != null:
+		_enemy_team_ai.reset_selection()
 
 
 ## 每场比赛开场：球与角色已生成在各自重生点，冻结后直接进入开球倒计时，同时镜头由远拉近。
@@ -139,6 +273,7 @@ func _freeze_entities() -> void:
 	for unit in _units:
 		unit.reset_state()
 		unit.set_physics_process(false)
+	_reset_ai_state()
 
 
 ## 由流程层在挂载球场前调用，传入本轮 Run；玩家与队友按 roster 生成。
@@ -231,6 +366,15 @@ func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
 	if is_own:
 		_own_units.append(unit)
 	_unit_spawns[unit] = spawn
+
+	# 玩家由输入驱动，不挂 AI；其余单位按重生点槽位挂接职责。
+	if not (unit is Player):
+		var controller := AiController.new()
+		controller.unit = unit
+		controller.team = AiController.Team.OWN if is_own else AiController.Team.ENEMY
+		controller.role = AiController.Role.GOALKEEPER if spawn == own_goal_spawn or spawn == enemy_goal_spawn else AiController.Role.FORWARD
+		controller.home_position = spawn.position
+		_ai_controllers.append(controller)
 
 
 ## 用占位颜色区分敌我：身体与头顶血条一起改色；单位没有 Visual 时只改血条。
