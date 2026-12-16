@@ -336,6 +336,98 @@
 - 文档同步：`design_decisions.md`、`docs/match.md`、`project_index.md`、`AGENTS.md`、`project_rules.md`。
 - 只读验证：`--import`、`pitch.tscn` 600 帧与 `game_flow.tscn` 60 帧 headless smoke，退出码均 0；仅有环境级证书库错误。未做弹窗试玩与视觉验收；新尺寸地图的镜头、外墙与重生点实际观感待试玩确认。
 
+## 2026-12-16：AI 踢球决策更偏进攻
+
+- 用户反馈：AI 太爱传球，拿到球能进攻也传给队友。
+- `ai_controller.gd` 的 `_score_kick_option()` 调整评分权重：提高前进收益权重，提高射门类型加分与近距离额外加分，降低线路/落点安全权重；传球类型改为小幅减分，空当推进改为小幅加分。
+- 文档同步：`docs/match.md` 7.11。
+- 未做弹窗试玩；实际进攻/传控比例待试玩调整。
+
+## 2026-12-16：AI 增加强突候选
+
+- 用户要求：AI 除了找角度，也可以朝会被对手挡住的方向推进或射门，利用对方攻击冷却与失误强行突破；但 AI 不得直接计算对手攻击冷却。
+- `ai_controller.gd` 新增 `KickKind.BREAKTHROUGH` 与对应候选：位于球前方的对手位置进入候选，仍经地形/本方球门过滤；评分只使用位置、线路与落点安全度，不读取 `strike_ready` 等冷却信息；类型只给较小加分，因此优先正常角度，没有更好角度时才考虑强突。
+- 调试状态新增“强突”。
+- 文档同步：`docs/match.md` 7.11、`docs/history.md`。
+- 未做弹窗试玩；强突出现频率与收益待试玩调整。
+
+## 2026-12-16：AI 出脚加入时机与触球质量
+
+- 用户反馈：AI 碰球瞬间就完美击球不够真实；希望加入失误，且球路越稳定越不容易失误。
+- `Pitch` 跟踪球路稳定度：球突然变向（反弹/被踢）后降至低位，再随时间恢复；通过 `WorldView.ball_path_stability` 提供给 AI。
+- `AiController` 增加出脚等待与触球质量：球进入攻击范围后先等待，优先在舒适核心且球路稳定或球向外飞离时出脚，超过上限则强行出脚；质量由球路稳定度、球速与球在范围中的位置决定，并映射为确定性方向误差与击球力量倍率。
+- `AiIntent` 增加 `power_scale`，`Unit.try_strike(direction, power_scale)` 支持按倍率缩放击球初速；玩家默认仍为 1。
+- `Pitch` 新增 `ai_contact_*` 与 `ai_ball_speed_reference` 参数并注入所有 AI。
+- 文档同步：`docs/match.md` 7.11、`project_index.md`、`docs/history.md`。
+- 只读验证：5 个改动脚本 `--check-only` 退出码 0；`pitch.tscn` 300 帧 headless smoke 退出码 0；未做弹窗试玩。
+
+## 2026-12-16：副前锋改为三态选位
+
+- 用户反馈：两名前锋主攻表现很好，但副职责前锋很呆，尤其在大图。
+- `AiController._update_support()` 不再用 home 固定偏移：按球权倾向与进攻进度切换到前插、抢二点/抢点、回收保护三种状态。
+- 前插按场地比例决定深度与横向通道，并用前进收益、队友间距、落点空当、传球线路和本方球门安全度评分选点；抢二点站到对方球门前并跟随球的位置；回收退到球与本方球门之间并向中路靠拢。
+- 目标按 `support_hold_time` 保持，避免每帧抖动；调试状态显示前插/抢二点/回收。
+- `Pitch` 新增 `ai_support_depth_fraction`、`ai_support_width_fraction`、`ai_support_cover_fraction`、`ai_support_rebound_depth_fraction`、`ai_support_hold_time`，并调整 `ai_support_advance` 为前插最小深度。
+- 文档同步：`docs/match.md` 7.11、`project_index.md`、`docs/history.md`。
+- 只读验证：改动脚本 `--check-only` 退出码 0；`pitch.tscn` 300 帧 headless smoke 退出码 0；未做弹窗试玩。
+
+## 2026-12-17：门将防守改为动态纵深与封角
+
+- 用户反馈：敌人门将球到身后仍在前面不后退，需要判断局势靠前或靠后站接球。
+- `AiController._update_goalkeeper()` 不再用出生点单向计算推进；纵深由球到本方球门线的距离与 `keeper_depth_ratio` 决定，受 `keeper_advance_limit` 限制，并支持向门线回收。
+- 横向改为取门将球门到球的连线在当前纵深的交点；球朝本方球门运动时按 `keeper_threat_depth_scale` 回收；球越过门将到身后时直接退到门线附近。
+- 增加射门预测：按球速与减速估算到达门线的 y，若进入球门开口且线路无遮挡，则退到门线对应拦截点。
+- `Pitch` 新增 `ai_keeper_depth_ratio`、`ai_keeper_threat_depth_scale`、`ai_keeper_target_hold_time`；目标按保持时间更新，球到身后或朝球门运动时立即重新判断。
+- 调试状态新增“退防”。
+- 文档同步：`docs/match.md` 7.11、`project_index.md`、`docs/history.md`。
+- 只读验证：改动脚本 `--check-only` 退出码 0；`pitch.tscn` 300 帧 headless smoke 退出码 0；未做弹窗试玩。
+
+## 2026-12-17：AI 反应与出脚恢复
+
+- 用户反馈：双方前锋经常同步行动并叠在一起；踢球者刚把球踢出，不应立刻与对手或队友同时重新反应。
+- `Unit` 新增 `struck(striker, hit_ball)` 信号；`Pitch` 记录球事件序号与最近踢球者，并写入 `WorldView`。
+- `AiController` 新增个人反应计时：检测球事件后，按 `ai_reaction_time` 加按出生点槽位、职责、队伍生成的确定性错开量延迟响应；反应期间沿用上一帧移动方向，不重新选位或击打。
+- 踢球者进入更长的 `ai_kick_recovery_time` 出脚恢复，期间停止并暂停追球；`TeamAI` 选主追球者时排除恢复中的前锋，当前主追球者恢复时允许立即切换。
+- 该机制同时作用于双方队伍，不使用随机数，也不读取对手冷却。
+- `Pitch` 新增 `ai_reaction_time`、`ai_reaction_spread`、`ai_kick_recovery_time`；调试状态新增“反应中”“出脚恢复”。
+- 文档同步：`docs/match.md` 7.11、`project_index.md`、`docs/history.md`。
+- 只读验证：5 个改动脚本 `--check-only` 退出码 0；`pitch.tscn` 300 帧 headless smoke 退出码 0；未做弹窗试玩。
+
+## 2026-12-17：去掉出脚恢复，只保留 AI 反应错开
+
+- 用户反馈：出脚恢复让游戏节奏变慢、角色笨重。
+- 移除 `AiController` 的 `kick_recovery_time`、`_kick_recovery_left` 与“出脚恢复”状态；踢球者不再单独暂停追球，与其他单位一样只走普通反应延迟。
+- `TeamAI` 恢复为只按距离与保持时间选择主追球者，不再排除恢复中的前锋。
+- `Pitch` 移除 `ai_kick_recovery_time`；`WorldView` 与 `Pitch` 移除不再使用的 `ball_last_kicker`，保留 `Unit.struck` 与 `ball_event_id` 供反应机制使用。
+- 文档同步：`docs/match.md` 7.11、`project_index.md`、`docs/history.md`。
+- 只读验证：改动脚本 `--check-only` 退出码 0；`pitch.tscn` 300 帧 headless smoke 退出码 0；未做弹窗试玩。
+
+## 2026-12-17：前锋更靠近球门更积极射门，门将主动接短距离球
+
+- 用户要求：前锋越靠近球门越积极射门；敌方守门员应更积极接短距离移动就能到的球。
+- `AiController` 新增 `shot_proximity_bonus`，射门候选的前进距离加分由固定值改为按球离对方球门的接近程度乘以该权重；新增 `Pitch.ai_shot_proximity_bonus`。
+- 门将选点新增短距离接球：球未被预判射门且不在身后时，用 `find_intercept_position` 判断可否短距离接到；接球点距球门线不超过 `keeper_challenge_depth`、距当前位置不超过 `keeper_challenge_range` 时直接去接球位置，调试状态显示“接球”。
+- `Pitch` 新增 `ai_keeper_challenge_range`、`ai_keeper_challenge_depth`。
+- 文档同步：`docs/match.md` 7.11、`project_index.md`、`docs/history.md`。
+- 只读验证：改动脚本 `--check-only` 退出码 0；`pitch.tscn` 300 帧 headless smoke 退出码 0；未做弹窗试玩。
+
+## 2026-12-17：门将出球更谨慎，增加侧向与斜向出口
+
+- 用户要求：守门 AI 更谨慎地考虑出球路线，前方不安全时考虑上下或斜向出球。
+- `AiController` 新增门将专用空当候选 `_keeper_space_targets()`：与球同深的上下侧向、向前斜向、深斜向和回撤斜向；门将评分时线路与落点安全度权重按 `keeper_route_safety_weight` 放大。
+- 门将仍不选择射门候选、不直指本方球门，传球与线路过滤沿用现有规则。
+- `Pitch` 新增 `ai_keeper_route_safety_weight`。
+- 文档同步：`docs/match.md` 7.11、`project_index.md`、`docs/history.md`。
+- 只读验证：改动脚本 `--check-only` 退出码 0；`pitch.tscn` 300 帧 headless smoke 退出码 0；未做弹窗试玩。
+
+## 2026-12-17：门将身后球也允许短距离接球
+
+- 用户反馈：球在门将背后上下弹时，门将只跟着上下移动却接不到球。
+- 门将选点中，短距离接球判断不再跳过球在身后的情况：球不在预判射门轨迹上时，若预测拦截点满足 `ai_keeper_challenge_range` 与 `ai_keeper_challenge_depth`，门将直接前往接球点；接不到才退回门线附近按球位横向封堵。
+- 射门预判仍优先于接球判断；接球点仍受预测误差影响。
+- 文档同步：`docs/match.md` 7.11、`docs/history.md`。
+- 只读验证：改动脚本 `--check-only` 退出码 0；`pitch.tscn` 300 帧 headless smoke 退出码 0；未做弹窗试玩。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

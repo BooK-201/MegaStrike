@@ -31,7 +31,6 @@ id = &"chris"
 name = "Chris"
 tag = &"sprinter"
 move_speed = 110
-body_scale = 1
 strike_cooldown = 1
 
 [sub_resource type="Resource" id="Resource_david"]
@@ -52,7 +51,6 @@ id = &"emma"
 name = "Emma"
 tag = &"technician"
 move_speed = 95
-body_scale = 1
 strike_cooldown = 1
 
 [sub_resource type="Resource" id="Resource_frank"]
@@ -84,7 +82,6 @@ name = "Henry"
 tag = &"wall"
 move_speed = 65
 attack_power = 85
-body_scale = 1
 strike_cooldown = 2
 
 [sub_resource type="Resource" id="Resource_ivy"]

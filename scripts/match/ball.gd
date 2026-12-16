@@ -10,7 +10,7 @@ extends CharacterBody2D
 const MAX_COLLISIONS_PER_FRAME := 4
 
 ## 固定减速度，单位：像素/秒²。
-@export var deceleration: float = 100.0
+@export var deceleration: float = 25.0
 
 ## 当前重生点；由 BallSpawn 在生成球后绑定。
 var spawn_point: Node2D

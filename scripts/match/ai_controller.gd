@@ -6,12 +6,21 @@ extends RefCounted
 
 enum Team { OWN, ENEMY }
 enum Role { GOALKEEPER, FORWARD }
-enum KickKind { SHOT, PASS, SPACE }
+enum KickKind { SHOT, PASS, SPACE, BREAKTHROUGH }
+enum SupportMode { RUN, REBOUND, COVER }
 
 ## 追球/接应时距目标点小于该值就不再主动移动。
 const STOP_DISTANCE := 2.0
 ## 目标点离场地内框的最小边距，避免把单位指挥进墙体。
 const EDGE_MARGIN := 12.0
+## 球在进攻方向上越过该进度阈值且已被对手控制时，副前锋转入回收。
+const SUPPORT_COVER_PROGRESS := 0.15
+## 球越过该进度阈值后，副前锋开始考虑抢二点/抢点。
+const SUPPORT_REBOUND_PROGRESS := 0.5
+## 球越过该进度阈值时无论球速都考虑抢点。
+const SUPPORT_REBOUND_DEEP_PROGRESS := 0.7
+## 球速达到参考球速的该比例时，视为快速运动中的二点球。
+const SUPPORT_REBOUND_SPEED_RATIO := 0.3
 
 ## 所属单位；由 Pitch 在生成单位时注入。
 var unit: Unit
@@ -39,20 +48,83 @@ var debug_state := "待机"
 var separation_distance := 36.0
 var keeper_lane_limit := 72.0
 var keeper_advance_limit := 48.0
+## 门将站位纵深占“球到本方球门线距离”的比例。
+var keeper_depth_ratio := 0.55
+## 球朝本方球门运动时，门将纵深向门线回收的比例。
+var keeper_threat_depth_scale := 0.7
+## 门将目标保持时间，单位：秒；球到身后或朝球门运动时立即重新判断。
+var keeper_target_hold_time := 0.2
+## 门将主动接球时，最多从当前位置移动的距离，单位：像素。
+var keeper_challenge_range := 96.0
+## 门将主动接球时允许离开本方球门线的最大纵深，单位：像素。
+var keeper_challenge_depth := 160.0
+## 门将出球时对线路与落点安全度的额外权重；越大越谨慎。
+var keeper_route_safety_weight := 1.4
 var support_advance := 80.0
+## 前插深度按场地宽度取的比例；与 support_advance 取较大值。
+var support_depth_fraction := 0.18
+## 副前锋横向拉开的比例，按半场高度计算。
+var support_width_fraction := 0.55
+## 回收时从球到本方球门方向取点的比例。
+var support_cover_fraction := 0.35
+## 抢点时副前锋站在对方球门前的深度，按场地宽度比例计算。
+var support_rebound_depth_fraction := 0.18
+## 副前锋选位的最短保持时间，单位：秒。
+var support_hold_time := 0.35
 ## 预测球速时按比例低估的幅度；0 表示完全准确。
 var prediction_error := 0.0
 ## 瞄准方向上的摆动误差，单位：弧度；0 表示无误差。
 var aim_error_radians := 0.0
 ## 射门判定的最大球到对方球门距离，单位：像素。
 var shot_range := 220.0
+## 射门评分中，越靠近对方球门越增加的比例权重。
+var shot_proximity_bonus := 1.4
 ## 传球判定的最大球到队友距离，单位：像素。
 var pass_range := 260.0
 ## 判定踢球线路通畅所需的最小对手间距，单位：像素。
 var kick_lane_clearance := 48.0
+## 球进入攻击范围后至少等待多久再出脚，避免碰球瞬间就完成击球。
+var contact_min_time := 0.08
+## 球进入攻击范围后最多等待多久，超过后按当前触球质量强行出脚。
+var contact_max_time := 0.25
+## 攻击范围内视为“舒适击球点”的核心半径比例；球进入核心后不再等待。
+var contact_core_ratio := 0.65
+## 出脚所需的最低球路稳定度；球刚变向时会先等稳定度恢复。
+var contact_stability_threshold := 0.85
+## 触球质量最差时附加的最大方向误差，单位：弧度。
+var contact_quality_error_radians := 0.6
+## 触球质量最差时的击球力量倍率。
+var contact_quality_power_min := 0.55
+## 计算球速难度时的参考球速，单位：像素/秒。
+var ball_speed_reference := 200.0
+## 响应一次球被踢出事件的基础反应延迟，单位：秒。
+var reaction_time := 0.08
+## 按单位确定性错开的反应延迟范围，单位：秒；不引入随机数。
+var reaction_spread := 0.08
+
 
 ## 瞄准误差的确定性摆动频率；不引入随机数，保证同一参数下可复现。
 const AIM_ERROR_FREQUENCY := 2.3
+## 触球质量误差的确定性摆动频率；与敌方难度误差错开。
+const CONTACT_ERROR_FREQUENCY := 3.7
+
+## 本段连续控球时间；球离开攻击范围后清零。
+var _contact_elapsed := 0.0
+## 副前锋当前职责状态与目标；目标按 support_hold_time 保持，避免每帧抖动。
+var _support_mode := SupportMode.RUN
+var _support_target := Vector2.ZERO
+var _support_hold_left := 0.0
+## 门将当前目标、保持计时与调试状态。
+var _keeper_target := Vector2.ZERO
+var _keeper_hold_left := 0.0
+var _keeper_debug := "守位"
+## 球被踢出后的个人反应计时。
+var _reaction_left := 0.0
+## 已响应的最近一次球事件序号，以及每个单位确定性的反应错开量。
+var _last_ball_event_id := 0
+var _reaction_offset := 0.0
+## 反应期间沿用上一帧的移动方向，避免突然停住。
+var _last_move_direction := Vector2.ZERO
 
 
 ## 重新开球/冻结时清空控制状态，单位由 Pitch 复位。
@@ -60,38 +132,187 @@ func reset() -> void:
 	intent.reset()
 	is_primary_chaser = false
 	debug_state = "待机"
+	_contact_elapsed = 0.0
+	_support_mode = SupportMode.RUN
+	_support_hold_left = 0.0
+	_keeper_hold_left = 0.0
+	_keeper_debug = "守位"
+	_reaction_left = 0.0
+	_last_ball_event_id = 0
+	_last_move_direction = Vector2.ZERO
+	_reaction_offset = _compute_reaction_offset()
 	if unit != null:
 		target_position = unit.global_position
+		_support_target = unit.global_position
+		_keeper_target = unit.global_position
+
+
+## 按出生点槽位、职责与队伍生成确定性的反应错开量，让各 AI 不在同一帧响应。
+func _compute_reaction_offset() -> float:
+	if reaction_spread <= 0.0:
+		return 0.0
+	var seed_value := absf(home_position.x * 0.0137 + home_position.y * 0.0289 + float(team) * 0.173 + float(role) * 0.097)
+	return fposmod(seed_value, 1.0) * reaction_spread
 
 
 ## 每物理帧决策一次：门将、主追球者和接应前锋分别处理移动，再在攻击范围内选择踢球方向。
-func update(world: WorldView, _delta: float) -> void:
+func update(world: WorldView, delta: float) -> void:
 	intent.reset()
 	var self_state := world.find_unit(unit)
 	if self_state == null:
 		debug_state = "无快照"
 		return
+
+	_update_reaction(world, delta)
+	if _reaction_left > 0.0:
+		intent.move_direction = _last_move_direction
+		debug_state = "反应中"
+		return
+
 	target_position = self_state.position
 
 	if role == Role.GOALKEEPER:
-		_update_goalkeeper(world, self_state)
+		_update_goalkeeper(world, self_state, delta)
 	elif is_primary_chaser:
 		_update_chaser(world, self_state)
 	else:
-		_update_support(world, self_state)
+		_update_support(world, self_state, delta)
 
-	_strike_if_possible(world, self_state)
+	_strike_if_possible(world, self_state, delta)
+	_last_move_direction = intent.move_direction
 
 
-## 门将：在球门附近横向跟球，并按可调上限适度向场内出击。
-func _update_goalkeeper(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+## 更新个人反应：球被踢出后，各 AI 按自己的延迟响应新球路；踢球者与其他单位走同一套反应延迟。
+func _update_reaction(world: WorldView, delta: float) -> void:
+	var step := maxf(delta, 0.0)
+	_reaction_left = maxf(_reaction_left - step, 0.0)
+
+	if world.ball_event_id == _last_ball_event_id:
+		return
+	_last_ball_event_id = world.ball_event_id
+	_reaction_left = maxf(_reaction_left, maxf(reaction_time, 0.0) + _reaction_offset)
+
+
+## 门将：按球距本方球门的距离选择纵深，站在球门到球的连线上；球到身后或朝球门飞来时回收封门。
+func _update_goalkeeper(world: WorldView, self_state: WorldView.UnitSnapshot, delta: float) -> void:
 	var attack_sign := _attack_sign()
-	var lane_y := clampf(world.ball_position.y, -keeper_lane_limit, keeper_lane_limit)
-	var toward_field := (world.ball_position.x - home_position.x) * attack_sign
-	var advance := clampf(toward_field, 0.0, keeper_advance_limit)
-	var target := Vector2(home_position.x + attack_sign * advance, lane_y)
-	debug_state = "出击" if advance > 0.0 else "守位"
-	_set_move_target(world, self_state, target, 0.7)
+	var goal_x := _own_goal_line_x(world, attack_sign)
+	var ball_behind := (self_state.position.x - world.ball_position.x) * attack_sign > 0.0
+	var ball_toward_goal := -world.ball_velocity.x * attack_sign > 0.0
+	_keeper_hold_left = maxf(_keeper_hold_left - maxf(delta, 0.0), 0.0)
+	if _keeper_hold_left <= 0.0 or ball_behind or ball_toward_goal:
+		_keeper_target = _choose_keeper_target(world, self_state, goal_x)
+		_keeper_hold_left = maxf(keeper_target_hold_time, 0.0)
+
+	debug_state = _keeper_debug
+	_set_move_target(world, self_state, _keeper_target, 0.7)
+
+
+## 门将选点：纵深由球到门线的距离决定；横向取球门到球连线在当前纵深的交点。
+func _choose_keeper_target(world: WorldView, self_state: WorldView.UnitSnapshot, goal_x: float) -> Vector2:
+	var attack_sign := _attack_sign()
+	var goal := _own_goal_position(world)
+	var min_depth := EDGE_MARGIN
+	var home_depth := maxf((home_position.x - goal_x) * attack_sign, min_depth)
+	var max_depth := home_depth + maxf(keeper_advance_limit, 0.0)
+	var ball_from_goal := maxf((world.ball_position.x - goal_x) * attack_sign, 0.0)
+	var depth := clampf(ball_from_goal * clampf(keeper_depth_ratio, 0.0, 1.0), min_depth, max_depth)
+
+	var toward_goal_speed := -world.ball_velocity.x * attack_sign
+	var threat := clampf(toward_goal_speed / maxf(ball_speed_reference, 0.001), 0.0, 1.0)
+	depth = clampf(depth * lerpf(1.0, clampf(keeper_threat_depth_scale, 0.0, 1.0), threat), min_depth, max_depth)
+
+	var ball_behind := (self_state.position.x - world.ball_position.x) * attack_sign > 0.0
+	_keeper_debug = "出击" if depth > home_depth + 1.0 else "守位"
+	if ball_behind:
+		depth = min_depth
+		_keeper_debug = "退防"
+
+	var shot_y := _predict_goal_line_shot_y(world, goal_x)
+	var target_y: float
+	if not is_nan(shot_y):
+		depth = min_depth
+		target_y = shot_y
+		_keeper_debug = "退防"
+	else:
+		# 球在身后时同样先判断能否短距离接到；接不到才退回门线封堵。
+		var challenge_target := _keeper_challenge_target(world, self_state, goal_x)
+		if challenge_target != Vector2.INF:
+			_keeper_debug = "接球"
+			return world.clamp_to_field(challenge_target, EDGE_MARGIN)
+		target_y = _keeper_line_y(world, goal_x + attack_sign * depth, goal)
+
+	target_y = clampf(target_y, goal.y - keeper_lane_limit, goal.y + keeper_lane_limit)
+	return world.clamp_to_field(Vector2(goal_x + attack_sign * depth, target_y), EDGE_MARGIN)
+
+
+## 门将短距离可接的球：预测能赶到、且不会离开球门太远时，直接去接球位置。
+func _keeper_challenge_target(world: WorldView, self_state: WorldView.UnitSnapshot, goal_x: float) -> Vector2:
+	var reach := self_state.attack_radius + world.ball_radius
+	var velocity_scale := clampf(1.0 - prediction_error, 0.0, 1.0)
+	var intercept := world.find_intercept_position(self_state.position, self_state.move_speed, reach, velocity_scale)
+	if intercept.distance_to(self_state.position) > maxf(keeper_challenge_range, 0.0):
+		return Vector2.INF
+	var depth := (intercept.x - goal_x) * _attack_sign()
+	if depth < 0.0 or depth > maxf(keeper_challenge_depth, 0.0):
+		return Vector2.INF
+	return intercept
+
+
+## 本方球门线所在的 x：我方进攻向右时是场地左边界，敌方进攻向左时是场地右边界。
+func _own_goal_line_x(world: WorldView, attack_sign: float) -> float:
+	return world.field_bounds.position.x if attack_sign > 0.0 else world.field_bounds.end.x
+
+
+## 球门到球的连线在指定 x 上的 y 坐标。
+func _keeper_line_y(world: WorldView, target_x: float, goal: Vector2) -> float:
+	var denominator := world.ball_position.x - goal.x
+	if absf(denominator) <= 0.001:
+		return world.ball_position.y
+	var ratio := (target_x - goal.x) / denominator
+	return goal.y + (world.ball_position.y - goal.y) * ratio
+
+
+## 预测球按当前速度与减速到达门线时的 y；不构成射向球门开口的轨迹时返回 NAN。
+func _predict_goal_line_shot_y(world: WorldView, goal_x: float) -> float:
+	var attack_sign := _attack_sign()
+	var velocity := world.ball_velocity
+	var toward_goal_speed := -velocity.x * attack_sign
+	if toward_goal_speed <= 0.001:
+		return NAN
+
+	var distance := (world.ball_position.x - goal_x) * attack_sign
+	if distance <= 0.0:
+		return NAN
+
+	var speed := velocity.length()
+	if speed <= 0.001:
+		return NAN
+	var deceleration := maxf(world.ball_deceleration, 0.0)
+	var accel := deceleration * toward_goal_speed / speed
+	var time := 0.0
+	if accel <= 0.0001:
+		time = distance / toward_goal_speed
+	else:
+		var discriminant := toward_goal_speed * toward_goal_speed - 2.0 * accel * distance
+		if discriminant < 0.0:
+			return NAN
+		time = (toward_goal_speed - sqrt(discriminant)) / accel
+	if time < 0.0 or time > world.prediction_horizon:
+		return NAN
+
+	var accel_y := -deceleration * velocity.y / speed
+	var y_at_goal := world.ball_position.y + velocity.y * time + 0.5 * accel_y * time * time
+	var mouth_half_height := MapPreset.CELL_SIZE * MapPreset.GOAL_OPENING_CELLS * 0.5
+	if absf(y_at_goal) > mouth_half_height:
+		return NAN
+
+	var goal := _own_goal_position(world)
+	var goal_outset := absf(goal.x - goal_x)
+	var outside_point := Vector2(goal_x - attack_sign * maxf(goal_outset, 1.0), y_at_goal)
+	if not world.has_ball_line(world.ball_position, outside_point):
+		return NAN
+	return y_at_goal
 
 
 ## 主追球者：按球路预测选拦截点并移动，进入攻击范围后按局面选择踢球方向。
@@ -103,14 +324,137 @@ func _update_chaser(world: WorldView, self_state: WorldView.UnitSnapshot) -> voi
 	_set_move_target(world, self_state, target, 0.35)
 
 
-## 非主追球者前锋：保持自己的边路，随球的前压/回收适度移动接应。
-func _update_support(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
-	var attack_sign := _attack_sign()
+## 非主追球者前锋：按局面在前插接应、抢二点/抢点、回收保护之间切换选位。
+func _update_support(world: WorldView, self_state: WorldView.UnitSnapshot, delta: float) -> void:
+	_support_hold_left = maxf(_support_hold_left - maxf(delta, 0.0), 0.0)
+	if _support_hold_left <= 0.0:
+		_choose_support_target(world, self_state)
+		_support_hold_left = maxf(support_hold_time, 0.0)
+
+	debug_state = _support_mode_label(_support_mode)
+	_set_move_target(world, self_state, _support_target, 0.8)
+
+
+## 重新评估副前锋职责并选择目标点；目标保持由 _update_support 控制。
+func _choose_support_target(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	_support_mode = _support_mode_for(world)
+	match _support_mode:
+		SupportMode.COVER:
+			_support_target = _support_cover_target(world)
+		SupportMode.REBOUND:
+			_support_target = _support_rebound_target(world)
+		_:
+			_support_target = _choose_support_run_target(world, self_state)
+
+
+## 副前锋职责判断：对手在本方半场控球时回收；进攻半场出现快速球或深球时抢二点；其余前插。
+func _support_mode_for(world: WorldView) -> int:
 	var half_width := maxf(world.field_bounds.size.x * 0.5, 1.0)
-	var push := clampf(world.ball_position.x * attack_sign / half_width, -1.0, 1.0)
-	var target := home_position + Vector2(attack_sign * support_advance * push, 0.0)
-	debug_state = "接应"
-	_set_move_target(world, self_state, target, 0.8)
+	var progress := world.ball_position.x * _attack_sign() / half_width
+	var own_distance := _nearest_team_ball_distance(world, team)
+	var enemy_distance := _nearest_team_ball_distance(world, 1 - team)
+	if enemy_distance < own_distance and progress < SUPPORT_COVER_PROGRESS:
+		return SupportMode.COVER
+
+	var ball_speed := world.ball_velocity.length()
+	if progress > SUPPORT_REBOUND_PROGRESS and (ball_speed >= ball_speed_reference * SUPPORT_REBOUND_SPEED_RATIO or progress > SUPPORT_REBOUND_DEEP_PROGRESS):
+		return SupportMode.REBOUND
+	return SupportMode.RUN
+
+
+## 前插：在球前方生成两档深度、三个横向通道的候选点，按空当与线路评分选择。
+func _choose_support_run_target(world: WorldView, self_state: WorldView.UnitSnapshot) -> Vector2:
+	var field := world.field_bounds
+	var center := field.position + field.size * 0.5
+	var half_height := maxf(field.size.y * 0.5, 1.0)
+	var attack_sign := _attack_sign()
+	var depth := maxf(support_advance, field.size.x * clampf(support_depth_fraction, 0.0, 1.0))
+	var lane := half_height * clampf(support_width_fraction, 0.0, 1.0)
+
+	var best := world.ball_position
+	var best_score := -INF
+	for depth_scale: float in [0.75, 1.0]:
+		var x: float = world.ball_position.x + attack_sign * depth * depth_scale
+		for y_offset: float in [-lane, 0.0, lane]:
+			var candidate := world.clamp_to_field(Vector2(x, center.y + y_offset), EDGE_MARGIN)
+			var score := _score_support_run_target(world, self_state, candidate)
+			if score > best_score:
+				best_score = score
+				best = candidate
+	return best
+
+
+## 前插候选点评分：前进收益、与队友间距、落点空当、传球线路、远离本方球门与保持原位边路。
+func _score_support_run_target(world: WorldView, self_state: WorldView.UnitSnapshot, target: Vector2) -> float:
+	var field := world.field_bounds
+	var field_width := maxf(field.size.x, 1.0)
+	var half_width := maxf(field.size.x * 0.5, 1.0)
+	var center := field.position + field.size * 0.5
+	var attack_sign := _attack_sign()
+	var progress := clampf(target.x * attack_sign / half_width, -1.0, 1.0)
+	var depth := clampf((target.x - world.ball_position.x) * attack_sign / field_width, -1.0, 1.0)
+	var spacing := clampf(_nearest_teammate_distance(world, self_state, target) / maxf(field_width * 0.25, 1.0), 0.0, 1.0)
+	var openness := _point_clearance_ratio(world, target)
+	var lane := _lane_clearance_ratio(world, world.ball_position, target)
+	var safety := clampf(target.distance_to(_own_goal_position(world)) / field_width, 0.0, 1.0)
+
+	var home_side_bonus := 0.0
+	var home_side := signf(home_position.y - center.y)
+	if absf(home_side) > 0.01 and signf(target.y - center.y) == home_side:
+		home_side_bonus = 0.15
+
+	return progress * 0.7 + depth * 0.5 + spacing * 0.4 + openness * 0.5 + lane * 0.4 + safety * 0.2 + home_side_bonus
+
+
+## 抢二点/抢点：站到对方球门前的空当区域，纵向跟随球的位置。
+func _support_rebound_target(world: WorldView) -> Vector2:
+	var field := world.field_bounds
+	var center := field.position + field.size * 0.5
+	var field_width := maxf(field.size.x, 1.0)
+	var attack_goal := _attack_goal_position(world)
+	var target_x := attack_goal.x - _attack_sign() * field_width * clampf(support_rebound_depth_fraction, 0.0, 1.0)
+	var target_y := lerpf(center.y, world.ball_position.y, 0.5)
+	return world.clamp_to_field(Vector2(target_x, target_y), EDGE_MARGIN)
+
+
+## 回收：退到球与本方球门之间，并向中路靠拢保护。
+func _support_cover_target(world: WorldView) -> Vector2:
+	var field := world.field_bounds
+	var center := field.position + field.size * 0.5
+	var own_goal := _own_goal_position(world)
+	var target := world.ball_position.lerp(own_goal, clampf(support_cover_fraction, 0.0, 1.0))
+	target.y = lerpf(target.y, center.y, 0.5)
+	return world.clamp_to_field(target, EDGE_MARGIN)
+
+
+## 某一队距离球最近的单位与球的距离；用于判断球权倾向。
+func _nearest_team_ball_distance(world: WorldView, team_id: int) -> float:
+	var nearest := INF
+	for other in world.units:
+		if other.team != team_id:
+			continue
+		nearest = minf(nearest, other.position.distance_to(world.ball_position))
+	return nearest
+
+
+## 目标点与其他队友的最近距离；用于让副前锋找到空当，避免和主追球者挤在一起。
+func _nearest_teammate_distance(world: WorldView, self_state: WorldView.UnitSnapshot, point: Vector2) -> float:
+	var nearest := INF
+	for other in world.units:
+		if other.team != team or other.unit == self_state.unit:
+			continue
+		nearest = minf(nearest, other.position.distance_to(point))
+	return nearest
+
+
+func _support_mode_label(mode: int) -> String:
+	match mode:
+		SupportMode.REBOUND:
+			return "抢二点"
+		SupportMode.COVER:
+			return "回收"
+		_:
+			return "前插"
 
 
 ## 我方进攻方向为右（+1），敌方为左（-1）。
@@ -149,13 +493,29 @@ func _separation(world: WorldView, self_state: WorldView.UnitSnapshot) -> Vector
 	return result
 
 
-## 攻击范围内有球且冷却就绪时，按当前局面选择射门、传球或解围/推进方向并击打。
-func _strike_if_possible(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+## 攻击范围内有球时先等待合适击球时机，再按本帧触球质量选择方向与力量并击打。
+func _strike_if_possible(world: WorldView, self_state: WorldView.UnitSnapshot, delta: float) -> void:
 	if not self_state.ball_in_range:
+		_contact_elapsed = 0.0
 		return
 	if not self_state.strike_ready:
 		debug_state = "冷却"
 		return
+
+	_contact_elapsed += maxf(delta, 0.0)
+	if _contact_elapsed < maxf(contact_min_time, 0.0):
+		debug_state = "等球"
+		return
+
+	var quality := _contact_quality(world, self_state)
+	if _contact_elapsed < maxf(contact_max_time, contact_min_time):
+		var radius := maxf(self_state.attack_radius, 0.001)
+		var in_core := self_state.position.distance_to(world.ball_position) <= radius * clampf(contact_core_ratio, 0.0, 1.0)
+		var stable_ready := world.ball_path_stability >= clampf(contact_stability_threshold, 0.0, 1.0)
+		var moving_away := (world.ball_position - self_state.position).dot(world.ball_velocity) > 0.0
+		if not moving_away and not (in_core and stable_ready):
+			debug_state = "等击球点"
+			return
 
 	var option := _choose_kick_option(world)
 	var target: Vector2 = option["target"]
@@ -165,16 +525,30 @@ func _strike_if_possible(world: WorldView, self_state: WorldView.UnitSnapshot) -
 		return
 
 	intent.strike = true
-	intent.strike_direction = _apply_aim_error(world, aim.normalized())
-	debug_state = _kick_state_label(kind, world)
+	intent.strike_direction = _apply_aim_error(world, aim.normalized(), quality)
+	intent.power_scale = lerpf(clampf(contact_quality_power_min, 0.0, 1.0), 1.0, quality)
+	debug_state = "%s(质量%d%%)" % [_kick_state_label(kind, world), roundi(quality * 100.0)]
 
 
-## 生成候选踢球目标并评分：射门、传球、边路空当；守门员不选择射门候选。
+## 触球质量 0..1：球路稳定度、球速与球在攻击范围中的位置共同决定。
+## 只描述本次出脚的执行质量，不读取或推算对手的攻击冷却。
+func _contact_quality(world: WorldView, self_state: WorldView.UnitSnapshot) -> float:
+	var speed := world.ball_velocity.length()
+	var speed_factor := 1.0 - 0.5 * clampf(speed / maxf(ball_speed_reference, 0.001), 0.0, 1.0)
+	var stability := clampf(world.ball_path_stability, 0.0, 1.0)
+	var radius := maxf(self_state.attack_radius, 0.001)
+	var centrality := 1.0 - clampf(self_state.position.distance_to(world.ball_position) / radius, 0.0, 1.0)
+	var position_factor := 0.5 + 0.5 * centrality
+	return clampf(stability * speed_factor * position_factor, 0.0, 1.0)
+
+
+## 生成候选踢球目标并评分：射门、传球、边路空当与强突；守门员不选择射门候选。
 func _choose_kick_option(world: WorldView) -> Dictionary:
 	var options: Array[Dictionary] = []
 	var ball := world.ball_position
 
-	for target in _space_targets(world):
+	var space_targets := _keeper_space_targets(world) if role == Role.GOALKEEPER else _space_targets(world)
+	for target in space_targets:
 		if _can_kick_toward(world, target):
 			options.append({"target": target, "kind": KickKind.SPACE})
 
@@ -182,6 +556,16 @@ func _choose_kick_option(world: WorldView) -> Dictionary:
 		var attack_goal := _attack_goal_position(world)
 		if ball.distance_to(attack_goal) <= maxf(shot_range, 0.0) and _can_kick_toward(world, attack_goal):
 			options.append({"target": attack_goal, "kind": KickKind.SHOT})
+
+	for other in world.units:
+		if other.team == team:
+			continue
+		# 允许把球踢向能挡住线路的对手，赌对方击球冷却或失误形成强行突破；
+		# 这里只按位置与线路风险评分，不读取或推算对手的攻击冷却。
+		if (other.position.x - ball.x) * _attack_sign() <= 0.0:
+			continue
+		if _can_kick_toward(world, other.position):
+			options.append({"target": other.position, "kind": KickKind.BREAKTHROUGH})
 
 	for other in world.units:
 		if other.team != team or other.unit == unit:
@@ -226,17 +610,26 @@ func _score_kick_option(world: WorldView, target: Vector2, kind: int) -> float:
 	var own_goal_safety := clampf(target.distance_to(_own_goal_position(world)) / field_width, 0.0, 1.0)
 	var lane := _lane_clearance_ratio(world, ball, target)
 	var target_open := _point_clearance_ratio(world, target)
-	var score := progress * 0.75 + own_goal_safety * 0.45 + lane * 0.65 + target_open * 0.45
+	var lane_weight := 0.55
+	var open_weight := 0.4
+	if role == Role.GOALKEEPER:
+		lane_weight *= maxf(keeper_route_safety_weight, 0.0)
+		open_weight *= maxf(keeper_route_safety_weight, 0.0)
+	var score := progress * 1.0 + own_goal_safety * 0.4 + lane * lane_weight + target_open * open_weight
 
 	match kind:
 		KickKind.SHOT:
 			var goal_distance := ball.distance_to(_attack_goal_position(world))
 			var proximity := 1.0 - clampf(goal_distance / maxf(shot_range, 0.001), 0.0, 1.0)
-			score += 0.9 + proximity * 0.5
+			score += 1.2 + proximity * maxf(shot_proximity_bonus, 0.0)
 		KickKind.PASS:
-			score += 0.6
+			# 进攻优先：传出球权不再给基础加分，只有明显向前且更安全的线路才可能压过空当推进。
+			score -= 0.15
 		KickKind.SPACE:
-			score -= 0.1
+			score += 0.05
+		KickKind.BREAKTHROUGH:
+			# 强突仍受线路与落点安全度惩罚，只在没有更好角度时作为有风险的向前选择。
+			score += 0.15
 	return score
 
 
@@ -257,9 +650,30 @@ func _space_targets(world: WorldView) -> Array[Vector2]:
 	return targets
 
 
+## 门将出球空当：上下侧向、向前斜向、深斜向与回撤斜向四个纵深，优先安全线路。
+func _keeper_space_targets(world: WorldView) -> Array[Vector2]:
+	var field := world.field_bounds
+	var center := field.position + field.size * 0.5
+	var half_width := field.size.x * 0.5
+	var half_height := field.size.y * 0.5
+	var attack_sign := _attack_sign()
+	var side_offset := half_height * 0.65
+	var targets: Array[Vector2] = []
+	var x_values: Array[float] = [
+		world.ball_position.x,
+		world.ball_position.x + attack_sign * half_width * 0.25,
+		world.ball_position.x + attack_sign * half_width * 0.45,
+		world.ball_position.x - attack_sign * half_width * 0.15,
+	]
+	for x in x_values:
+		targets.append(world.clamp_to_field(Vector2(x, center.y - side_offset), EDGE_MARGIN))
+		targets.append(world.clamp_to_field(Vector2(x, center.y + side_offset), EDGE_MARGIN))
+	return targets
+
+
 ## 所有空当目标都不可用时的兜底：优先合法边路目标，再绕球一圈找可通方向。
 func _fallback_space_target(world: WorldView) -> Vector2:
-	var targets := _space_targets(world)
+	var targets := _keeper_space_targets(world) if role == Role.GOALKEEPER else _space_targets(world)
 	for target in targets:
 		if _can_kick_toward(world, target):
 			return target
@@ -341,17 +755,21 @@ func _kick_state_label(kind: int, world: WorldView) -> String:
 			return "射门"
 		KickKind.PASS:
 			return "传球"
+		KickKind.BREAKTHROUGH:
+			return "强突"
 		_:
 			if role == Role.GOALKEEPER or world.ball_position.x * _attack_sign() < 0.0:
 				return "解围"
 			return "推进"
 
 
-## 按确定性摆动给踢球方向叠加瞄准误差；aim_error_radians 为 0 时原样返回。
-func _apply_aim_error(world: WorldView, direction: Vector2) -> Vector2:
-	if aim_error_radians <= 0.0:
+## 按确定性摆动给踢球方向叠加敌方难度误差与触球质量误差；两者都为 0 时原样返回。
+func _apply_aim_error(world: WorldView, direction: Vector2, quality: float) -> Vector2:
+	var contact_error := contact_quality_error_radians * (1.0 - clampf(quality, 0.0, 1.0))
+	if aim_error_radians <= 0.0 and contact_error <= 0.0:
 		return direction
 
 	var phase := home_position.x * 0.031 + home_position.y * 0.017 + float(team) * 1.3 + float(role) * 0.9
-	var error_angle := sin(world.elapsed_time * AIM_ERROR_FREQUENCY + phase) * aim_error_radians
-	return direction.rotated(error_angle)
+	var enemy_error_angle := sin(world.elapsed_time * AIM_ERROR_FREQUENCY + phase) * aim_error_radians
+	var contact_error_angle := sin(world.elapsed_time * CONTACT_ERROR_FREQUENCY + phase * 1.7) * contact_error
+	return direction.rotated(enemy_error_angle + contact_error_angle)

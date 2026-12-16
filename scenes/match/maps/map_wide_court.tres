@@ -1,12 +1,15 @@
-[gd_resource type="Resource" script_class="MapPreset" format=3]
+[gd_resource type="Resource" script_class="MapPreset" format=3 uid="uid://bl1bljgaqoqr7"]
 
-[ext_resource type="Script" path="res://scripts/match/map_preset.gd" id="1_preset"]
+[ext_resource type="Script" uid="uid://c2trxrr56xhdd" path="res://scripts/match/map_preset.gd" id="1_preset"]
 
 [resource]
 script = ExtResource("1_preset")
 id = &"wide_court"
 display_name = "开阔球场"
-width_cells = 19
-height_cells = 11
-wall_cells = Array[Vector2i]([Vector2i(4, 2), Vector2i(4, 8), Vector2i(14, 2), Vector2i(14, 8)])
-barrier_cells = Array[Vector2i]([Vector2i(9, 2), Vector2i(9, 3), Vector2i(9, 7), Vector2i(9, 8)])
+width_cells = 21
+height_cells = 13
+wall_cells = Array[Vector2i]([Vector2i(0, 0), Vector2i(20, 0), Vector2i(0, 12), Vector2i(20, 12)])
+slope_top_left_cells = Array[Vector2i]([Vector2i(1, 0), Vector2i(0, 1)])
+slope_top_right_cells = Array[Vector2i]([Vector2i(19, 0), Vector2i(20, 1)])
+slope_bottom_left_cells = Array[Vector2i]([Vector2i(0, 11), Vector2i(1, 12)])
+slope_bottom_right_cells = Array[Vector2i]([Vector2i(20, 11), Vector2i(19, 12)])

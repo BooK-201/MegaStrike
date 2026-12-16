@@ -266,13 +266,16 @@
 ### 3.10 地图与地形（已实现）
 
 - **已确认（D-040）**：墙同时影响球员与球；屏障只影响球，不影响球员。屏障对球沿用球撞墙的反射规则，不阻挡球员移动。
+- **已确认（D-044）**：地图新增四种朝向的斜面墙；斜面墙属于墙类，同时阻挡球员与球；物理碰撞使用格内三角斜面。
+- **已确认（D-045）**：AI 与寻路按斜面几何查询；含斜面的地图使用细分导航网格；球路检查按斜面三角形求交；拦截预测按斜面边法线反弹。
 - **已确认（D-041、D-042、D-043）**：使用多个地图预设；每场进入准备阶段前由 Run 种子重新随机选图；准备阶段显示地图名称；每张地图独立定义自己的场地尺寸与墙/屏障布局，不做尺寸与障碍布局的排列组合。
-- **预设数据**：`MapPreset` 保存 `id`、`display_name`、`width_cells`、`height_cells`、`wall_cells`、`barrier_cells`；共享 `scenes/match/map_table.tres`（`MapTable`）引用 `scenes/match/maps/` 下的五张预设（标准球场、中央石墙、屏障走廊、紧凑球场、开阔球场）。格子坐标对应各预设自己的内部网格。
-- **运行时地形**：`MapTerrain` 按当前预设构建外围墙与内部墙/屏障的可见形状和碰撞：墙在碰撞层 1，屏障在碰撞层 4（掩码值 8）；球碰撞掩码为 9（层 1 与层 4），球员掩码为 1，因此屏障只阻挡球。屏障使用半透明占位色区分，墙沿用黑色。
+- **预设数据**：`MapPreset` 保存 `id`、`display_name`、`width_cells`、`height_cells`、`wall_cells`、`barrier_cells` 与四向斜面数组 `slope_top_left_cells`、`slope_top_right_cells`、`slope_bottom_left_cells`、`slope_bottom_right_cells`；共享 `scenes/match/map_table.tres`（`MapTable`）引用 `scenes/match/maps/` 下的五张预设（标准球场、中央石墙、屏障走廊、紧凑球场、开阔球场）。格子坐标对应各预设自己的内部网格。
+- **作者编辑工具**：`scenes/match/map_editor.tscn`（`scripts/match/map_editor.gd`）不参与比赛加载。单独运行后在网格上选择墙/屏障/擦除与四向斜面笔刷，用左键绘制、右键擦除；可从地图表切换地图，并可修改宽度/高度后应用尺寸。保存写回所选地图的 `.tres`；未保存时切换地图或重载会先确认。工具只改 `MapPreset` 的尺寸与内部墙/屏障/斜面格，不改变运行时数据格式。
+- **运行时地形**：`MapTerrain` 按当前预设构建外围墙、内部墙、斜面墙与屏障的可见形状和碰撞：墙与斜面墙在碰撞层 1，屏障在碰撞层 4（掩码值 8）；球碰撞掩码为 9（层 1 与层 4），球员掩码为 1，因此屏障只阻挡球。屏障使用半透明占位色区分，墙沿用黑色；斜面墙按所占格角绘制三角形，并只生成该三角形的碰撞。
 - **尺寸与几何**：`Pitch` 按预设的 `width_cells`/`height_cells` 计算内部场地矩形，并重新定位球门、球重生点与双方重生点；外围墙环和中央球门开口也按尺寸由 `MapTerrain` 重建，场景里的旧固定尺寸外墙 `TileMapLayer` 在运行时清空并隐藏。AI 网格随场地尺寸变化。
 - **当前地图**：`Pitch` 在挂载前由 `flow` 调用 `configure_map()` 接收当前预设；直接打开 `pitch.tscn` 时使用地图表中的 `wide_court` 作为调试默认地图。
 - **选择与显示**：每场进入准备阶段前，流程层推进 Run 的独立地图随机流并取得预设；准备界面显示地图名称（`match_prepare` 的 `MapLabel`），开始比赛时同一预设交给球场。
-- **AI 地形查询**：AI 通过 `TerrainMap` 与 `WorldView` 查询球员可走层（仅墙阻挡）和球可通层（墙与屏障都阻挡），不直接访问地形节点；详见 7.12。
+- **AI 地形查询**：AI 通过 `TerrainMap` 与 `WorldView` 查询球员可走层（整格墙与斜面墙阻挡）和球可通层（整格墙、斜面墙与屏障都阻挡），不直接访问地形节点；斜面墙按其三角形几何判断；详见 7.12。
 - **当前限制**：准备阶段只显示地图名称，不显示完整布局；连续抽到同一地图允许；镜头没有按地图尺寸自动缩放（当前预设都在固定视野内）。
 
 ## 4. 比赛状态
@@ -457,24 +460,30 @@
 - 脚本：`scripts/match/ai_intent.gd`、`world_view.gd`、`ai_controller.gd`、`team_ai.gd`；`pitch.gd` 装配控制器并每物理帧驱动。
 - 生命周期：AI 只在 `ai_enabled` 且未处于开球重置、进球慢动作、结算时更新；其他阶段清空 AI 意图并让 AI 单位停下，玩家输入不受影响。
 - 职责：按出生点槽位挂接；我方 2 名 AI 队友为前锋，敌方为 1 名门将 + 2 名前锋；玩家不挂 AI，见 3.3.2。
-- 决策：`TeamAI` 只在前锋中选主追球者，使用保持时间与切换评分优势；主追球者预测球路并追球，其他前锋留在边路接应，门将在门线附近横向跟球并适度出击。
-- 踢球方向：进入攻击范围后，`AiController` 在射门、队友传球、边路空当（解围/推进）候选中按前进收益、远离本方球门、线路与落点安全度评分选向；`ai_shot_range` 内的非门将才考虑射门，`ai_pass_range` 内的队友才作为传球候选，`ai_kick_lane_clearance` 决定线路与落点的安全间距；守门员不选择射门候选，但其传球/解围方向可直指对方球门（D-039）；任何 AI 都不选择直指本方球门的方向；瞄准误差仍按敌方参数叠加。
+- 决策：`TeamAI` 只在前锋中选主追球者，使用保持时间与切换评分优势；主追球者预测球路并追球，副前锋按前插接应、抢二点/抢点、回收保护三种职责选位，门将按球距与威胁动态选择纵深并封住球门到球的连线。
+- 踢球方向：进入攻击范围后，`AiController` 在射门、队友传球、边路空当（解围/推进）与强突候选中按前进收益、远离本方球门、线路与落点安全度评分选向；评分偏进攻，前进收益权重大于安全与落点权重，射门有最高类型加分，且离对方球门越近按 `ai_shot_proximity_bonus` 增加越多，传球不加基础分、并在没有明显向前优势时让位于空当推进；`ai_shot_range` 内的非门将才考虑射门，`ai_pass_range` 内的队友才作为传球候选，`ai_kick_lane_clearance` 决定线路与落点的安全间距；守门员不选择射门候选，但其传球/解围方向可直指对方球门（D-039）；任何 AI 都不选择直指本方球门的方向；瞄准误差仍按敌方参数叠加。
+- 强突候选：前场对手所在位置可作为踢球目标，即使该方向会被对手挡住；该候选仍按低线路/落点安全度受罚，只在没有更安全角度时作为有风险的推进或射门选择。评分只读取单位位置与地形，不读取或推算对手攻击冷却，因此是否成功突破取决于实际比赛中的冷却与失误。
+- 出脚时机与触球质量：球进入攻击范围后 AI 不再立即出脚；至少等待 `ai_contact_min_time`，随后优先等球进入攻击范围的舒适核心且球路稳定度达到 `ai_contact_stability_threshold`，或球开始向外飞离时出脚，最多等到 `ai_contact_max_time`。出脚时按球路稳定度、球速与球在攻击范围中的位置计算触球质量；质量低时叠加方向误差并降低击球力量，质量高时接近正常。球路稳定度由 `Pitch` 按近期是否突然变向（反弹或被踢）计算并通过 `WorldView.ball_path_stability` 提供；该层不读取对手攻击冷却，玩家输入不经过此层。
+- 反应：`Unit.try_strike()` 发出 `struck` 信号，`Pitch` 在真正踢中球时递增 `ball_event_id`；各队 AI 控制器在自己的更新中检测事件，按 `ai_reaction_time` 加按出生点槽位、职责、队伍生成的确定性错开量延迟响应，反应期间沿用上一帧移动方向且不重新选位或击打。该机制同时作用于双方队伍与踢球者本人，不区分踢球者与其他人，不读取对手冷却，也不使用随机数。
+- 副前锋职责：`AiController._support_mode_for()` 按球权倾向与球在进攻方向上的进度判断，对手在本方半场更接近球时回收，球进入进攻半场且球速较快或位置较深时抢二点，其余时间前插。前插按 `ai_support_depth_fraction` 与 `ai_support_advance` 取较大值决定深度，按 `ai_support_width_fraction` 生成三个横向通道，按前进收益、与队友间距、落点空当、传球线路与本方球门安全度评分选点；抢二点站到对方球门前并跟随球纵向位置；回收退到球与本方球门之间并向中路靠拢。目标按 `ai_support_hold_time` 保持，避免每帧抖动。
+- 门将站位：`AiController._update_goalkeeper()` 不再从出生点单向向前压；纵深由球到本方球门线的距离乘 `ai_keeper_depth_ratio` 得到，并受 `ai_keeper_advance_limit` 限制；球朝本方球门运动时按 `ai_keeper_threat_depth_scale` 向门线回收；球越过门将到身后时，先判断能否短距离接到，接不到才退到门线附近。横向取球门中心到球连线在当前纵深的交点，并限制在 `ai_keeper_lane_limit`。若预测球会飞入球门开口，则直接退到门线对应拦截点；预测只按球速与减速计算，地形遮挡或球会先停下时不算射门。若球可通过短距离移动接到，且接球点距离本方球门线不超过 `ai_keeper_challenge_depth`、从当前位置移动不超过 `ai_keeper_challenge_range`，门将优先去接球而不是保持安全纵深；该判断对球在门将前方或身后都生效，主动接球仍受预测误差影响。目标按 `ai_keeper_target_hold_time` 保持，球到身后或朝球门运动时立即重新判断。
+- 门将出球线路：门将的空当候选除了向前通道，还包含与球同深的上下侧向、向前斜向、深斜向和回撤斜向出口；评分时线路与落点安全度权重按 `ai_keeper_route_safety_weight` 放大，因此前方线路被挡住或对手贴近时，会优先选择上下或斜向的安全出球方向，而不是继续直向前。门将仍不选择射门候选、不直指本方球门，传球候选与线路过滤共用同一套规则。
 - 避让：单位之间按 `ai_separation_distance` 做软避让；移动目标被约束在 `field_bounds` 内。
-- 接口：`Unit.try_strike(direction)` 可指定击打方向（零向量沿用默认）；新增 `has_ball_in_attack_range()`、`get_attack_radius()`；`Ball.get_radius()`。
-- 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示每个 AI 的职责、状态、主追球者标记与目标点；状态包含追球/接应/守位/出击/冷却以及踢球决策类型（射门/传球/解围/推进）；默认关闭，运行中按 O 键切换（`Pitch._unhandled_input()`，不新增输入映射），见 `Pitch._setup_ai_debug()`。
+- 接口：`Unit.try_strike(direction, power_scale)` 可指定击打方向（零向量沿用默认）与击球力量倍率（默认不改变玩家手感）；`Unit.struck(striker, hit_ball)` 供 `Pitch` 记录球事件；`WorldView` 提供 `ball_event_id`、`ball_path_stability`；新增 `has_ball_in_attack_range()`、`get_attack_radius()`；`Ball.get_radius()`。
+- 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示每个 AI 的职责、状态、主追球者标记与目标点；状态包含追球/前插/抢二点/回收/守位/出击/接球/退防/反应中/冷却/等球/等击球点以及踢球决策类型（射门/传球/强突/解围/推进），出脚时附带触球质量百分比；默认关闭，运行中按 O 键切换（`Pitch._unhandled_input()`，不新增输入映射），见 `Pitch._setup_ai_debug()`。
 - 难度与调参（P3，仅敌方）：`Pitch.ai_enemy_reaction_time` 控制敌方 AI 决策刷新间隔，间隔内沿用已有移动/击打意图；`ai_enemy_prediction_error` 按比例低估球速；`ai_enemy_aim_error_radians` 给射击方向叠加随时间确定性摆动的误差；`ai_enemy_stat_scale` 在生成敌方时缩放移动速度与攻击力。默认中性，不改变基础行为；不使用随机数，相同参数下可复现；我方 AI 队友不随这组参数变弱。
-- 可调参数（挂在 `Pitch`）：`ai_enabled`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_support_advance`、`ai_shot_range`、`ai_pass_range`、`ai_kick_lane_clearance`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`、`ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`。
+- 可调参数（挂在 `Pitch`）：`ai_enabled`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_keeper_depth_ratio`、`ai_keeper_threat_depth_scale`、`ai_keeper_target_hold_time`、`ai_keeper_challenge_range`、`ai_keeper_challenge_depth`、`ai_keeper_route_safety_weight`、`ai_support_advance`、`ai_support_depth_fraction`、`ai_support_width_fraction`、`ai_support_cover_fraction`、`ai_support_rebound_depth_fraction`、`ai_support_hold_time`、`ai_shot_range`、`ai_shot_proximity_bonus`、`ai_pass_range`、`ai_kick_lane_clearance`、`ai_contact_min_time`、`ai_contact_max_time`、`ai_contact_core_ratio`、`ai_contact_stability_threshold`、`ai_contact_quality_error_radians`、`ai_contact_quality_power_min`、`ai_ball_speed_reference`、`ai_reaction_time`、`ai_reaction_spread`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`、`ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`。
 - 当前限制：P4 战术接入、难度曲线（与 Run 场次挂钩）与自动对战评估未实现；球路预测按网格近似内部墙/屏障反弹，忽略球门开口与击破；实际手感需试玩调参。
 
 ### 7.12 地形下的移动与踢球（已实现，基础版）
 
-- **地形查询**：`Pitch` 按选中预设构建 `TerrainMap` 并交给 `WorldView`；AI 通过 `WorldView` 查询球员可走层（墙阻挡、屏障可通过）和球可通层（墙与屏障都阻挡），不直接访问 TileMap 或地形节点。
-- **移动**：`AiController._set_move_target()` 先做直线可达检查；不可直达时用 `AStarGrid2D` 寻路，并把最远的可见路点作为移动方向；屏障不参与球员寻路，单位间软避让保留。当前寻路只按格子阻挡，未按单位体型膨胀，也未做路径缓存。
-- **寻路坐标**：每个预设使用自己的 `width_cells` × `height_cells` 网格（32 像素格）；只有墙格设为实心点，斜向寻路不穿角；目标落在墙格时改去最近的可走格。
-- **踢球方向**：`AiController._can_kick_toward()` 先用 `WorldView.has_ball_line()` 检查球到目标的直线是否被墙/屏障阻挡，以及目标球门是否从门开口可达；被挡的候选不进入评分。所有候选都被挡时，`_fallback_space_target()` 绕球一周寻找可通方向。
-- **拦截预测**：`WorldView.find_intercept_position()` 在矩形边界反弹之外，按格近似处理内部墙/屏障反弹；仍忽略球门击破与球门开口，也不按球的真实半径做精确碰撞。
-- **查询成本**：当前每次 AI 决策按需计算格线检查与 A*，未做路径缓存；场地只有 135 格，先采用简单实现，后续有需要再优化。
-- **当前限制**：准备阶段只显示地图名称；预设不能改变球场尺寸/球门/重生点；当前地形只提供阻挡，没有泥地、冰面等速度或代价修正；AI 尚不做利用地形的战术规划。
+- **地形查询**：`Pitch` 按选中预设构建 `TerrainMap` 并交给 `WorldView`；AI 通过 `WorldView` 查询球员可走层（墙与斜面墙阻挡、屏障可通过）和球可通层（墙、斜面墙与屏障都阻挡），不直接访问 TileMap 或地形节点。
+- **移动**：`AiController._set_move_target()` 先做直线可达检查；不可直达时用 `AStarGrid2D` 寻路，并把最远的可见路点作为移动方向；屏障不参与球员寻路，单位间软避让保留。含斜面的地图使用细分导航网格，其他地图保持整格网格；当前未按单位体型膨胀，也未做路径缓存。
+- **寻路坐标**：每个预设使用自己的 `width_cells` × `height_cells` 网格（32 像素格）；无斜面地图用整格网格，含斜面地图在每个格内细分导航网格，子格中心落在整格墙或斜面三角形内时视为阻挡；斜向寻路不穿角；目标落在阻挡子格时改去最近的可行走子格。
+- **踢球方向**：`AiController._can_kick_toward()` 先用 `WorldView.has_ball_line()` 检查球到目标的直线是否被整格墙、屏障或斜面三角形阻挡，以及目标球门是否从门开口可达；被挡的候选不进入评分。所有候选都被挡时，`_fallback_space_target()` 绕球一周寻找可通方向。
+- **拦截预测**：`WorldView.find_intercept_position()` 在矩形边界反弹之外，按格近似处理内部墙/屏障反弹，斜面墙按三角形边的法线反弹；仍忽略球门击破与球门开口，也不按球的真实半径做精确碰撞。
+- **查询成本**：当前每次 AI 决策按需计算格线检查与 A*，未做路径缓存；当前地图规模较小，先采用简单实现，后续有需要再优化。
+- **当前限制**：准备阶段只显示地图名称；预设不能改变球门/重生点；当前地形只提供阻挡，没有泥地、冰面等速度或代价修正；AI 尚不做利用地形的战术规划；斜面寻路按细分网格子格中心近似，不等同于精确的单位碰撞通行性。
 
 ## 8. 得分与重置
 

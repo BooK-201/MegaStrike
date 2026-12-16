@@ -1,12 +1,15 @@
-[gd_resource type="Resource" script_class="MapPreset" format=3]
+[gd_resource type="Resource" script_class="MapPreset" format=3 uid="uid://ui4xwboh3pkm"]
 
-[ext_resource type="Script" path="res://scripts/match/map_preset.gd" id="1_preset"]
+[ext_resource type="Script" uid="uid://c2trxrr56xhdd" path="res://scripts/match/map_preset.gd" id="1_preset"]
 
 [resource]
 script = ExtResource("1_preset")
 id = &"barrier_lanes"
 display_name = "屏障走廊"
-width_cells = 15
-height_cells = 9
-wall_cells = Array[Vector2i]([Vector2i(3, 2), Vector2i(3, 6), Vector2i(11, 2), Vector2i(11, 6)])
-barrier_cells = Array[Vector2i]([Vector2i(7, 1), Vector2i(7, 2), Vector2i(7, 3), Vector2i(7, 5), Vector2i(7, 6), Vector2i(7, 7)])
+width_cells = 21
+wall_cells = Array[Vector2i]([Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(18, 0), Vector2i(19, 0), Vector2i(20, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(19, 1), Vector2i(20, 1), Vector2i(0, 7), Vector2i(1, 7), Vector2i(19, 7), Vector2i(20, 7), Vector2i(0, 8), Vector2i(1, 8), Vector2i(2, 8), Vector2i(18, 8), Vector2i(19, 8), Vector2i(20, 8)])
+barrier_cells = Array[Vector2i]([Vector2i(10, 0), Vector2i(10, 1), Vector2i(10, 7), Vector2i(10, 8)])
+slope_top_left_cells = Array[Vector2i]([Vector2i(3, 0), Vector2i(2, 1)])
+slope_top_right_cells = Array[Vector2i]([Vector2i(17, 0), Vector2i(18, 1)])
+slope_bottom_left_cells = Array[Vector2i]([Vector2i(2, 7), Vector2i(3, 8)])
+slope_bottom_right_cells = Array[Vector2i]([Vector2i(18, 7), Vector2i(17, 8)])

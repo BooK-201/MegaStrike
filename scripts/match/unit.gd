@@ -8,6 +8,9 @@ extends CharacterBody2D
 ## 生命值变化时发出；生命值归零不自动触发离场或比赛结果，由后续规则决定。
 signal health_changed(current_health: float, max_health: float)
 
+## 单位尝试击打后发出；hit_ball 表示本次是否真正击中了球。
+signal struck(striker: Unit, hit_ball: bool)
+
 ## 显示名；由生成方写入（我方取个体快照，敌方取角色模板）。
 @export var display_name: String = ""
 
@@ -128,8 +131,9 @@ func move_in_direction(direction: Vector2) -> void:
 
 ## 尝试击打：冷却中返回 false；否则进入冷却，并击打攻击范围内所有球。
 ## direction 为零向量时沿用 _get_kick_direction()（玩家仍指向鼠标，AI 可显式指定瞄准方向）。
+## power_scale 缩放击球初速，供 AI 表现触球质量；默认 1 不改变玩家手感。
 ## 没有球在范围内也会进入冷却；返回本次是否击中了球。
-func try_strike(direction: Vector2 = Vector2.ZERO) -> bool:
+func try_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> bool:
 	if _strike_cooldown_left > 0.0:
 		return false
 
@@ -141,8 +145,9 @@ func try_strike(direction: Vector2 = Vector2.ZERO) -> bool:
 		var ball := body as Ball
 		if ball == null:
 			continue
-		_kick(ball, direction)
+		_kick(ball, direction, power_scale)
 		hit_ball = true
+	struck.emit(self, hit_ball)
 	return hit_ball
 
 
@@ -268,13 +273,13 @@ func _sync_attack_range() -> void:
 
 
 ## 把球沿击球方向踢出；初速由攻击力决定。显式传入的方向优先于模板默认方向。
-func _kick(ball: Ball, direction: Vector2 = Vector2.ZERO) -> void:
+func _kick(ball: Ball, direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> void:
 	var kick_direction := direction
 	if kick_direction.is_zero_approx():
 		kick_direction = _get_kick_direction(ball)
 	if kick_direction.is_zero_approx():
 		kick_direction = facing
-	ball.redirect(get_kick_speed(), kick_direction)
+	ball.redirect(get_kick_speed() * maxf(power_scale, 0.0), kick_direction)
 
 
 ## 按攻击力换算击球初速：攻击力越大球速越快；基准值非正时不产生球速。

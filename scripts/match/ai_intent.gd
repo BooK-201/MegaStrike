@@ -13,9 +13,13 @@ var strike := false
 ## 击打方向；零向量时使用 Unit 的默认方向（指向球，或玩家指向鼠标）。
 var strike_direction := Vector2.ZERO
 
+## 击球力量倍率；1 表示按攻击力正常出球，AI 触球质量差时会降低。
+var power_scale := 1.0
+
 
 ## 清空意图，准备接收下一帧决策。
 func reset() -> void:
 	move_direction = Vector2.ZERO
 	strike = false
 	strike_direction = Vector2.ZERO
+	power_scale = 1.0

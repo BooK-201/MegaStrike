@@ -56,20 +56,62 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 @export var ai_keeper_lane_limit: float = 72.0
 ## 门将离开初始站位向场内推进的最大距离，单位：像素。
 @export var ai_keeper_advance_limit: float = 48.0
-## 接应球员随球前压/回收的最大位移，单位：像素。
+## 门将站位纵深占球到本方球门线距离的比例。
+@export var ai_keeper_depth_ratio: float = 0.55
+## 球朝本方球门运动时，门将纵深向门线回收的比例。
+@export var ai_keeper_threat_depth_scale: float = 0.7
+## 门将目标保持时间，单位：秒；球到身后或朝球门运动时立即重新判断。
+@export var ai_keeper_target_hold_time: float = 0.2
+## 门将主动接球时，最多从当前位置移动的距离，单位：像素。
+@export var ai_keeper_challenge_range: float = 96.0
+## 门将主动接球时允许离开本方球门线的最大纵深，单位：像素。
+@export var ai_keeper_challenge_depth: float = 160.0
+## 门将出球时对线路与落点安全度的额外权重；越大越谨慎。
+@export var ai_keeper_route_safety_weight: float = 1.4
+## 副前锋前插时超前球的最小深度，单位：像素；大图由场地比例决定实际深度。
 @export var ai_support_advance: float = 80.0
+## 副前锋前插深度按场地宽度取的比例。
+@export var ai_support_depth_fraction: float = 0.18
+## 副前锋横向拉开的比例，按半场高度计算。
+@export var ai_support_width_fraction: float = 0.55
+## 副前锋回收时从球到本方球门方向取点的比例。
+@export var ai_support_cover_fraction: float = 0.35
+## 副前锋抢点时站到对方球门前的深度，按场地宽度比例计算。
+@export var ai_support_rebound_depth_fraction: float = 0.18
+## 副前锋选位的最短保持时间，单位：秒。
+@export var ai_support_hold_time: float = 0.35
 ## 射门判定的最大球到对方球门距离，单位：像素。
 @export var ai_shot_range: float = 220.0
+## 射门评分中，越靠近对方球门越增加的比例权重。
+@export var ai_shot_proximity_bonus: float = 1.4
 ## 传球判定的最大球到队友距离，单位：像素。
 @export var ai_pass_range: float = 260.0
 ## 判定踢球线路通畅所需的最小对手间距，单位：像素。
 @export var ai_kick_lane_clearance: float = 48.0
+## 球进入攻击范围后 AI 至少等待多久再出脚，单位：秒。
+@export var ai_contact_min_time: float = 0.08
+## 球进入攻击范围后 AI 最多等待多久再出脚，单位：秒；不超过该值时 AI 会尽量等更舒适的击球点。
+@export var ai_contact_max_time: float = 0.25
+## 攻击范围内视为“舒适击球点”的核心半径比例。
+@export var ai_contact_core_ratio: float = 0.65
+## 出脚所需的最低球路稳定度；球刚变向时会先等稳定度恢复。
+@export var ai_contact_stability_threshold: float = 0.85
+## 触球质量最差时附加的最大方向误差，单位：弧度。
+@export var ai_contact_quality_error_radians: float = 0.6
+## 触球质量最差时的击球力量倍率。
+@export var ai_contact_quality_power_min: float = 0.55
+## 计算球速难度时使用的参考球速，单位：像素/秒。
+@export var ai_ball_speed_reference: float = 200.0
 ## 球路预测的时间范围，单位：秒。
 @export var ai_prediction_horizon: float = 1.5
 ## 球路预测的采样步长，单位：秒。
 @export var ai_prediction_step: float = 0.05
 ## 是否显示 AI 调试信息；默认关闭，不属于正式界面设计；运行中按 O 键切换。
 @export var ai_debug_enabled: bool = false
+## 所有 AI 响应一次球被踢出事件的基础反应延迟，单位：秒。
+@export var ai_reaction_time: float = 0.08
+## 按单位确定性错开的反应延迟范围，单位：秒；不引入随机数。
+@export var ai_reaction_spread: float = 0.08
 ## 敌方 AI 的决策刷新间隔，单位：秒；0 表示每帧更新。
 @export var ai_enemy_reaction_time: float = 0.0
 ## 敌方 AI 预测球速时的低估比例；0 表示完全准确，越大越低估球速。
@@ -98,6 +140,8 @@ const FORWARD_SPAWN_Y_FRACTION := 2.0 / 3.0
 
 ## 开球倒计时的起始数字，按 3 → 2 → 1 递减。
 const COUNTDOWN_START := 3
+## 球突然变向（反弹/被踢）后，球路稳定度恢复到满值所需的时间。
+const BALL_STABILITY_RECOVERY_TIME := 0.2
 
 @onready var left_goal: Goal = $LeftGoal
 @onready var right_goal: Goal = $RightGoal
@@ -160,6 +204,12 @@ var _enemy_team_ai: TeamAI
 var _ai_debug_label: Label
 ## AI 活动累计时间，供瞄准误差做确定性摆动。
 var _ai_clock := 0.0
+## 上一物理帧的球方向；用于识别反弹/被踢导致的突然变向。
+var _ball_last_direction := Vector2.ZERO
+## 球路不稳定状态的剩余时间；归零时稳定度恢复为 1。
+var _ball_unstable_time_left := 0.0
+## 球被踢中时递增的事件序号；AI 据此按各自反应延迟响应新球路。
+var _ball_event_id := 0
 
 
 func _ready() -> void:
@@ -191,6 +241,8 @@ func _exit_tree() -> void:
 func _physics_process(delta: float) -> void:
 	if _ai_controllers.is_empty():
 		return
+
+	_update_ball_path_stability(delta)
 
 	if not _can_ai_act():
 		_set_ai_idle()
@@ -242,10 +294,31 @@ func _setup_ai_teams() -> void:
 		controller.separation_distance = ai_separation_distance
 		controller.keeper_lane_limit = ai_keeper_lane_limit
 		controller.keeper_advance_limit = ai_keeper_advance_limit
+		controller.keeper_depth_ratio = clampf(ai_keeper_depth_ratio, 0.0, 1.0)
+		controller.keeper_threat_depth_scale = clampf(ai_keeper_threat_depth_scale, 0.0, 1.0)
+		controller.keeper_target_hold_time = maxf(ai_keeper_target_hold_time, 0.0)
+		controller.keeper_challenge_range = maxf(ai_keeper_challenge_range, 0.0)
+		controller.keeper_challenge_depth = maxf(ai_keeper_challenge_depth, 0.0)
+		controller.keeper_route_safety_weight = maxf(ai_keeper_route_safety_weight, 0.0)
 		controller.support_advance = ai_support_advance
+		controller.support_depth_fraction = clampf(ai_support_depth_fraction, 0.0, 1.0)
+		controller.support_width_fraction = clampf(ai_support_width_fraction, 0.0, 1.0)
+		controller.support_cover_fraction = clampf(ai_support_cover_fraction, 0.0, 1.0)
+		controller.support_rebound_depth_fraction = clampf(ai_support_rebound_depth_fraction, 0.0, 1.0)
+		controller.support_hold_time = maxf(ai_support_hold_time, 0.0)
 		controller.shot_range = maxf(ai_shot_range, 0.0)
+		controller.shot_proximity_bonus = maxf(ai_shot_proximity_bonus, 0.0)
 		controller.pass_range = maxf(ai_pass_range, 0.0)
 		controller.kick_lane_clearance = maxf(ai_kick_lane_clearance, 0.001)
+		controller.contact_min_time = maxf(ai_contact_min_time, 0.0)
+		controller.contact_max_time = maxf(ai_contact_max_time, controller.contact_min_time)
+		controller.contact_core_ratio = clampf(ai_contact_core_ratio, 0.0, 1.0)
+		controller.contact_stability_threshold = clampf(ai_contact_stability_threshold, 0.0, 1.0)
+		controller.contact_quality_error_radians = maxf(ai_contact_quality_error_radians, 0.0)
+		controller.contact_quality_power_min = clampf(ai_contact_quality_power_min, 0.0, 1.0)
+		controller.ball_speed_reference = maxf(ai_ball_speed_reference, 0.001)
+		controller.reaction_time = maxf(ai_reaction_time, 0.0)
+		controller.reaction_spread = maxf(ai_reaction_spread, 0.0)
 		if controller.team == AiController.Team.ENEMY:
 			controller.prediction_error = clampf(ai_enemy_prediction_error, 0.0, 1.0)
 			controller.aim_error_radians = maxf(ai_enemy_aim_error_radians, 0.0)
@@ -258,6 +331,8 @@ func _build_world_view() -> WorldView:
 	view.ball_velocity = ball.velocity
 	view.ball_deceleration = ball.deceleration
 	view.ball_radius = ball.get_radius()
+	view.ball_path_stability = 1.0 - clampf(_ball_unstable_time_left / BALL_STABILITY_RECOVERY_TIME, 0.0, 1.0)
+	view.ball_event_id = _ball_event_id
 	view.field_bounds = field_bounds
 	view.left_goal_position = left_goal.global_position
 	view.right_goal_position = right_goal.global_position
@@ -287,7 +362,7 @@ func _apply_ai_intents() -> void:
 	for controller in _ai_controllers:
 		controller.unit.move_in_direction(controller.intent.move_direction)
 		if controller.intent.strike:
-			controller.unit.try_strike(controller.intent.strike_direction)
+			controller.unit.try_strike(controller.intent.strike_direction, controller.intent.power_scale)
 			# 反应间隔内重复使用同一意图时，不重复尝试击打。
 			controller.intent.strike = false
 
@@ -296,10 +371,31 @@ func _apply_ai_intents() -> void:
 func _reset_ai_state() -> void:
 	for controller in _ai_controllers:
 		controller.reset()
+	_ball_last_direction = Vector2.ZERO
+	_ball_unstable_time_left = 0.0
+	_ball_event_id = 0
 	if _own_team_ai != null:
 		_own_team_ai.reset_selection()
 	if _enemy_team_ai != null:
 		_enemy_team_ai.reset_selection()
+
+
+## 跟踪球路是否突然变向；刚反弹或被踢后稳定度下降，随后逐渐恢复。
+func _update_ball_path_stability(delta: float) -> void:
+	if ball == null:
+		return
+
+	_ball_unstable_time_left = maxf(_ball_unstable_time_left - maxf(delta, 0.0), 0.0)
+
+	var speed := ball.velocity.length()
+	if speed <= 0.001:
+		_ball_last_direction = Vector2.ZERO
+		return
+
+	var direction := ball.velocity / speed
+	if not _ball_last_direction.is_zero_approx() and direction.dot(_ball_last_direction) < 0.999:
+		_ball_unstable_time_left = BALL_STABILITY_RECOVERY_TIME
+	_ball_last_direction = direction
 
 
 ## 运行中按 O 切换 AI 调试显示；不新增输入映射，不改变正式 HUD 布局。
@@ -539,6 +635,7 @@ func _apply_profile(unit: Unit, profile: UnitProfile) -> void:
 func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
 	unit.position = spawn.position
 	add_child(unit)
+	unit.struck.connect(_on_unit_struck)
 	_units.append(unit)
 	if is_own:
 		_own_units.append(unit)
@@ -552,6 +649,13 @@ func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
 		controller.role = AiController.Role.GOALKEEPER if spawn == own_goal_spawn or spawn == enemy_goal_spawn else AiController.Role.FORWARD
 		controller.home_position = spawn.position
 		_ai_controllers.append(controller)
+
+
+## 记录一次真正踢中球的动作；AI 在下一帧按各自反应延迟响应新的球路。
+func _on_unit_struck(_striker: Unit, hit_ball: bool) -> void:
+	if not hit_ball:
+		return
+	_ball_event_id += 1
 
 
 ## 用占位颜色区分敌我：身体与头顶血条一起改色，并同步闪白恢复的目标色。

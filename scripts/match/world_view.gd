@@ -28,6 +28,12 @@ var units: Array[UnitSnapshot] = []
 ## 当前地图的只读地形查询层；没有地形时相关查询退化为空场地。
 var terrain: TerrainMap
 
+## 球路稳定度 0..1：近期没有明显变向/反弹时接近 1，刚变向或刚被踢后恢复。
+var ball_path_stability := 1.0
+
+## 球被踢中时递增的事件序号；AI 据此按各自反应延迟响应新的球路。
+var ball_event_id := 0
+
 ## 球路预测的时间范围与采样步长，由 Pitch 的可调参数传入。
 var prediction_horizon := 1.5
 var prediction_step := 0.05
@@ -104,8 +110,8 @@ func _ball_goal_exit_clear(from: Vector2, to: Vector2, side_x: float) -> bool:
 
 
 ## 估算单位按恒定速度去拦截球时，最早能抵达的球位置。
-## 球路按当前速度与固定减速模拟，并在场地矩形内沿墙反弹；有地形时还会在
-## 内部墙/屏障格处按近似法线反弹。只用于 AI 选目标，实际运动仍由物理决定。
+## 球路按当前速度与固定减速模拟，并在场地矩形内沿墙反弹；有地形时内部墙/屏障
+## 按整格近似反弹，斜面墙按三角形边法线反弹。只用于 AI 选目标，实际运动仍由物理决定。
 func find_intercept_position(unit_position: Vector2, move_speed: float, reach: float, velocity_scale: float = 1.0) -> Vector2:
 	var position := ball_position
 	var velocity := ball_velocity * velocity_scale
@@ -143,14 +149,20 @@ func find_intercept_position(unit_position: Vector2, move_speed: float, reach: f
 					velocity.y = -absf(velocity.y)
 
 			if terrain != null:
-				var from_cell := terrain.world_to_cell(previous_position)
-				var to_cell := terrain.world_to_cell(position)
-				if to_cell != from_cell and terrain.is_ball_blocked_cell(to_cell):
-					if absf(velocity.x) >= absf(velocity.y):
-						velocity.x = -velocity.x
-					else:
-						velocity.y = -velocity.y
+				var slope_hit := terrain.find_slope_collision(previous_position, position)
+				if not slope_hit.is_empty():
+					var slope_normal: Vector2 = slope_hit["normal"]
+					velocity = velocity.bounce(slope_normal)
 					position = previous_position
+				else:
+					var from_cell := terrain.world_to_cell(previous_position)
+					var to_cell := terrain.world_to_cell(position)
+					if to_cell != from_cell and terrain.is_ball_blocked_cell(to_cell):
+						if absf(velocity.x) >= absf(velocity.y):
+							velocity.x = -velocity.x
+						else:
+							velocity.y = -velocity.y
+						position = previous_position
 
 		if position.distance_to(unit_position) <= reach + move_speed * elapsed:
 			return position

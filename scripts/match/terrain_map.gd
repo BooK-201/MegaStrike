@@ -1,20 +1,24 @@
 class_name TerrainMap
 extends RefCounted
 
-## 当前比赛地形的只读查询层：格子阻挡、球员寻路、球路线检查。
+## 当前比赛地形的只读查询层：整格墙/屏障查询、斜面三角形几何、球员寻路、球路线检查。
 ## 由 Pitch 按选中的地图预设构建一次；AI 通过 WorldView 读取它，不直接访问节点。
 
-## 球员路径规划只考虑墙；屏障对球员可通行。
-## 球路线检查同时考虑墙与屏障。
-## AStarGrid2D 只用于球员寻路。
+## 球员路径规划只考虑整格墙与斜面墙；屏障对球员可通行。
+## 球路线检查同时考虑整格墙、斜面墙与屏障。
+## AStarGrid2D 只用于球员寻路；含斜面的地图使用细分导航网格。
+const NAV_SUBDIVISIONS := 4
 
 var field_bounds := Rect2(-240, -144, 480, 288)
 var cell_size := MapPreset.CELL_SIZE
 var grid_size := Vector2i(15, 9)
 var walls := {}
 var barriers := {}
+var slopes := {}
 
 var _astar := AStarGrid2D.new()
+var _nav_subdivisions := 1
+var _nav_size := Vector2i.ZERO
 
 
 func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)) -> void:
@@ -25,17 +29,24 @@ func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)
 			walls[cell] = true
 		for cell in preset.barrier_cells:
 			barriers[cell] = true
+		for orientation in MapPreset.SLOPE_ORIENTATIONS:
+			for cell in preset.get_slope_cells(orientation):
+				slopes[cell] = orientation
 
 	cell_size = field_bounds.size.x / float(grid_size.x)
-	_astar.region = Rect2i(0, 0, grid_size.x, grid_size.y)
+	_nav_subdivisions = NAV_SUBDIVISIONS if not slopes.is_empty() else 1
+	_nav_size = Vector2i(grid_size.x * _nav_subdivisions, grid_size.y * _nav_subdivisions)
+	_astar.region = Rect2i(Vector2i.ZERO, _nav_size)
 	_astar.cell_size = Vector2.ONE
 	_astar.offset = Vector2.ZERO
 	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	_astar.update()
 
-	for cell in walls:
-		if is_inside(cell):
-			_astar.set_point_solid(cell, true)
+	for y in range(_nav_size.y):
+		for x in range(_nav_size.x):
+			var nav_cell := Vector2i(x, y)
+			if _is_nav_point_blocked(nav_cell):
+				_astar.set_point_solid(nav_cell, true)
 
 
 ## 格子是否在当前地图的内部网格内。
@@ -55,22 +66,26 @@ func cell_to_world(cell: Vector2i) -> Vector2:
 	return field_bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * cell_size
 
 
-## 球员能否走过该格；屏障可通过。
+## 该格是否不存在整格墙；斜面格是否能走需按三角形几何判断，不能只看该函数。
 func is_walkable_cell(cell: Vector2i) -> bool:
 	return is_inside(cell) and not walls.has(cell)
 
 
-## 球是否会被该格阻挡；墙与屏障都会阻挡球。
+## 该格是否被整格墙或屏障阻挡；斜面格是否阻挡需用三角形几何判断。
 func is_ball_blocked_cell(cell: Vector2i) -> bool:
 	return walls.has(cell) or barriers.has(cell)
 
 
 ## 从起点到终点是否存在直线通路；for_ball 为真时同时检查屏障。
+## 整格墙/屏障按格采样，斜面墙按三角形与线段精确求交。
 func has_clear_line(from: Vector2, to: Vector2, for_ball: bool) -> bool:
 	var delta := to - from
 	var distance := delta.length()
 	if distance <= 0.001:
 		return true
+
+	if not find_slope_collision(from, to).is_empty():
+		return false
 
 	var sample_step := cell_size * 0.25
 	var samples := maxi(1, int(ceil(distance / sample_step)))
@@ -92,23 +107,24 @@ func has_walkable_line(from: Vector2, to: Vector2) -> bool:
 	return has_clear_line(from, to, false)
 
 
-## 球直线可达检查（墙与屏障都检查）。
+## 球直线可达检查（整格墙、斜面墙与屏障都检查）。
 func has_ball_line(from: Vector2, to: Vector2) -> bool:
 	return has_clear_line(from, to, true)
 
 
 ## 返回从起点到终点的球员寻路点（世界坐标，包含起点格中心与终点格中心）。
-## 终点在墙格内时会改去最近的可走格；不可达时返回空数组。
+## 含斜面的地图使用细分导航网格；终点在阻挡子格内时会改去最近的可走子格；
+## 不可达时返回空数组。
 func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
-	var start := world_to_cell(from_world)
-	var goal := world_to_cell(to_world)
-	if walls.has(start):
-		start = _nearest_walkable(start)
-	if walls.has(goal):
-		goal = _nearest_walkable(goal)
+	var start := _world_to_nav(from_world)
+	var goal := _world_to_nav(to_world)
+	if _is_nav_point_blocked(start):
+		start = _nearest_walkable_nav(start)
+	if _is_nav_point_blocked(goal):
+		goal = _nearest_walkable_nav(goal)
 
 	if start == goal:
-		return PackedVector2Array([cell_to_world(goal)])
+		return PackedVector2Array([_nav_to_world(goal)])
 
 	var grid_path := _astar.get_point_path(start, goal)
 	if grid_path.is_empty():
@@ -116,8 +132,74 @@ func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 
 	var result := PackedVector2Array()
 	for point in grid_path:
-		result.append(cell_to_world(Vector2i(roundi(point.x), roundi(point.y))))
+		var nav_cell := Vector2i(roundi(point.x), roundi(point.y))
+		result.append(_nav_to_world(nav_cell))
 	return result
+
+
+## 找到线段与任意斜面三角形的最早碰撞；没有碰撞时返回空字典。
+## 返回值的 point 为碰撞点，normal 为指向来球一侧的碰撞法线。
+func find_slope_collision(from: Vector2, to: Vector2) -> Dictionary:
+	if slopes.is_empty():
+		return {}
+	if (to - from).length_squared() <= 0.000001:
+		return {}
+
+	var segment_min := Vector2(minf(from.x, to.x), minf(from.y, to.y))
+	var segment_max := Vector2(maxf(from.x, to.x), maxf(from.y, to.y))
+	var best_distance := INF
+	var best_point := Vector2.ZERO
+	var best_normal := Vector2.ZERO
+
+	for cell in slopes:
+		var cell_position := Vector2i(cell)
+		var orientation: int = slopes[cell]
+		var cell_rect := _cell_rect_world(cell_position)
+		if (
+			segment_max.x < cell_rect.position.x
+			or segment_min.x > cell_rect.end.x
+			or segment_max.y < cell_rect.position.y
+			or segment_min.y > cell_rect.end.y
+		):
+			continue
+
+		var triangle := MapPreset.slope_triangle_points(cell_rect, orientation)
+		if triangle.size() != 3:
+			continue
+
+		if MapPreset.point_in_slope_triangle(from, cell_rect, orientation):
+			var centroid := (triangle[0] + triangle[1] + triangle[2]) / 3.0
+			var inside_normal := from - centroid
+			if inside_normal.is_zero_approx():
+				inside_normal = Vector2.RIGHT
+			if best_distance > 0.0:
+				best_distance = 0.0
+				best_point = from
+				best_normal = inside_normal.normalized()
+			continue
+
+		for edge_index in range(3):
+			var edge_a: Vector2 = triangle[edge_index]
+			var edge_b: Vector2 = triangle[(edge_index + 1) % 3]
+			var hit = Geometry2D.segment_intersects_segment(from, to, edge_a, edge_b)
+			if hit == null:
+				continue
+			var hit_point: Vector2 = hit
+			var hit_distance := from.distance_to(hit_point)
+			if hit_distance >= best_distance:
+				continue
+
+			var edge := edge_b - edge_a
+			var normal := Vector2(-edge.y, edge.x).normalized()
+			if normal.dot(from - hit_point) < 0.0:
+				normal = -normal
+			best_distance = hit_distance
+			best_point = hit_point
+			best_normal = normal
+
+	if best_distance == INF:
+		return {}
+	return {"point": best_point, "normal": best_normal}
 
 
 func _point_to_cell(point: Vector2) -> Vector2i:
@@ -129,15 +211,62 @@ func _is_point_in_grid(point: Vector2) -> bool:
 	return field_bounds.has_point(point)
 
 
-func _nearest_walkable(cell: Vector2i) -> Vector2i:
-	var best := cell
+func _cell_rect_world(cell: Vector2i) -> Rect2:
+	var origin := field_bounds.position + Vector2(cell) * cell_size
+	return Rect2(origin, Vector2(cell_size, cell_size))
+
+
+func _world_to_nav(position: Vector2) -> Vector2i:
+	var subcell_size := cell_size / float(_nav_subdivisions)
+	var local := position - field_bounds.position
+	var nav_cell := Vector2i(
+		int(floor(local.x / subcell_size)),
+		int(floor(local.y / subcell_size))
+	)
+	return Vector2i(
+		clampi(nav_cell.x, 0, _nav_size.x - 1),
+		clampi(nav_cell.y, 0, _nav_size.y - 1)
+	)
+
+
+func _nav_to_world(nav_cell: Vector2i) -> Vector2:
+	var subcell_size := cell_size / float(_nav_subdivisions)
+	return field_bounds.position + (Vector2(nav_cell) + Vector2(0.5, 0.5)) * subcell_size
+
+
+func _is_nav_point_blocked(nav_cell: Vector2i) -> bool:
+	if (
+		nav_cell.x < 0
+		or nav_cell.y < 0
+		or nav_cell.x >= _nav_size.x
+		or nav_cell.y >= _nav_size.y
+	):
+		return true
+
+	var subcell_size := cell_size / float(_nav_subdivisions)
+	var local_center := (Vector2(nav_cell) + Vector2(0.5, 0.5)) * subcell_size
+	var cell := Vector2i(
+		int(floor(local_center.x / cell_size)),
+		int(floor(local_center.y / cell_size))
+	)
+	if walls.has(cell):
+		return true
+	if slopes.has(cell):
+		var cell_rect := Rect2(Vector2(cell) * cell_size, Vector2(cell_size, cell_size))
+		if MapPreset.point_in_slope_triangle(local_center, cell_rect, int(slopes[cell])):
+			return true
+	return false
+
+
+func _nearest_walkable_nav(nav_cell: Vector2i) -> Vector2i:
+	var best := nav_cell
 	var best_distance := INF
-	for y in range(grid_size.y):
-		for x in range(grid_size.x):
+	for y in range(_nav_size.y):
+		for x in range(_nav_size.x):
 			var candidate := Vector2i(x, y)
-			if walls.has(candidate):
+			if _is_nav_point_blocked(candidate):
 				continue
-			var distance := Vector2(cell - candidate).length_squared()
+			var distance := Vector2(candidate - nav_cell).length_squared()
 			if distance < best_distance:
 				best_distance = distance
 				best = candidate
