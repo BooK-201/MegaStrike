@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="MapPreset" format=3]
+
+[ext_resource type="Script" path="res://scripts/match/map_preset.gd" id="1_preset"]
+
+[resource]
+script = ExtResource("1_preset")
+id = &"standard"
+display_name = "标准球场"
+wall_cells = Array[Vector2i]([])
+barrier_cells = Array[Vector2i]([])

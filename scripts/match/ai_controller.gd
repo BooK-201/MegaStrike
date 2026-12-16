@@ -125,7 +125,8 @@ func _set_move_target(world: WorldView, self_state: WorldView.UnitSnapshot, targ
 	var clamped := world.clamp_to_field(target, EDGE_MARGIN)
 	target_position = clamped
 
-	var to_target := clamped - self_state.position
+	var move_target := world.find_next_move_target(self_state.position, clamped)
+	var to_target := move_target - self_state.position
 	var desired := Vector2.ZERO
 	if to_target.length() > STOP_DISTANCE:
 		desired = to_target.normalized()
@@ -208,9 +209,11 @@ func _choose_kick_option(world: WorldView) -> Dictionary:
 	return best
 
 
-## 候选方向的合法性：不能直指本方球门；守门员与其他 AI 使用同一方向规则，不再额外排除对方球门方向。
+## 候选方向的合法性：球路线不被墙/屏障阻挡，且不能直指本方球门；守门员与其他 AI 使用同一方向规则。
 func _can_kick_toward(world: WorldView, target: Vector2) -> bool:
 	if target.distance_to(world.ball_position) <= 0.001:
+		return false
+	if not world.has_ball_line(world.ball_position, target):
 		return false
 	if _aims_at_goal(world, target, _own_goal_position(world)):
 		return false
@@ -256,15 +259,27 @@ func _space_targets(world: WorldView) -> Array[Vector2]:
 	return targets
 
 
-## 所有空当目标都不可用时的兜底：优先合法边路目标，否则取第一个。
+## 所有空当目标都不可用时的兜底：优先合法边路目标，再绕球一圈找可通方向。
 func _fallback_space_target(world: WorldView) -> Vector2:
 	var targets := _space_targets(world)
 	for target in targets:
 		if _can_kick_toward(world, target):
 			return target
+
+	var ball := world.ball_position
+	var attack_axis := Vector2(_attack_sign(), 0.0)
+	var probe_length := world.field_bounds.size.x * 0.5
+	var angles: Array[float] = [
+		0.0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4,
+		1.75, -1.75, 2.1, -2.1, PI * 0.5, -PI * 0.5, 2.6, -2.6, PI]
+	for angle in angles:
+		var target := world.clamp_to_field(ball + attack_axis.rotated(angle) * probe_length, EDGE_MARGIN)
+		if target.distance_to(ball) > 1.0 and _can_kick_toward(world, target):
+			return target
+
 	if not targets.is_empty():
 		return targets[0]
-	return world.ball_position + Vector2(_attack_sign(), 0.0)
+	return ball + attack_axis
 
 
 ## 判断从球出发、朝目标延伸的射线是否会穿过指定球门开口。

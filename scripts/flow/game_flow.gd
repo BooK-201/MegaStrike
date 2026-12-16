@@ -16,6 +16,9 @@ const PITCH_SCENE: PackedScene = preload("res://scenes/match/pitch.tscn")
 ## 角色模板表；选角与 Run 生成共用同一份只读数据。
 const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
 
+## 地图预设表；每场准备前按 Run 种子随机选一张。
+const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
+
 ## 由本流程在运行时实例化的框架外壳。
 var _main
 
@@ -27,6 +30,9 @@ var _pitch: Pitch
 
 ## 当前 Run 数据；选角确认后创建。
 var _run: RunState
+
+## 当前场地图；每次进入准备阶段重新随机选定。
+var _current_map: MapPreset
 
 
 func _ready() -> void:
@@ -45,9 +51,22 @@ func _show_character_select() -> void:
 
 
 func _show_match_prepare() -> void:
+	_current_map = _roll_next_match_map()
 	_show_screen(MATCH_PREPARE_SCENE, _start_match)
 	if _run != null:
-		_screen.call("show_run", _run)
+		var map_name := _current_map.display_name if _current_map != null else "—"
+		_screen.call("show_run", _run, map_name)
+
+
+## 用 Run 的独立地图随机流抽取下一场地图；不消耗队伍生成流。
+func _roll_next_match_map() -> MapPreset:
+	if _run == null or MAP_TABLE == null or MAP_TABLE.maps.is_empty():
+		push_error("无法选择地图：Run 未创建或地图表为空。")
+		return null
+	var index := _run.roll_next_map_index(MAP_TABLE.maps.size())
+	if index < 0 or index >= MAP_TABLE.maps.size():
+		return null
+	return MAP_TABLE.maps[index]
 
 
 func _show_match_result() -> void:
@@ -67,8 +86,9 @@ func _start_match() -> void:
 	_clear_screen()
 	_clear_pitch()
 	_pitch = PITCH_SCENE.instantiate()
-	# 挂载前把本轮 Run 交给球场，让重生点按 roster 生成玩家与队友。
+	# 挂载前把本轮 Run 与当前场地图交给球场，让重生点与地形按配置生成。
 	_pitch.configure_run(_run)
+	_pitch.configure_map(_current_map)
 	_main.mount_world(_pitch)
 	_pitch.connect("match_finished", _on_match_finished)
 

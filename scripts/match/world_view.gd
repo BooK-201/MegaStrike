@@ -25,6 +25,12 @@ var left_goal_position := Vector2.ZERO
 var right_goal_position := Vector2.ZERO
 var units: Array[UnitSnapshot] = []
 
+## 当前地图的只读地形查询层；没有地形时相关查询退化为空场地。
+var terrain: TerrainMap
+
+## 球门开口高度占场地内部高度的比例（5 格 / 9 格），用于判断球路是否从球门开口出界。
+const GOAL_MOUTH_HALF_HEIGHT_RATIO := 5.0 / 18.0
+
 ## 球路预测的时间范围与采样步长，由 Pitch 的可调参数传入。
 var prediction_horizon := 1.5
 var prediction_step := 0.05
@@ -51,9 +57,58 @@ func clamp_to_field(position: Vector2, margin: float = 0.0) -> Vector2:
 		clampf(position.y, inner.position.y, inner.end.y))
 
 
+## 球员移动的下一步目标：直线可达时直达目标，否则返回寻路路径上最远的可见路点。
+func find_next_move_target(from: Vector2, target: Vector2) -> Vector2:
+	if terrain == null:
+		return target
+	if terrain.has_walkable_line(from, target):
+		return target
+
+	var path := terrain.find_path(from, target)
+	if path.is_empty():
+		return from
+
+	var best := path[0]
+	for index in range(1, path.size()):
+		if terrain.has_walkable_line(from, path[index]):
+			best = path[index]
+		else:
+			break
+	return best
+
+
+## 球从当前位置到目标的直线路线是否会穿过墙或屏障；目标在球门后方时还检查球门开口。
+func has_ball_line(from: Vector2, to: Vector2) -> bool:
+	if terrain != null and not terrain.has_clear_line(from, to, true):
+		return false
+
+	if field_bounds.has_point(to):
+		return true
+	if to.x > field_bounds.end.x:
+		return _ball_goal_exit_clear(from, to, field_bounds.end.x)
+	if to.x < field_bounds.position.x:
+		return _ball_goal_exit_clear(from, to, field_bounds.position.x)
+	return true
+
+
+func _ball_goal_exit_clear(from: Vector2, to: Vector2, side_x: float) -> bool:
+	var direction_x := to.x - from.x
+	if absf(direction_x) <= 0.001:
+		return false
+
+	var edge_x := side_x - signf(direction_x) * ball_radius
+	var scale := (edge_x - from.x) / direction_x
+	if scale < 0.0:
+		return false
+
+	var y_at_edge := from.y + (to.y - from.y) * scale
+	var mouth_half_height := field_bounds.size.y * GOAL_MOUTH_HALF_HEIGHT_RATIO - ball_radius
+	return absf(y_at_edge) <= mouth_half_height
+
+
 ## 估算单位按恒定速度去拦截球时，最早能抵达的球位置。
-## 球路按当前速度与固定减速模拟，并在场地矩形内沿墙反弹；
-## 只用于 AI 选目标，不预测球门击破与球门开口，实际运动仍由物理决定。
+## 球路按当前速度与固定减速模拟，并在场地矩形内沿墙反弹；有地形时还会在
+## 内部墙/屏障格处按近似法线反弹。只用于 AI 选目标，实际运动仍由物理决定。
 func find_intercept_position(unit_position: Vector2, move_speed: float, reach: float, velocity_scale: float = 1.0) -> Vector2:
 	var position := ball_position
 	var velocity := ball_velocity * velocity_scale
@@ -72,6 +127,7 @@ func find_intercept_position(unit_position: Vector2, move_speed: float, reach: f
 			velocity = Vector2.ZERO
 		else:
 			velocity = velocity.normalized() * speed
+			var previous_position := position
 			position += velocity * step
 
 			if bounds.size.x > 0.0 and bounds.size.y > 0.0:
@@ -88,6 +144,16 @@ func find_intercept_position(unit_position: Vector2, move_speed: float, reach: f
 				elif position.y > bounds.end.y:
 					position.y = bounds.end.y * 2.0 - position.y
 					velocity.y = -absf(velocity.y)
+
+			if terrain != null:
+				var from_cell := terrain.world_to_cell(previous_position)
+				var to_cell := terrain.world_to_cell(position)
+				if to_cell != from_cell and terrain.is_ball_blocked_cell(to_cell):
+					if absf(velocity.x) >= absf(velocity.y):
+						velocity.x = -velocity.x
+					else:
+						velocity.y = -velocity.y
+					position = previous_position
 
 		if position.distance_to(unit_position) <= reach + move_speed * elapsed:
 			return position

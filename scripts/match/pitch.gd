@@ -85,6 +85,10 @@ signal match_finished
 const PLAYER_SCENE: PackedScene = preload("res://scenes/match/player.tscn")
 const UNIT_SCENE: PackedScene = preload("res://scenes/match/unit.tscn")
 
+## 地图预设表；直接打开球场调试时用其中一张作为默认地图。
+const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
+const FALLBACK_MAP_ID: StringName = &"barrier_lanes"
+
 ## 开球倒计时的起始数字，按 3 → 2 → 1 递减。
 const COUNTDOWN_START := 3
 
@@ -110,6 +114,13 @@ var player: Player
 
 ## 本轮 Run；未由流程层设置时按调试模式只生成玩家本人。
 var _run: RunState
+
+## 本场地图预设；由流程层在挂载前传入，未传入时使用调试默认地图。
+var _map_preset: MapPreset
+
+## 当前地形的只读查询层 / 运行时可见与碰撞节点。
+var _terrain_map: TerrainMap
+var _map_terrain: MapTerrain
 
 ## 球场上由重生点生成的全部单位。
 var _units: Array[Unit] = []
@@ -147,6 +158,7 @@ var _ai_clock := 0.0
 func _ready() -> void:
 	# AI 决策先于单位物理执行，保证本帧意图在本帧移动中生效。
 	process_physics_priority = -10
+	_setup_map_terrain()
 	ball = ball_spawn.spawn_ball()
 	_spawn_units()
 	_setup_ai_teams()
@@ -245,6 +257,7 @@ func _build_world_view() -> WorldView:
 	view.prediction_horizon = maxf(ai_prediction_horizon, 0.0)
 	view.prediction_step = maxf(ai_prediction_step, 0.001)
 	view.elapsed_time = _ai_clock
+	view.terrain = _terrain_map
 
 	for unit in _units:
 		var snapshot := WorldView.UnitSnapshot.new()
@@ -374,6 +387,26 @@ func _freeze_entities() -> void:
 ## 由流程层在挂载球场前调用，传入本轮 Run；玩家与队友按 roster 生成。
 func configure_run(run: RunState) -> void:
 	_run = run
+
+
+## 由流程层在挂载球场前调用，传入当前场地图预设。
+func configure_map(map_preset: MapPreset) -> void:
+	_map_preset = map_preset
+
+
+## 根据当前地图预设构建内部墙/屏障的可见节点与地形查询层。
+func _setup_map_terrain() -> void:
+	var selected_map := _map_preset
+	if selected_map == null and MAP_TABLE != null:
+		selected_map = MAP_TABLE.get_by_id(FALLBACK_MAP_ID)
+
+	_map_terrain = MapTerrain.new()
+	_map_terrain.name = "MapTerrain"
+	_map_terrain.field_bounds = field_bounds
+	_map_terrain.map_preset = selected_map
+	add_child(_map_terrain)
+
+	_terrain_map = TerrainMap.new(selected_map, field_bounds)
 
 
 ## 按重生点生成双方：中间重生点生成玩家本人，上/下前场生成准备阶段的队友，敌方镜像且随机。

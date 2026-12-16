@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="MapTable" format=3]
+
+[ext_resource type="Script" path="res://scripts/match/map_table.gd" id="1_table"]
+[ext_resource type="Resource" path="res://scenes/match/maps/map_central_walls.tres" id="2_central"]
+[ext_resource type="Resource" path="res://scenes/match/maps/map_barrier_lanes.tres" id="3_barrier"]
+[ext_resource type="Resource" path="res://scenes/match/maps/map_standard.tres" id="4_standard"]
+
+[resource]
+script = ExtResource("1_table")
+maps = Array[ExtResource("2_central")]([ExtResource("2_central"), ExtResource("3_barrier"), ExtResource("4_standard")])
