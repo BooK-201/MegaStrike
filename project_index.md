@@ -29,7 +29,7 @@
   - `flow` 角色选择：种子输入框（留空自动生成）、角色列表（只能选 Alex）、确认后进入比赛准备。
   - `flow` 比赛准备：显示本轮随机种子、当前地图名称与队伍（玩家 + 两名队友）。
   - `run` 数据（部分）：`RunState` 持有随机种子、队伍与独立地图随机流，`UnitProfile` 保存个体快照；选角确认时由 `RunState` 生成玩家个体，再按种子随机抽取 2 名队友；每场准备前由流程层用地图随机流抽取地图索引。
-  - `match` 基础球场 `scenes/match/pitch.tscn`：纯黑墙 `TileMapLayer`、内部 15×9 格、以世界原点为中心、墙体碰撞与左右球门开口、居中的 `Camera2D`、`CanvasLayer` 计分板、左侧我方成员列表与屏幕中央开球倒计时、进球后回位、任一方先到 3 分时结束并发出 `match_finished`。
+  - `match` 基础球场 `scenes/match/pitch.tscn`：以世界原点为中心、居中的 `Camera2D`、`CanvasLayer` 计分板、左侧我方成员列表与屏幕中央开球倒计时、进球后回位、任一方先到 3 分时结束并发出 `match_finished`；场地尺寸、外围墙、球门与重生点由当前地图预设决定。
   - `match` 开球倒计时：每场开场与进球回位完成后，屏幕中央显示 3→2→1（`UILayer/Countdown`，白色大字加黑色描边）；倒计时结束前球与角色冻结、玩家不能移动；每档时长由 `Pitch.countdown_step` 控制。
   - `match` 开场镜头：仅每场开场倒计时期间，`Camera2D.zoom` 由 `Pitch.intro_zoom_start` 平滑过渡到正常取景（由远到近）；进球后的开球不触发。
   - `match` 进球演出：球门每次被球击中触发镜头震动；击破球门的那一下球不反弹，球门暂时关闭碰撞、不再阻挡球；随后进入 1.5 秒逐渐变慢的慢动作，期间球与场内所有物体按缩放时间继续运动、镜头推近被击破球门；慢动作不影响计时，结束后在复位阶段同时完成球与角色回位和镜头回位，再进入开球倒计时；终局进球按先到 3 分规则直接结束。
@@ -41,10 +41,10 @@
   - `match` 左侧我方成员列表：`UILayer/TeamList` 自上而下显示玩家与准备阶段队友；每行左侧纯色方形头像占位，右侧上方名字、下方血条，随单位生命值刷新。
   - 角色模板库 `scenes/match/character_table.tres`：`CharacterTable` 持有 `CharacterTemplate` 行，记录角色 `id`/`name`/`tag` 与可调数值；已实现按 `id` 查表与校验，已被选角界面与敌方重生点引用。
   - 球门 `scenes/match/goal.tscn`：左右各一，1×5 格封闭矩形占位，生命值归零触发得分。
-  - `match` 地图预设：`MapPreset`（`scripts/match/map_preset.gd`）与 `MapTable`（`scripts/match/map_table.gd`）定义内部墙/屏障格子；共享 `scenes/match/map_table.tres` 与 `scenes/match/maps/` 下的 3 张预设（标准球场、中央石墙、屏障走廊）。预设共用球场尺寸、左右球门与六个重生点。
-  - `match` 地形层：`MapTerrain` 运行时按预设生成内部墙与屏障的可见形状和碰撞；墙在碰撞层 1 同时阻挡球员与球，屏障在碰撞层 4 只阻挡球；球碰撞掩码为 9。`Pitch.configure_map()` 接收当前预设，直接打开球场时使用调试默认地图。
+  - `match` 地图预设：`MapPreset`（`scripts/match/map_preset.gd`）自带 `width_cells`、`height_cells` 与内部墙/屏障格；共享 `scenes/match/map_table.tres` 与 `scenes/match/maps/` 下的 5 张独立预设（标准球场、中央石墙、屏障走廊、紧凑球场、开阔球场）。每张地图的尺寸与障碍布局一起定义，不做尺寸与布局的排列组合。
+  - `match` 地形层：`MapTerrain` 运行时按预设尺寸生成外围墙环、内部墙与屏障的可见形状和碰撞；墙在碰撞层 1 同时阻挡球员与球，屏障在碰撞层 4 只阻挡球；球碰撞掩码为 9。`Pitch` 会同步重算内部场地、球门与六个重生点位置，并清空/隐藏场景里的旧固定外墙层；`Pitch.configure_map()` 接收当前预设，直接打开球场时使用调试默认地图。
   - `match` 地图选图：每场进入准备阶段前，`flow` 通过 `RunState` 的独立地图随机流抽取地图；准备界面显示地图名称，开始比赛时把同一预设交给球场。
-  - `match` 地形寻路与踢球：`TerrainMap` 提供球员可走层与球可通层查询；AI 用 `AStarGrid2D` 绕墙寻路，踢球候选按球路线过滤，拦截预测按内部墙/屏障近似反弹。
+  - `match` 地形寻路与踢球：`TerrainMap` 按当前预设尺寸提供球员可走层与球可通层查询；AI 用 `AStarGrid2D` 绕墙寻路，踢球候选按球路线过滤，拦截预测按内部墙/屏障近似反弹。
 - 当前没有完整比赛状态机（`KICKOFF`/`PLAYING`/`GOAL`）与结算数据；结算界面只是流程占位。
 - 球员目前只有生命值接口、血条与成员列表显示，尚无扣血来源、生命值归零规则与球员离场机制。
 - 玩家已可直接操控；队友与敌方由重生点生成并由 AI 控制；球与球员按 D-030 不做实体碰撞，触球只靠攻击范围内的击打。
@@ -100,10 +100,12 @@ E:\Godot\MegaStrike\
 │       ├── unit_visual.tscn      # 球员圆形占位图案
 │       ├── character_table.tres  # 角色模板库：CharacterTable，行是具体角色
 │       ├── map_table.tres        # 地图预设表：MapTable
-│       ├── maps\                 # 地图预设资源
+│       ├── maps\                 # 地图预设资源（每张独立定义尺寸与布局）
 │       │   ├── map_standard.tres # 标准球场
 │       │   ├── map_central_walls.tres # 中央石墙
-│       │   └── map_barrier_lanes.tres # 屏障走廊
+│       │   ├── map_barrier_lanes.tres # 屏障走廊
+│       │   ├── map_compact_court.tres # 紧凑球场（不同尺寸）
+│       │   └── map_wide_court.tres # 开阔球场（不同尺寸）
 │       ├── team_member_row.tscn  # 成员列表行：头像占位 + 名字 + 血条
 │       └── player.tscn           # 玩家：继承 Unit，键鼠操控、朝鼠标击打
 ├── scripts\
@@ -121,9 +123,9 @@ E:\Godot\MegaStrike\
 │       ├── ai_intent.gd          # AI 意图：移动方向、是否击打、击打方向
 │       ├── team_ai.gd            # 队伍 AI：主追球者选择与保持
 │       ├── world_view.gd         # AI 只读世界快照、地形直线/寻路查询与球路拦截预测
-│       ├── map_preset.gd         # 地图预设资源：id、名称、内部墙/屏障格
+│       ├── map_preset.gd         # 地图预设资源：id、名称、尺寸、内部墙/屏障格
 │       ├── map_table.gd          # 地图预设表：按 id 查预设
-│       ├── map_terrain.gd        # 运行时地形节点：绘制墙/屏障并生成各自碰撞层
+│       ├── map_terrain.gd        # 运行时地形节点：按尺寸生成外围墙/内部墙/屏障及碰撞
 │       ├── terrain_map.gd        # 地形查询层：格子阻挡、球员寻路、球路直线检查
 │       ├── ball.gd               # 球物理与 redirect()/respawn()、球门命中通知、半径查询
 │       ├── ball_spawn.gd         # 球重生点：运行时生成球并绑定重生位置

@@ -327,6 +327,15 @@
 - 文档同步：`project_index.md`、`docs/match.md`、`docs/flow.md`、`docs/run.md`、`docs/game_framework.md`、`AGENTS.md`、`project_rules.md`。
 - 只读验证：`--import`、`pitch.tscn` 600 帧与 `game_flow.tscn` 60 帧 headless smoke，退出码均 0；仅有环境级证书库错误。未做弹窗试玩与视觉验收；地图选择/准备界面显示的实际点击流程与屏障碰撞手感仍待试玩确认。
 
+## 2026-12-16：地图预设支持不同尺寸
+
+- 用户要求：加入不同尺寸的地图；每张地图独立，不做尺寸与障碍布局的排列组合。追加正式决策 D-043，局部修订 D-042 的共用尺寸部分。
+- `MapPreset` 新增 `width_cells`/`height_cells`；新增完整独立预设“紧凑球场”与“开阔球场”，原有三张 15×9 预设保留。
+- `MapTerrain` 改为按预设尺寸生成外围墙环、内部墙/屏障与碰撞，清空并隐藏场景内旧固定外墙层；`Pitch` 按预设重算内部场地矩形、球门、球重生点与六个重生点，`field_bounds` 改为运行时派生值。
+- `TerrainMap` 按预设网格尺寸配置 A*；`WorldView` 与 `AiController` 的球门开口判断改用固定 5 格球门开口，不再依赖 15×9 比例；AI 的移动和踢球查询随场地尺寸工作。
+- 文档同步：`design_decisions.md`、`docs/match.md`、`project_index.md`、`AGENTS.md`、`project_rules.md`。
+- 只读验证：`--import`、`pitch.tscn` 600 帧与 `game_flow.tscn` 60 帧 headless smoke，退出码均 0；仅有环境级证书库错误。未做弹窗试玩与视觉验收；新尺寸地图的镜头、外墙与重生点实际观感待试玩确认。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
