@@ -1,0 +1,25 @@
+# Godot 4 引擎缓存与导入产物
+.godot/
+
+# 导出与构建产物
+build/
+dist/
+export/
+export.cfg
+export_presets.cfg
+*.exe
+*.pck
+*.zip
+
+# 编辑器 / 系统临时文件
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.bak
+*.orig
+*.log
+
+# 本地个人覆盖，不入库
+AGENTS.local.md
+CLAUDE.local.md

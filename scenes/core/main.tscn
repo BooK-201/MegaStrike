@@ -1,0 +1,69 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/main.gd" id="1_main"]
+
+[node name="Main" type="Node"]
+script = ExtResource("1_main")
+
+[node name="World" type="Node" parent="."]
+
+[node name="UILayer" type="CanvasLayer" parent="."]
+
+[node name="Shell" type="Control" parent="UILayer"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Background" type="ColorRect" parent="UILayer/Shell"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.047, 0.055, 0.078, 1)
+
+[node name="Center" type="CenterContainer" parent="UILayer/Shell"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Layout" type="VBoxContainer" parent="UILayer/Shell/Center"]
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="Title" type="Label" parent="UILayer/Shell/Center/Layout"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.92, 0.95, 1, 1)
+theme_override_font_sizes/font_size = 64
+text = "MegaStrike"
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="UILayer/Shell/Center/Layout"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.68, 0.8, 1)
+theme_override_font_sizes/font_size = 18
+text = "游戏项目框架 · 玩法模块待接入"
+horizontal_alignment = 1
+
+[node name="Status" type="Label" parent="UILayer/Shell/Center/Layout"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.4, 0.58, 0.7, 1)
+theme_override_font_sizes/font_size = 14
+text = "正在启动…"
+horizontal_alignment = 1
+
+[node name="Hint" type="Label" parent="UILayer/Shell/Center/Layout"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.32, 0.42, 0.52, 1)
+theme_override_font_sizes/font_size = 13
+text = "Esc 退出"
+horizontal_alignment = 1

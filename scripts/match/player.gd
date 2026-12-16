@@ -1,0 +1,23 @@
+class_name Player
+extends Unit
+
+## 玩家角色：在 Unit 模板上增加键鼠操控。
+## 移动：WASD 或方向键（八方向）；击打：鼠标左键，方向为玩家指向鼠标。
+## 只负责读取本机输入；比赛状态、胜负与结算仍由比赛层决定。
+
+## 每物理帧读取移动与击打，再交给 Unit 基类处理移动和冷却。
+func _physics_process(delta: float) -> void:
+	var direction := Vector2(
+		Input.get_axis("player_move_left", "player_move_right"),
+		Input.get_axis("player_move_up", "player_move_down"))
+	move_in_direction(direction)
+
+	if Input.is_action_just_pressed("player_strike"):
+		try_strike()
+
+	super._physics_process(delta)
+
+
+## 玩家击打方向为自身指向鼠标，而不是指向球。
+func _get_kick_direction(_ball: Ball) -> Vector2:
+	return get_global_mouse_position() - global_position

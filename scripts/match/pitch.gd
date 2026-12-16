@@ -1,0 +1,409 @@
+class_name Pitch
+extends Node2D
+
+## 基础球场场景控制器：比分、球门命中、双方生成、重新开球与比赛结束判定。
+## 只负责本场景的编排；完整比赛状态机、AI 与结算仍不在这里。
+
+## 任一方比分达到该值后比赛立即结束。
+@export var score_to_win: int = 3
+
+## 进球破门时的慢动作时长，使用真实时间；球与角色的复位动作也在此时长内完成。
+@export var goal_slow_motion_duration: float = 1.5
+
+## 进球慢动作开始时的时间倍率，越小越慢。
+@export var goal_slow_motion_scale_start: float = 0.3
+
+## 进球慢动作结束时的时间倍率；在慢动作时长内由起始值逐渐变化到该值。
+@export var goal_slow_motion_scale_end: float = 0.05
+
+## 慢动作期间镜头推近球门时的缩放值。
+@export var goal_camera_zoom: float = 1.6
+
+## 慢动作结束后镜头回到正常取景的时长，单位：秒。
+@export var goal_camera_return_duration: float = 0.25
+
+## 球门每次被球击中时的镜头震动幅度，单位：像素。
+@export var goal_hit_shake_strength: float = 4.0
+
+## 球门每次被球击中时的镜头震动时长，使用真实时间。
+@export var goal_hit_shake_duration: float = 0.25
+
+## 开球倒计时每个数字显示的时长，单位：秒。
+@export var countdown_step: float = 1.0
+
+## 每场开场倒计时期间镜头缩放的起始值；结束值固定为正常取景。
+@export var intro_zoom_start: float = 0.8
+
+## 敌方随机生成使用的角色模板表；为空时不生成敌方单位。
+@export var enemy_table: CharacterTable
+
+## 敌方单位的占位颜色，用于和队友区分。
+@export var enemy_color: Color = Color(1, 0.35, 0.35, 1)
+
+## 任一方先到 score_to_win 分时发出；由外部流程切换到结算。
+signal match_finished
+
+const PLAYER_SCENE: PackedScene = preload("res://scenes/match/player.tscn")
+const UNIT_SCENE: PackedScene = preload("res://scenes/match/unit.tscn")
+
+## 开球倒计时的起始数字，按 3 → 2 → 1 递减。
+const COUNTDOWN_START := 3
+
+@onready var left_goal: Goal = $LeftGoal
+@onready var right_goal: Goal = $RightGoal
+@onready var ball_spawn: BallSpawn = $BallSpawn
+@onready var own_goal_spawn: Marker2D = $OwnGoalSpawn
+@onready var own_forward_top_spawn: Marker2D = $OwnForwardTopSpawn
+@onready var own_forward_bottom_spawn: Marker2D = $OwnForwardBottomSpawn
+@onready var enemy_goal_spawn: Marker2D = $EnemyGoalSpawn
+@onready var enemy_forward_top_spawn: Marker2D = $EnemyForwardTopSpawn
+@onready var enemy_forward_bottom_spawn: Marker2D = $EnemyForwardBottomSpawn
+@onready var scoreboard: Label = $UILayer/Scoreboard
+@onready var team_list: TeamHud = $UILayer/TeamList
+@onready var countdown_label: Label = $UILayer/Countdown
+@onready var camera: Camera2D = $Camera2D
+
+## 由 BallSpawn 在运行时生成，不是球场场景里的预置节点。
+var ball: Ball
+
+## 玩家本人；由 OwnGoalSpawn 在运行时生成。
+var player: Player
+
+## 本轮 Run；未由流程层设置时按调试模式只生成玩家本人。
+var _run: RunState
+
+## 球场上由重生点生成的全部单位。
+var _units: Array[Unit] = []
+
+## 我方单位（玩家本人 + 队友），按生成顺序显示在左侧成员列表。
+var _own_units: Array[Unit] = []
+
+## 每个单位对应的重生点；重新开球时用它回到原位。
+var _unit_spawns := {}
+
+## 左/右比分分别对应左/右两方；左门被破则右方得分，反之亦然。
+var _left_score := 0
+var _right_score := 0
+var _is_resetting := false
+var _is_finished := false
+var _kickoff_tween: Tween
+var _countdown_tween: Tween
+var _intro_zoom_tween: Tween
+var _camera_return_tween: Tween
+var _shake_tween: Tween
+var _is_slow_motion := false
+
+
+func _ready() -> void:
+	ball = ball_spawn.spawn_ball()
+	_spawn_units()
+	left_goal.hit.connect(_on_goal_hit, CONNECT_DEFERRED)
+	right_goal.hit.connect(_on_goal_hit, CONNECT_DEFERRED)
+	left_goal.depleted.connect(_on_goal_depleted.bind(left_goal), CONNECT_DEFERRED)
+	right_goal.depleted.connect(_on_goal_depleted.bind(right_goal), CONNECT_DEFERRED)
+	_update_scoreboard()
+	team_list.show_members(_own_units)
+	_start_initial_kickoff()
+
+
+## 离开场景树时恢复全局时间倍率，避免慢动作状态泄漏到下一场。
+func _exit_tree() -> void:
+	if _is_slow_motion:
+		Engine.time_scale = 1.0
+		_is_slow_motion = false
+
+
+## 每场比赛开场：球与角色已生成在各自重生点，冻结后直接进入开球倒计时，同时镜头由远拉近。
+func _start_initial_kickoff() -> void:
+	_is_resetting = true
+	_freeze_entities()
+	_start_countdown()
+	_play_intro_zoom()
+
+
+## 仅每场开场播放一次：倒计时期间镜头从 intro_zoom_start 平滑过渡到正常取景。
+func _play_intro_zoom() -> void:
+	if _intro_zoom_tween != null and _intro_zoom_tween.is_valid():
+		_intro_zoom_tween.kill()
+
+	camera.zoom = Vector2.ONE * intro_zoom_start
+	_intro_zoom_tween = create_tween()
+	_intro_zoom_tween.tween_property(camera, "zoom", Vector2.ONE, COUNTDOWN_START * countdown_step).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+## 冻结球与所有单位：停止物理处理并清空运动状态，开球回位与倒计时期间使用。
+func _freeze_entities() -> void:
+	ball.velocity = Vector2.ZERO
+	ball.set_physics_process(false)
+
+	for unit in _units:
+		unit.reset_state()
+		unit.set_physics_process(false)
+
+
+## 由流程层在挂载球场前调用，传入本轮 Run；玩家与队友按 roster 生成。
+func configure_run(run: RunState) -> void:
+	_run = run
+
+
+## 按重生点生成双方：中间重生点生成玩家本人，上/下前场生成准备阶段的队友，敌方镜像且随机。
+func _spawn_units() -> void:
+	var own_spawns: Array[Marker2D] = [own_goal_spawn, own_forward_top_spawn, own_forward_bottom_spawn]
+	var enemy_spawns: Array[Marker2D] = [enemy_goal_spawn, enemy_forward_top_spawn, enemy_forward_bottom_spawn]
+
+	player = _spawn_player(own_goal_spawn)
+	if player == null:
+		return
+
+	if _run != null:
+		for index in range(1, mini(_run.roster.size(), own_spawns.size())):
+			_spawn_teammate(own_spawns[index], _run.roster[index])
+
+	_spawn_enemies(enemy_spawns)
+
+
+## 玩家本人生成在己方球门前的重生点；有 Run 时套用 roster 中的玩家个体。
+func _spawn_player(spawn: Marker2D) -> Player:
+	var instance := PLAYER_SCENE.instantiate()
+	var unit := instance as Player
+	if unit == null:
+		instance.free()
+		push_error("Pitch：player_scene 根节点不是 Player。")
+		return null
+
+	if _run != null and not _run.roster.is_empty():
+		_apply_profile(unit, _run.roster[0])
+
+	_register_unit(unit, spawn, true)
+	return unit
+
+
+## 队友生成在前场重生点，角色与数值由准备阶段的 roster 决定。
+func _spawn_teammate(spawn: Marker2D, profile: UnitProfile) -> void:
+	var instance := UNIT_SCENE.instantiate()
+	var unit := instance as Unit
+	if unit == null:
+		instance.free()
+		push_error("Pitch：unit_scene 根节点不是 Unit。")
+		return
+
+	_apply_profile(unit, profile)
+	_register_unit(unit, spawn, true)
+
+
+## 敌方 3 个重生点各随机生成 1 名单位；随机走全局随机（不属于种子流，见 D-020、D-021）。
+func _spawn_enemies(spawns: Array[Marker2D]) -> void:
+	if enemy_table == null or enemy_table.characters.is_empty():
+		return
+
+	for spawn in spawns:
+		var template := enemy_table.characters[randi_range(0, enemy_table.characters.size() - 1)]
+		if template == null:
+			continue
+
+		var instance := UNIT_SCENE.instantiate()
+		var unit := instance as Unit
+		if unit == null:
+			instance.free()
+			push_error("Pitch：unit_scene 根节点不是 Unit。")
+			return
+
+		# 敌方不在 Run 队伍里，只借用个体快照把模板数值拷到单位上。
+		_apply_profile(unit, UnitProfile.from_template(template, false))
+		_register_unit(unit, spawn)
+		_tint(unit, enemy_color)
+
+
+## 把个体快照的数值写到单位上；必须在 add_child 前调用，保证攻击范围按新值同步。
+func _apply_profile(unit: Unit, profile: UnitProfile) -> void:
+	unit.display_name = profile.display_name
+	unit.move_speed = profile.move_speed
+	unit.attack_power = profile.attack_power
+	unit.attack_range_scale = profile.attack_range_scale
+	unit.strike_cooldown = profile.strike_cooldown
+
+
+## 把单位挂到球场并记住它对应的重生点；位置用局部坐标，与重生点同属球场。
+func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
+	unit.position = spawn.position
+	add_child(unit)
+	_units.append(unit)
+	if is_own:
+		_own_units.append(unit)
+	_unit_spawns[unit] = spawn
+
+
+## 用占位颜色区分敌我：身体与头顶血条一起改色；单位没有 Visual 时只改血条。
+func _tint(unit: Unit, color: Color) -> void:
+	var visual := unit.get_node_or_null("Visual") as Polygon2D
+	if visual != null:
+		visual.color = color
+	unit.health_bar_color = color
+
+
+func _on_goal_depleted(goal: Goal) -> void:
+	if _is_resetting or _is_finished:
+		return
+
+	if goal == left_goal:
+		_right_score += 1
+	elif goal == right_goal:
+		_left_score += 1
+	else:
+		return
+
+	_update_scoreboard()
+
+	if _left_score >= score_to_win or _right_score >= score_to_win:
+		_finish_match()
+	else:
+		_start_goal_reaction(goal)
+
+
+## 球门每次被球击中（包括未击破的命中）：播放镜头震动。
+func _on_goal_hit() -> void:
+	if _is_finished:
+		return
+	_play_goal_hit_shake()
+
+
+func _play_goal_hit_shake() -> void:
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+
+	camera.offset = Vector2.ZERO
+	_shake_tween = create_tween()
+	_shake_tween.set_ignore_time_scale(true)
+	_shake_tween.tween_method(_apply_shake_offset, 0.0, 1.0, goal_hit_shake_duration)
+
+
+## 按进度生成逐渐衰减的镜头随机偏移；进度到 1 时偏移归零。
+func _apply_shake_offset(progress: float) -> void:
+	var decay := 1.0 - progress
+	camera.offset = Vector2(sin(progress * 80.0), cos(progress * 63.0)) * goal_hit_shake_strength * decay
+
+
+## 进球（未达到结束比分）：不冻结场内物体，球与所有单位继续按缩放后的时间运动，同时把镜头推向球门。
+func _start_goal_reaction(goal: Goal) -> void:
+	_is_resetting = true
+	_hide_countdown()
+
+	if _kickoff_tween != null and _kickoff_tween.is_valid():
+		_kickoff_tween.kill()
+	if _countdown_tween != null and _countdown_tween.is_valid():
+		_countdown_tween.kill()
+	if _intro_zoom_tween != null and _intro_zoom_tween.is_valid():
+		_intro_zoom_tween.kill()
+	if _camera_return_tween != null and _camera_return_tween.is_valid():
+		_camera_return_tween.kill()
+
+	_is_slow_motion = true
+	Engine.time_scale = goal_slow_motion_scale_start
+
+	_kickoff_tween = create_tween()
+	_kickoff_tween.set_parallel(true)
+	_kickoff_tween.set_ignore_time_scale(true)
+	_kickoff_tween.tween_property(camera, "position", goal.position, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_kickoff_tween.tween_property(camera, "zoom", Vector2.ONE * goal_camera_zoom, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_kickoff_tween.tween_method(_apply_slow_motion_scale, goal_slow_motion_scale_start, goal_slow_motion_scale_end, goal_slow_motion_duration)
+	_kickoff_tween.chain().tween_callback(_finish_goal_reaction)
+
+
+## 慢动作期间按真实时间推进地调整时间倍率；倍率越小，游戏时间越慢。
+func _apply_slow_motion_scale(time_scale: float) -> void:
+	Engine.time_scale = time_scale
+
+
+## 慢动作结束：恢复正常时间倍率与物理，冻结实体，并在镜头回位的同时把球与角色复位，随后进入开球倒计时。
+func _finish_goal_reaction() -> void:
+	if _is_slow_motion:
+		Engine.time_scale = 1.0
+		_is_slow_motion = false
+
+	_freeze_entities()
+
+	if _camera_return_tween != null and _camera_return_tween.is_valid():
+		_camera_return_tween.kill()
+	_camera_return_tween = create_tween()
+	_camera_return_tween.set_parallel(true)
+	_camera_return_tween.tween_property(camera, "position", Vector2.ZERO, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_camera_return_tween.tween_property(camera, "zoom", Vector2.ONE, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_camera_return_tween.tween_property(ball, "global_position", ball_spawn.global_position, goal_camera_return_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	for unit in _units:
+		var spawn: Marker2D = _unit_spawns[unit]
+		_camera_return_tween.tween_property(unit, "global_position", spawn.global_position, goal_camera_return_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_camera_return_tween.chain().tween_callback(_start_countdown)
+
+
+## 任一方达到目标比分：冻结球与所有单位，停止开球流程，发出结束信号。
+func _finish_match() -> void:
+	_is_finished = true
+
+	if _is_slow_motion:
+		Engine.time_scale = 1.0
+		_is_slow_motion = false
+
+	_freeze_entities()
+
+	if _kickoff_tween != null and _kickoff_tween.is_valid():
+		_kickoff_tween.kill()
+	if _countdown_tween != null and _countdown_tween.is_valid():
+		_countdown_tween.kill()
+	if _intro_zoom_tween != null and _intro_zoom_tween.is_valid():
+		_intro_zoom_tween.kill()
+	if _camera_return_tween != null and _camera_return_tween.is_valid():
+		_camera_return_tween.kill()
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+	camera.position = Vector2.ZERO
+	camera.zoom = Vector2.ONE
+	camera.offset = Vector2.ZERO
+
+	_hide_countdown()
+	match_finished.emit()
+
+
+## 球与角色都归位后开始倒计时：按 3 → 2 → 1 显示，结束后恢复比赛。
+func _start_countdown() -> void:
+	if _countdown_tween != null and _countdown_tween.is_valid():
+		_countdown_tween.kill()
+
+	_countdown_tween = create_tween()
+	for number in range(COUNTDOWN_START, 0, -1):
+		_countdown_tween.tween_callback(_show_countdown_number.bind(number))
+		_countdown_tween.tween_interval(countdown_step)
+	_countdown_tween.tween_callback(_finish_kickoff)
+
+
+func _show_countdown_number(number: int) -> void:
+	countdown_label.text = str(number)
+	countdown_label.visible = true
+
+
+func _hide_countdown() -> void:
+	countdown_label.visible = false
+	countdown_label.text = ""
+
+
+## 倒计时结束：球与角色回到最终站位并恢复物理处理，恢复正常比赛。
+func _finish_kickoff() -> void:
+	_hide_countdown()
+
+	ball.global_position = ball_spawn.global_position
+	ball.velocity = Vector2.ZERO
+	ball.set_physics_process(true)
+
+	for unit in _units:
+		var spawn: Marker2D = _unit_spawns[unit]
+		unit.global_position = spawn.global_position
+		unit.reset_state()
+		unit.reset_health()
+		unit.set_physics_process(true)
+
+	left_goal.reset_health()
+	right_goal.reset_health()
+	_is_resetting = false
+
+
+func _update_scoreboard() -> void:
+	scoreboard.text = "%d:%d" % [_left_score, _right_score]

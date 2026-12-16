@@ -1,0 +1,242 @@
+# history — 建立记录与教训
+
+> 本文件只在回溯历史、排错或需要背景时读；开工不必读。
+> 记录按时间追加，不覆盖旧条目。
+
+## 2026-12-08：建立类型中立的项目框架
+
+- 参考 `E:\Godot\Dash` 与 `E:\Godot\Mist` 的工程结构、文档路由与协作约定，建立 MegaStrike 的骨架。
+- 用户说明 MegaStrike 的游戏类型与 Dash 不同，具体模块和玩法之后再补充；因此本次只做框架，不复制 Dash 的平台跳跃玩法、场景、脚本与数值。
+- 建立 `scenes/core/main.tscn` 与 `scripts/core/main.gd`：核心外壳、`World` / `UILayer` 挂载点、`Shell` 显示与 Esc 退出。`World` 使用普通 `Node`，不预设 2D/3D 或视角。
+- 建立 `project_index.md`、`project_rules.md`、`AGENTS.md`、`docs/core.md`，并预留 `assets/`、`addons/`。
+- 未新增 Autoload、事件总线、存档、输入映射、玩法目录或占位角色。
+- 未初始化 Git；版本管理待用户决定。
+
+## 2026-12-08：确认肉鸽弹球足球方向，转为文本框架
+
+- 用户补充：MegaStrike 是肉鸽弹球（踢球）游戏；玩家是教练兼守门员，培养球员，与队友、对手一起踢球；循环为“比赛奖励 → 招募/训练升级 → 布置战术 → 比赛”。
+- 用户明确要求：**不要构建具体代码，只写文本框架**。因此本轮没有新增任何 `.gd`、`.tscn`、`.tres`、Autoload、输入映射或玩法目录。
+- 新增 `docs/game_framework.md`：总体循环、模块划分、数据契约、比赛/AI/经济/UI/异常/验收与待确认决策。
+- 新增设计态模块文档 `docs/run.md`、`docs/meta.md`、`docs/match.md`；全部标注未实现。
+- 更新 `project_index.md`、`project_rules.md`、`AGENTS.md`、`docs/core.md`：区分“现状”与“设计态”，并写入“未明确说开始实现前不写代码”的硬规则。
+- 当前唯一实现仍是 `core` 外壳；`run` / `meta` / `match` 均未建目录、未建场景。
+
+## 2026-12-08：确立“草案 / 正式版”效力
+
+- 用户补充注意事项：刚才写的框架是草稿；具体实施时如果机制有变，以正式版为准。
+- 新增 `docs/design_decisions.md` 作为正式决策入口，记录 D-001～D-007；只有 `CONFIRMED` 条目是正式机制。
+- 明确 `game_framework`、`run`、`meta`、`match` 为草案；草案用于讨论与细化，与正式版冲突时正式版优先。
+- 更新 `project_rules.md`、`project_index.md`、`AGENTS.md`、`docs/core.md`：写入草案/正式版效力、冲突处理与变更流程。
+- 仍未新增任何代码、场景、Autoload 或模块目录。
+
+## 2026-12-09：添加基础球场
+
+- 用户授权实现 `match` 的第一部分：基础球场。
+- 新增 `scenes/match/pitch.tscn`：`Pitch`（`Node2D`）下挂 `Walls`（`TileMapLayer`），以 `assets/match/wall_black.png`（32×32 纯黑）为图块，`TileSet` 内联在场景中。
+- 球场以世界原点为中心：内部空白横向 15 格 × 纵向 9 格（480×288 像素），墙环 17×11 格；`Walls` 偏移半个格子，使上下左右轴对称。
+- 未添加球门、碰撞、球、球员、脚本、相机或特效，也未接入 `Main.World`。
+- 用 Godot 4.7.2 的 `--headless --import` 导入 PNG；`project.godot` 未变化。
+
+## 2026-12-09：放宽 headless 为只读验证
+
+- 复盘后用户同意：允许 `--import`、场景 smoke load、`--check-only` 等只读 headless 命令；执行前说明目的，设固定硬超时，超时即杀、不自动重试，成功需退出码 0 且无 `ERROR` / `SCRIPT ERROR`。
+- 自写 headless 测试脚本仍禁止；headless 通过不等于视觉验收。
+- 同步 `project_rules.md` 第 1 节、`project_index.md` 第 8 节、`AGENTS.md` 第 3 节、`docs/core.md` 第 7 节与 `docs/game_framework.md` 第 14 节；教训 4 改为“静态核对优先，headless 只做只读验证”。
+
+## 2026-12-09：添加球与球重生点
+
+- 用户授权实现 `match` 的球：20×20 纯白封闭圆形、固定减速度、撞墙完全反弹、提供 `redirect(speed, direction)`，并在球场正中央放图案一致的球重生点。
+- 新增 `scenes/match/ball.tscn`、`ball_spawn.tscn`、`ball_visual.tscn` 与 `scripts/match/ball.gd`、`ball_visual.gd`。
+- 球用 `CharacterBody2D` + `move_and_collide()` 自定义反射，保证按固定减速度减速且反弹不损失速度；球在碰撞层 2、掩码 1。
+- 基础球场 `TileSet` 增加物理层与逐格矩形碰撞多边形；球场场景挂上 `BallSpawn` 与 `Ball`，`Ball.spawn_point_path` 指向 `BallSpawn`。
+- 球与重生点共用 `ball_visual.tscn` 图案，保证视觉一致。
+- 更新正式决策 D-008～D-010，以及索引、`AGENTS.md`、`project_rules.md`、`core.md`、`match.md`、`game_framework.md` 的现状描述。
+- 只读验证：两个新脚本 `--headless --check-only` 退出码 0；球场 `--headless --quit-after` smoke load 退出码 0。`--import` 因沙箱无法读根证书、无法写用户编辑器配置而报环境错误，但资源已导入；未做弹窗试玩或视觉验收。
+
+## 2026-12-09：优化文档读取规则
+
+- 复盘球实现：token 大头是通读文档与同步 8 个文档，代码只有约 4KB。
+- 在 `project_rules.md` 第 0/3/8/11 节、`AGENTS.md` 第 2/3 节、`project_index.md` 第 0/7 节写入「窄读协议」。
+- 规则要点：`project_index.md` 是唯一整读入口；`design_decisions.md` 只取相关 `CONFIRMED` 行；模块文档先 `grep` 再读命中段；除索引外单任务累计默认 ≤ 200 行；扩读须说明理由；`history.md` 不在开工读取范围；文档同步同样按窄读。
+
+## 2026-12-09：添加球员（unit）模板
+
+- 用户授权实现比赛的基础踢球单位，英文定名 `unit`（不用 player，避免与玩家混淆）：八方向移动、朝任意方向击球、力量属性决定击球初速、20×20 圆形、攻击范围为自身尺寸的可调倍率、攻击范围与球重合时可击打、击打有独立冷却；并允许直接控制或改参数测试。
+- 新增 `scenes/match/unit.tscn`、`unit_visual.tscn` 与 `scripts/match/unit.gd`、`unit_visual.gd`；`Unit` 用 `CharacterBody2D`，碰撞层 3、掩码 1（只撞墙），`AttackRange`（`Area2D`，掩码 2）检测球。
+- 踢球走 `Ball.redirect()`：方向取“自身指向球”，初速 = `base_kick_speed` × `power`；冷却期间 `try_strike()` 直接返回 `false`。
+- 新增测试用控制器 `scripts/match/unit_debug_control.gd`，在 `pitch.tscn` 里挂一名 `Unit` 与 `UnitDebugControl`；方向键移动、空格/回车击打，不新增输入映射（复用内置 `ui_*`）。
+- 追加正式决策 D-011；更新 `docs/match.md` 3.1.1/3.5/6.2、`project_index.md` 的现状与目录树、`AGENTS.md` 的现状摘要。
+- 顺带把草案里球员的英文概念名统一为 `unit`：`PlayerProfile` → `UnitProfile`、`recruit_player()` / `train_player()` → `recruit_unit()` / `train_unit()`。
+- 只读验证：三个新脚本 `--headless --check-only` 退出码 0；`pitch.tscn` smoke load 在重定向 `APPDATA`（沙箱无法写用户目录）后退出码 0，无 `SCRIPT ERROR`；仅有环境级证书库读取错误。未做弹窗试玩或视觉验收。
+
+## 2026-12-09：球门、计分板与重新开球
+
+- 用户要求增加左右球门、顶部计分板，以及球门被击破后的重新开球/重置动作。
+- 追加正式决策 D-012～D-014：球门 1×5 格、开口外 1 格、3 点生命值；计分板为 UI、顶部居中、`x:x`；重新开球为减速补间重置。
+- 新增 `scenes/match/goal.tscn`、`scripts/match/goal.gd` 与 `scripts/match/pitch.gd`；删除左右墙中间各 5 格，球门放在开口外 1 格。
+- 球撞到 `Goal` 时调用 `take_hit()`；球门归零后由 `pitch.gd` 加分并启动 1 秒重新开球；球与角色暂停物理，按减速曲线回到 `BallSpawn`/`UnitSpawn`，随后恢复球门生命值与实体状态。
+- 球场内新增 `UILayer`（`CanvasLayer`）与顶部居中 `Scoreboard`（`Label`），显示左右比分。
+- 只读 headless `--import` 与 `pitch.tscn` smoke load 均退出码 0；输出仅有环境级错误（系统证书库、`user://` 日志路径），没有项目脚本或资源错误。
+
+## 2026-12-09：添加玩家与键鼠操控
+
+- 用户要求增加玩家：WASD 或方向键移动，鼠标左键击打，击打方向为玩家指向鼠标的方向。
+- 追加正式决策 D-015。
+- 新增 `scenes/match/player.tscn`、`scripts/match/player.gd`；`Player` 继承 `Unit`，覆盖 `_get_kick_direction()` 使击球方向指向鼠标；移动、攻击范围、力量与冷却沿用模板。
+- `Unit` 增加 `_get_kick_direction()` 钩子，默认返回“自身指向球”；`_kick()` 改用该钩子，模板行为不变。
+- `project.godot` 新增玩家输入映射：`player_move_up/down/left/right`（WASD 与方向键）与 `player_strike`（鼠标左键）。
+- `pitch.tscn` 用 `Player` 替换原测试用 `Unit` + `UnitDebugControl`，`UnitSpawn` 改为 `PlayerSpawn`；`pitch.gd` 的重新开球改管 `Player`；删除已无引用的 `unit_debug_control.gd`。
+- 更新 `docs/match.md` 3.5/3.5.1/3.8/5.1/5.2/6.2、索引、`AGENTS.md`、`project_rules.md`、`docs/core.md`、`docs/game_framework.md`。
+- 只读验证：`player.gd`/`unit.gd`/`pitch.gd` `--check-only` 退出码 0；`pitch.tscn` smoke load 退出码 0，无脚本/资源错误或 InputMap 错误；仅有环境级证书库错误。未做弹窗试玩与视觉验收。
+
+## 2026-12-09：收敛文档状态与代理流程
+
+- 复盘两轮实现的 token/时间成本：主要花在状态清单重复维护、超长单行复制、整段读取，以及一次误扫盘。
+- 现状/已实现清单收敛到 [project_index.md](../project_index.md) 第 1 节；`AGENTS.md`、`project_rules.md`、`game_framework.md`、`core.md`、`match.md` 头部不再复述完整清单，改为链接。
+- `project_index.md` 的“已实现”拆成逐项短行；索引与 `AGENTS.md` 的长状态行同步拆短。
+- 窄读协议补充：单次读取以 `grep` 命中行前后 20–40 行为主；`history.md` 只读尾部或命中段。
+- headless 验证改为合并执行：一次 `--import` + 一次场景 smoke 覆盖被引用脚本；`--check-only` 只用于新增或大改脚本。
+- 本机事实改放 `AGENTS.local.md`（已 gitignore）：引擎路径、`APPDATA` 重定向等；`AGENTS.md` 只保留通用发现顺序与“如存在先读”的指针。
+- 新增教训 16～20。
+
+## 2026-12-09：球场不预置球，改由球重生点生成
+
+- 用户纠正：基础球场不应有 `Ball` 节点，球由球重生点生成。
+- 新增 `scripts/match/ball_spawn.gd`：`BallSpawn` 持有 `ball_scene`，`spawn_ball()` 实例化球、绑定重生点并挂到球场根节点，`respawn_ball()` 回位或重新生成。
+- 删除 `pitch.tscn` 的 `Ball` 节点与 `spawn_point_path` 覆盖；`pitch.gd` 在 `_ready` 中从 `BallSpawn.spawn_ball()` 取球。
+- `Ball` 移除 `spawn_point_path`，改由 `set_spawn_point()` 注入。
+- 追加正式决策 D-016，D-010 标记 `SUPERSEDED`。
+- 只读验证：`--import` 退出码 0；第一次 pitch smoke 因 `_ready` 中 `add_child` 父节点忙碌报错，改为 deferred 后第二次 smoke 退出码 0，仅剩环境级证书错误；未做弹窗试玩。
+
+## 2026-12-10：流程骨架与“先到 3 分”结束
+
+- 用户要求：主界面加“开始游戏”，进入角色选择（只有确认），再进入比赛；比赛流程为准备 → 比赛 → 结算；任一方先到 3 分结束；结算后进入下一场准备。
+- 追加正式决策 D-017（先到 3 分结束）与 D-018（流程骨架）。
+- 新增 `flow` 模块：`scenes/flow/game_flow.tscn` 作为主场景，`main_menu` / `character_select` / `match_prepare` / `match_result` 四个界面各只有一个推进按钮；`flow_screen.gd` 统一发出 `advanced`。
+- `game_flow.gd` 运行时实例化 `core/main.tscn`，隐藏外壳，界面挂 `UILayer`、球场挂 `World`；每场开始都新建球场实例。
+- `project.godot` 主场景改为 `res://scenes/flow/game_flow.tscn`。
+- `pitch.gd` 增加 `score_to_win` 与 `match_finished`：达到目标比分时冻结球与玩家、取消重新开球并发出结束信号。
+- 文档同步：新增 `docs/flow.md`，更新索引、`design_decisions.md`、`core.md`、`match.md`、`AGENTS.md`、`project_rules.md`。
+- 只读验证：`--import` 与 `game_flow.tscn`、`pitch.tscn` 两次 smoke load 均退出码 0，仅有环境级证书错误；未做弹窗试玩与视觉验收。
+
+## 2026-12-10：随机种子、选角与初始建队
+
+- 用户要求：增加随机种子系统；开始游戏后选 player 角色（只能 Alex），生成玩家个体到队伍；选完按随机种子随机生成两名队友个体到队伍；只有提到随机种子的随机才用种子随机流。
+- 追加正式决策 D-020，并把“玩家本人是否进角色模板表”从未决项中移除。
+- 新增 `scripts/run/`：`RunState` 持有 `run_seed`、`roster` 与种子随机流，`start_new_run()` 生成玩家个体并抽取两名不同角色队友；`UnitProfile` 保存从 `CharacterTemplate` 拷贝的数值快照（英文名沿用既有草案的 `UnitProfile`，避免与比赛 `Player` 节点混淆）。
+- `character_select` 改为角色列表 + 种子输入：列表由 `character_table.tres` 填充，只有 Alex 可选；确认发出 `confirmed(player_character_id, seed_text)`。
+- `game_flow.gd` 解析种子（留空 `randi()`、整数直用、其他文本哈希）并创建 `RunState`；`match_prepare` 显示种子与队伍摘要。
+- 种子随机流只用于种子驱动的队友生成；自动生成种子走全局随机，避免其他随机消耗种子序列。
+- 文档同步：`design_decisions.md`、`project_index.md`、`run.md`、`flow.md`、`game_framework.md`。
+- 只读验证：`--import` 与 `game_flow.tscn` smoke load；未做弹窗试玩与视觉验收。
+
+## 2026-12-10：双方重生点与球队生成
+
+- 用户要求：基础球场我方 3 个重生点（中间靠球门生成玩家本人，上下前场生成准备阶段的队友），敌方 3 个重生点与我方镜像并随机生成单位。
+- 追加正式决策 D-021。
+- `pitch.tscn` 用 6 个 `Marker2D` 重生点替换原 `PlayerSpawn` + 预置 `Player`；根节点新增 `enemy_table`（指向 `character_table.tres`）与 `enemy_color`。
+- `pitch.gd` 增加 `configure_run(run)`、按重生点生成双方、套用 `UnitProfile`/模板数值、敌方用全局随机抽表、全体单位重新开球回位与结束冻结。
+- `game_flow.gd` 在挂载球场前调用 `configure_run(_run)`。
+- 副作用：玩家本人数值改为读 `run.roster[0]`（Alex 快照），不再只吃 `player.tscn` 默认值。
+- 文档同步：`design_decisions.md`、`project_index.md`、`match.md` 3.1.1/3.3/3.3.1/3.3.2/3.5.1/3.8、`flow.md`。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗试玩与视觉验收。
+
+## 2026-12-15：拖动标题栏移动窗口时画面滞后
+
+- 用户反馈：拖动窗口时摄像机会飘、滞后；确认是按住标题栏移动窗口，不是缩放窗口。
+- 误诊与撤回：最初按“窗口缩放带动居中相机重新取景”处理，加了 `canvas_items` + `keep` 拉伸模式；确认是移动窗口后已撤回，相机与拉伸模式都与此问题无关。
+- 排查：`Camera2D` 固定在原点、无脚本驱动、无平滑；标题栏拖动由 Windows 的窗口移动模态循环接管，Godot 用 `WM_TIMER` 继续跑主循环（引擎 issue #74497 的标题栏帧更新问题也属这一层）。项目侧可调的只有呈现排队延迟。
+- 处理：`project.godot` 的 `rendering/rendering_device/vsync/swapchain_image_count` 改为双缓冲，降低 V-Sync 开启时的呈现延迟；未关闭 V-Sync（避免画面撕裂）。
+- 文档同步：`project_index.md`、`AGENTS.md`。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗视觉验收。
+
+## 2026-12-15：开球倒计时
+
+- 用户要求：每场比赛开场与进球后的开球增加 3→2→1 倒计时，显示在屏幕中央，白色大字加黑色描边；进球后等球与角色归位再开始；倒计时结束前角色不能移动。
+- 追加正式决策 D-023。
+- `pitch.tscn` 的 `UILayer` 新增 `Countdown`（`Label`，居中锚点、白字黑描边、默认隐藏）。
+- `pitch.gd` 新增 `countdown_step`、`_start_initial_kickoff()`、`_freeze_entities()`、`_start_countdown()`、`_show_countdown_number()`、`_hide_countdown()`；开场冻结后直接倒计时，进球后回位补间结束再倒计时；倒计时结束才恢复物理与输入，结束比赛或开始新开球会清理倒计时补间并隐藏数字。
+- 文档同步：`design_decisions.md`、`project_index.md`、`match.md` 状态、2.1、3.7、3.8、4、5.2。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
+## 2026-12-15：开场镜头由远拉近
+
+- 用户要求：比赛刚开始的开球倒计时同时，镜头从 80% 逐渐缩放到 100%，营造由远到近的感觉；每场比赛只播放一次，不是每次开球。
+- 追加正式决策 D-024。
+- `pitch.gd` 新增 `intro_zoom_start` 与 `_play_intro_zoom()`；仅在 `_start_initial_kickoff()` 中调用，过渡时长与开场倒计时一致（`COUNTDOWN_START × countdown_step`）；进球后的 `_start_kickoff()` 不调用；结束比赛时终止镜头补间并恢复正常取景。
+- 文档同步：`design_decisions.md`、`project_index.md`、`match.md` 3.1.1 与 3.8。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
+## 2026-12-15：进球镜头反馈、慢动作与复位整合
+
+- 用户要求：球门被打中时镜头震动；球门被击破那一下球不反弹；镜头放大移向球门并进入慢动作，1.5 秒后恢复正常；已有球与角色复位动作整合到这段动作中。
+- 追加正式决策 D-025（为 D-012 增加破门不反弹例外，取代 D-014 中独立的 1 秒回位）。
+- `goal.gd` 新增 `hit` 信号，`take_hit()` 改为返回本次命中是否击破球门。
+- `ball.gd` 在击破球门的碰撞上不再反弹，球停在撞击处。
+- `pitch.gd` 连接 `hit` 并新增镜头震动、破门慢动作与镜头推近、复位与镜头回位；慢动作/镜头/复位补间使用 `set_ignore_time_scale(true)` 按真实时间推进；`Engine.time_scale` 在慢动作结束、比赛结束与离树时恢复；终局进球仍按 D-017 直接结束。
+- 移除 `kickoff_duration`，复位时长改用 `goal_slow_motion_duration`；新增 `goal_slow_motion_scale`、`goal_camera_zoom`、`goal_camera_return_duration`、`goal_hit_shake_strength`、`goal_hit_shake_duration`。
+- 文档同步：`design_decisions.md`、`project_index.md`、`match.md` 状态、2.1、3.1.1、3.6、3.8、3.9、4、5.2、8.2。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
+## 2026-12-15：破门时球门暂时不再阻挡球、震动幅度减半
+
+- 用户要求：球门得分那一下相当于球门被暂时击碎，不再阻挡球，这一下不反弹球；镜头震动幅度减小一半。
+- 追加正式决策 D-026。
+- `goal.gd` 在生命值归零时延迟关闭 `CollisionShape2D`，`reset_health()` 时恢复；`ball.gd` 击破球门那一下保留速度、不反弹并继续前进。
+- `pitch.gd` 的 `goal_hit_shake_strength` 默认值减半（数值不写入文档）。
+- 文档同步：`design_decisions.md`、`match.md` 3.6/3.9、`project_index.md`。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
+## 2026-12-15：进球慢动作时间倍率渐变
+
+- 用户要求：慢动作倍数从 0.5 逐渐变为 0.05（越来越慢）。
+- 追加正式决策 D-027。
+- `pitch.gd` 把 `goal_slow_motion_scale` 拆为 `goal_slow_motion_scale_start` 与 `goal_slow_motion_scale_end`；慢动作期间通过 `tween_method` 按真实时间推进地渐变修改 `Engine.time_scale`，结束时恢复为 1。
+- 文档同步：`design_decisions.md`、`match.md` 3.9、`project_index.md`。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
+## 2026-12-15：慢动作作用于全场物体、起始倍率改为 0.3、不影响计时
+
+- 用户要求：慢动作过程中球和场内所有物体都要真正慢动作；起始倍率改为 0.3；慢动作不影响计时。
+- 追加正式决策 D-028。
+- `pitch.gd` 的 `_start_goal_reaction()` 不再冻结实体、不再创建复位补间：球与单位物理继续运行，由 `Engine.time_scale` 按真实时间从 0.3 渐变到 0.05；慢动作结束回调才冻结并创建复位补间。
+- 慢动作结束后的 `_finish_goal_reaction()` 在同一时长内并行执行镜头回位与球/角色复位，随后进入倒计时；慢动作/镜头/复位/倒计时补间均按真实时间推进（`set_ignore_time_scale(true)` 或演出期间 time_scale 为正常值），不受慢动作影响。
+- 文档同步：`design_decisions.md`、`match.md` 3.8/3.9/5.2、`project_index.md`。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
+## 2026-12-16：击球球速改为由攻击力换算
+
+- 用户要求：球员属性“力量”改称“攻击力”；击球球速与攻击力正相关，攻击力基础为 50，此时球速为 200。
+- 追加正式决策 D-029，局部修订 D-011、D-015、D-019 的属性名称与击球初速换算。
+- `unit.gd`、`character_template.gd`、`unit_profile.gd`、`pitch.gd` 的 `power` 统一改名 `attack_power`；`Unit` 新增 `base_attack_power` 与 `get_kick_speed()`，实际初速 = `base_kick_speed` × `attack_power` / `base_attack_power`。
+- 角色模板原有相对倍率按 1→50、2→100、3→150 换算，写入 `character_table.tres`。
+- 文档同步：`design_decisions.md`、`match.md` 3.3.1/3.5/3.5.1、`project_index.md`、`run.md`、`meta.md`、`game_framework.md` 中的属性名称与换算。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
+## 教训
+
+1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
+2. **先空后填**：没有模块需求就不建目录；空骨架比“猜出来的玩法”安全，也不会误导后续代理。
+3. **核心只做外壳**：`Main` 不承载玩法状态；挂载点、外壳显隐和退出是它仅有的职责。
+4. **静态核对优先，headless 只做只读验证**：框架阶段没有业务逻辑时，读文件、对路径、查引用即可；需要加载验证时只允许 `--import`、场景 smoke load、`--check-only` 等只读命令，设固定硬超时、超时即杀且不自动重试；不为“跑一下”自写测试脚本；headless 通过不等于视觉验收。
+5. **文档只写现状**：未落地的玩法、模块与规划不写进索引，避免把“打算”写成“现状”。
+6. **文本阶段只写文本**：用户明确说“不要构建具体代码”时，连空场景、占位脚本、Autoload 都不建；设计文档不是开工许可。
+7. **设计要区分已确认与提案**：用户给的是方向，不是全部规则；视角、操控、比赛形式、Run 终止条件等仍是待定项，必须标注。
+8. **先定数据归属再定场景**：`run` 管 Run 数据，`meta` 管 Hub，`match` 管比赛；数据流不清时不要写代码。
+9. **结算幂等是底线**：奖励、战绩、场次只能写一次；结果面板重复点击、场景重载都不能重复发奖励。
+10. **不要把“能跑的空壳”当成框架完成**：框架包括规则、边界、数据契约与验收标准，代码只是其中一层。
+11. **草案不是实施依据**：草案可以写得很细，但细不等于正式；实施时机制有变，以正式版为准。
+12. **正式版要可追溯**：机制变更先追加正式决策 ID，再改草案与代码；不能用“临时实现”制造第二个真相。
+13. **静态 TileMap 可以直接生成**：Godot 4 的 `TileMapLayer.tile_map_data` 是小端二进制：2 字节格式版本（当前为 0），之后每格 12 字节：`int16 x`、`int16 y`、`uint16 source_id`、`uint16 atlas_x`、`uint16 atlas_y`、`uint16 alternative`。`.tscn` 里可写成 `tile_map_data = PackedByteArray("<base64>")`，不必在编辑器里手绘。基础球场就是按这个布局生成 52 格墙环；PNG 用 `Godot_v4.7.2-stable_win64_console.exe --headless --path <项目> --import` 导入，`project.godot` 未被改写。下次做同类静态 tilemap 先看这条，不要重新研究格式。
+14. **TileMapLayer 碰撞挂在 TileSet 上**：给墙加碰撞时，在 `TileSet` 定义 `physics_layer_0/collision_layer`，在 `TileSetAtlasSource` 的 tile 数据写 `0:0/0/physics_layer_0/polygon_0/points`；球用 `CharacterBody2D` + `move_and_collide()` 手动反射，可同时满足“完全反弹”和“固定减速度”。`RigidBody2D` 的阻尼是指数衰减，不适合固定减速。
+15. **文档读取要预算**：先路由、再 `grep`、只读命中段；除 `project_index.md` 外单任务累计默认 ≤ 200 行。通读整份模块文档通常不提高正确率，只放大上下文。
+16. **查工具路径禁止递归扫盘**：先看 `AGENTS.local.md`，再用 MCP、`Get-Command` 与少量候选目录；找不到就问用户。递归遍历整盘既慢，又会用巨量文件列表吃掉上下文。
+17. **现状只维护一处**：`project_index.md` 第 1 节是唯一已实现清单，其他文档只链接；长状态条目拆成短行，让 `grep` 和局部 `edit` 只碰一行。
+18. **headless 合并验证**：一次 `--import` + 一次目标场景 smoke load 就能覆盖被引用的全部脚本；`--check-only` 只给新增或大改脚本，重复跑不增加信息。
+19. **输入映射与玩家瞄准**：Godot 4 输入映射可手写最小 `Object(InputEventKey,"device":-1,"physical_keycode":...)` 与 `Object(InputEventMouseButton,...,"button_index":1)`；单位与玩家的击球方向差异用 `_get_kick_direction()` 覆盖，不复制整套踢球逻辑。
+20. **沙箱下 user:// 写入失败**：把 `APPDATA` 指向临时目录再跑 headless 即可；这类日志/证书错误属于环境，不要因此改项目设置。
+21. **AGENTS 改动放最后**：编辑 `AGENTS.md` / `AGENTS.local.md` 会触发整文件自动重载；一次性改完，避免多次重载吃掉上下文。
+22. **生成点不要在 `_ready` 里直接给父节点 `add_child`**：父场景可能仍在搭建子节点，Godot 会拒绝并留下泄漏；用 `call_deferred` 生成，或由父场景 `_ready` 主动调用生成方法。
+23. **组合根可以放在流程层**：让 `flow` 作为主场景、在运行时实例化 `core/main.tscn`，既保住“核心不认识玩法模块”，又不需要 Autoload 或场景路由；代价是 `core/main.tscn` 不再是 `run/main_scene`，文档要同步启动流程。
+24. **拖动标题栏不在项目代码里**：移动窗口由 Windows 的模态移动循环接管，`Camera2D` 没有任何位移来源；这类“画面滞后”要先分清是移动窗口还是缩放窗口、是冻结还是呈现延迟，别往相机或拉伸模式上改。项目侧只能降低呈现延迟（如交换链双缓冲），彻底规避需改窗口样式或渲染后端，须先确认。
+25. **全局时间倍率要收口**：`Engine.time_scale` 是全局状态；慢动作/镜头演出用 `Tween.set_ignore_time_scale(true)` 保证真实时长，并在演出结束、比赛结束与 `_exit_tree` 时恢复，避免泄漏到下一场。

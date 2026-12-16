@@ -1,0 +1,104 @@
+[gd_scene format=4 uid="uid://dabv4nr7rj1iq"]
+
+[ext_resource type="Texture2D" uid="uid://sixv1s4lu04w" path="res://assets/match/wall_black.png" id="1_wall"]
+[ext_resource type="PackedScene" path="res://scenes/match/ball_spawn.tscn" id="2_spawn"]
+[ext_resource type="PackedScene" path="res://scenes/match/goal.tscn" id="5_goal"]
+[ext_resource type="Script" uid="uid://bnrjcewm7y8rv" path="res://scripts/match/pitch.gd" id="6_pitch"]
+[ext_resource type="Resource" path="res://scenes/match/character_table.tres" id="7_enemy_table"]
+[ext_resource type="Script" uid="uid://dpbtud2rknn17" path="res://scripts/match/team_hud.gd" id="8_team_hud"]
+
+[sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_wall"]
+texture = ExtResource("1_wall")
+texture_region_size = Vector2i(32, 32)
+0:0/0 = 0
+0:0/0/physics_layer_0/polygon_0/points = PackedVector2Array(-16, -16, 16, -16, 16, 16, -16, 16)
+
+[sub_resource type="TileSet" id="TileSet_pitch"]
+tile_size = Vector2i(32, 32)
+physics_layer_0/collision_layer = 1
+sources/0 = SubResource("TileSetAtlasSource_wall")
+
+[node name="Pitch" type="Node2D" unique_id=1505700819]
+script = ExtResource("6_pitch")
+enemy_table = ExtResource("7_enemy_table")
+
+[node name="Camera2D" type="Camera2D" parent="." unique_id=424501693]
+
+[node name="Walls" type="TileMapLayer" parent="." unique_id=444776017]
+position = Vector2(-16, -16)
+tile_map_data = PackedByteArray("AAD4//v/AAAAAAAAAAD5//v/AAAAAAAAAAD6//v/AAAAAAAAAAD7//v/AAAAAAAAAAD8//v/AAAAAAAAAAD9//v/AAAAAAAAAAD+//v/AAAAAAAAAAD///v/AAAAAAAAAAAAAPv/AAAAAAAAAAABAPv/AAAAAAAAAAACAPv/AAAAAAAAAAADAPv/AAAAAAAAAAAEAPv/AAAAAAAAAAAFAPv/AAAAAAAAAAAGAPv/AAAAAAAAAAAHAPv/AAAAAAAAAAAIAPv/AAAAAAAAAAD4//z/AAAAAAAAAAAIAPz/AAAAAAAAAAD4//3/AAAAAAAAAAAIAP3/AAAAAAAAAAD4/wMAAAAAAAAAAAAIAAMAAAAAAAAAAAD4/wQAAAAAAAAAAAAIAAQAAAAAAAAAAAD4/wUAAAAAAAAAAAD5/wUAAAAAAAAAAAD6/wUAAAAAAAAAAAD7/wUAAAAAAAAAAAD8/wUAAAAAAAAAAAD9/wUAAAAAAAAAAAD+/wUAAAAAAAAAAAD//wUAAAAAAAAAAAAAAAUAAAAAAAAAAAABAAUAAAAAAAAAAAACAAUAAAAAAAAAAAADAAUAAAAAAAAAAAAEAAUAAAAAAAAAAAAFAAUAAAAAAAAAAAAGAAUAAAAAAAAAAAAHAAUAAAAAAAAAAAAIAAUAAAAAAAAAAAA=")
+tile_set = SubResource("TileSet_pitch")
+
+[node name="LeftGoal" parent="." unique_id=2144069127 instance=ExtResource("5_goal")]
+position = Vector2(-288, 0)
+
+[node name="RightGoal" parent="." unique_id=433947161 instance=ExtResource("5_goal")]
+position = Vector2(288, 0)
+
+[node name="BallSpawn" parent="." unique_id=367056089 instance=ExtResource("2_spawn")]
+
+[node name="OwnGoalSpawn" type="Marker2D" parent="." unique_id=1973557410]
+position = Vector2(-192, 0)
+
+[node name="OwnForwardTopSpawn" type="Marker2D" parent="." unique_id=929701041]
+position = Vector2(-64, -96)
+
+[node name="OwnForwardBottomSpawn" type="Marker2D" parent="." unique_id=1119355385]
+position = Vector2(-64, 96)
+
+[node name="EnemyGoalSpawn" type="Marker2D" parent="." unique_id=932269146]
+position = Vector2(192, 0)
+
+[node name="EnemyForwardTopSpawn" type="Marker2D" parent="." unique_id=616163644]
+position = Vector2(64, -96)
+
+[node name="EnemyForwardBottomSpawn" type="Marker2D" parent="." unique_id=197731866]
+position = Vector2(64, 96)
+
+[node name="UILayer" type="CanvasLayer" parent="." unique_id=1485251059]
+
+[node name="Scoreboard" type="Label" parent="UILayer" unique_id=709522394]
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -120.0
+offset_top = 24.0
+offset_right = 120.0
+offset_bottom = 88.0
+grow_horizontal = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 48
+text = "0:0"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Countdown" type="Label" parent="UILayer"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -100.0
+offset_right = 200.0
+offset_bottom = 100.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 16
+theme_override_font_sizes/font_size = 128
+text = ""
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="TeamList" type="VBoxContainer" parent="UILayer"]
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 216.0
+offset_bottom = 200.0
+mouse_filter = 2
+theme_override_constants/separation = 8
+script = ExtResource("8_team_hud")

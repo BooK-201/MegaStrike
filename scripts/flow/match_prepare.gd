@@ -1,0 +1,28 @@
+extends Control
+
+## 比赛准备：显示本轮种子与队伍，点击按钮开始比赛。
+
+signal advanced
+
+@onready var seed_label: Label = %SeedLabel
+@onready var roster_label: Label = %RosterLabel
+@onready var button: Button = %Button
+
+
+func _ready() -> void:
+	button.pressed.connect(_on_button_pressed)
+
+
+## 由流程层在挂载后调用，显示当前的 Run 摘要。
+func show_run(run: RunState) -> void:
+	seed_label.text = "随机种子：%d" % run.run_seed
+
+	var lines := PackedStringArray()
+	for profile in run.roster:
+		var marker := "玩家" if profile.is_user else "队友"
+		lines.append("%s  %s（%s）" % [marker, profile.display_name, String(profile.tag)])
+	roster_label.text = "\n".join(lines)
+
+
+func _on_button_pressed() -> void:
+	advanced.emit()

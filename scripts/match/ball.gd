@@ -1,0 +1,78 @@
+class_name Ball
+extends CharacterBody2D
+
+## 球场上的球。
+## 行为：按固定减速度减速；撞墙或球门沿法线完全反弹（不损失速度）。
+## 撞到球门时通知球门扣血。
+## 对外接口：redirect() 供调试指令或其他物体重定向球；respawn() 回到重生点。
+
+## 每物理帧最多处理的连续碰撞次数，避免墙角处死循环。
+const MAX_COLLISIONS_PER_FRAME := 4
+
+## 固定减速度，单位：像素/秒²。
+@export var deceleration: float = 100.0
+
+## 当前重生点；由 BallSpawn 在生成球后绑定。
+var spawn_point: Node2D
+
+
+func _physics_process(delta: float) -> void:
+	_slow_down(delta)
+	if velocity.is_zero_approx():
+		return
+	_move_and_bounce(delta)
+
+
+## 按固定减速度降低速度，速度降到 0 时停住。
+func _slow_down(delta: float) -> void:
+	var speed := velocity.length()
+	if speed <= 0.0:
+		velocity = Vector2.ZERO
+		return
+
+	speed = maxf(speed - deceleration * delta, 0.0)
+	if speed <= 0.0:
+		velocity = Vector2.ZERO
+	else:
+		velocity = velocity.normalized() * speed
+
+
+## 移动并按碰撞法线反弹；remainder 继续参与本帧剩余位移。
+func _move_and_bounce(delta: float) -> void:
+	var motion := velocity * delta
+	for _collision_index in range(MAX_COLLISIONS_PER_FRAME):
+		var collision := move_and_collide(motion)
+		if collision == null:
+			return
+
+		var collider := collision.get_collider()
+		if collider is Goal:
+			# 击破球门的那一下：球门暂时不再阻挡，球保持速度继续前进，不反弹。
+			if (collider as Goal).take_hit():
+				return
+
+		var normal := collision.get_normal()
+		velocity = velocity.bounce(normal)
+		motion = collision.get_remainder().bounce(normal)
+
+
+## 重定向球：速度设为 speed，方向设为 direction。
+## speed <= 0 或 direction 为零向量时停球。
+func redirect(speed: float, direction: Vector2) -> void:
+	if speed <= 0.0 or direction.is_zero_approx():
+		velocity = Vector2.ZERO
+		return
+
+	velocity = direction.normalized() * speed
+
+
+## 由球重生点绑定重生位置。
+func set_spawn_point(point: Node2D) -> void:
+	spawn_point = point
+
+
+## 回到重生点并清空速度；未配置重生点时只清空速度。
+func respawn() -> void:
+	velocity = Vector2.ZERO
+	if is_instance_valid(spawn_point):
+		global_position = spawn_point.global_position

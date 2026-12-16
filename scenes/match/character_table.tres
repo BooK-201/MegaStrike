@@ -1,0 +1,114 @@
+[gd_resource type="Resource" script_class="CharacterTable" format=3 uid="uid://rybfv1usifg1"]
+
+[ext_resource type="Script" uid="uid://6n84e1jhwjk4" path="res://scripts/match/character_table.gd" id="1_table"]
+[ext_resource type="Script" uid="uid://8rpxcjndas21" path="res://scripts/match/character_template.gd" id="2_template"]
+
+[sub_resource type="Resource" id="Resource_alex"]
+resource_name = "Alex"
+script = ExtResource("2_template")
+id = &"alex"
+name = "Alex"
+tag = &"allrounder"
+attack_power = 100
+attack_range_scale = 1
+strike_cooldown = 1
+
+[sub_resource type="Resource" id="Resource_ben"]
+resource_name = "Ben"
+script = ExtResource("2_template")
+id = &"ben"
+name = "Ben"
+tag = &"bruiser"
+move_speed = 150
+attack_power = 150
+attack_range_scale = 1
+strike_cooldown = 2
+
+[sub_resource type="Resource" id="Resource_chris"]
+resource_name = "Chris"
+script = ExtResource("2_template")
+id = &"chris"
+name = "Chris"
+tag = &"sprinter"
+move_speed = 220
+attack_range_scale = 1
+strike_cooldown = 1
+
+[sub_resource type="Resource" id="Resource_david"]
+resource_name = "David"
+script = ExtResource("2_template")
+id = &"david"
+name = "David"
+tag = &"anchor"
+move_speed = 140
+attack_power = 100
+attack_range_scale = 1
+strike_cooldown = 2
+
+[sub_resource type="Resource" id="Resource_emma"]
+resource_name = "Emma"
+script = ExtResource("2_template")
+id = &"emma"
+name = "Emma"
+tag = &"technician"
+move_speed = 190
+attack_range_scale = 2
+strike_cooldown = 1
+
+[sub_resource type="Resource" id="Resource_frank"]
+resource_name = "Frank"
+script = ExtResource("2_template")
+id = &"frank"
+name = "Frank"
+tag = &"powerhouse"
+move_speed = 160
+attack_power = 150
+attack_range_scale = 1
+strike_cooldown = 1
+
+[sub_resource type="Resource" id="Resource_grace"]
+resource_name = "Grace"
+script = ExtResource("2_template")
+id = &"grace"
+name = "Grace"
+tag = &"sweeper"
+move_speed = 210
+attack_range_scale = 1
+strike_cooldown = 2
+
+[sub_resource type="Resource" id="Resource_henry"]
+resource_name = "Henry"
+script = ExtResource("2_template")
+id = &"henry"
+name = "Henry"
+tag = &"wall"
+move_speed = 130
+attack_power = 150
+attack_range_scale = 2
+strike_cooldown = 2
+
+[sub_resource type="Resource" id="Resource_ivy"]
+resource_name = "Ivy"
+script = ExtResource("2_template")
+id = &"ivy"
+name = "Ivy"
+tag = &"playmaker"
+move_speed = 200
+attack_power = 100
+attack_range_scale = 1
+strike_cooldown = 2
+
+[sub_resource type="Resource" id="Resource_jack"]
+resource_name = "Jack"
+script = ExtResource("2_template")
+id = &"jack"
+name = "Jack"
+tag = &"striker"
+move_speed = 210
+attack_power = 100
+attack_range_scale = 1
+strike_cooldown = 1
+
+[resource]
+script = ExtResource("1_table")
+characters = Array[ExtResource("2_template")]([SubResource("Resource_alex"), SubResource("Resource_ben"), SubResource("Resource_chris"), SubResource("Resource_david"), SubResource("Resource_emma"), SubResource("Resource_frank"), SubResource("Resource_grace"), SubResource("Resource_henry"), SubResource("Resource_ivy"), SubResource("Resource_jack")])

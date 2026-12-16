@@ -1,0 +1,120 @@
+extends Node
+
+## 游戏流程骨架：
+## 主界面 → 角色选择 → 比赛准备 → 比赛 → 结算 → 下一场准备 → …
+##
+## 只负责界面切换，以及比赛场景的挂载与回收；比分、结束判定等比赛内规则由 match 负责。
+## 界面挂在 Main.UILayer，比赛根节点挂在 Main.World。
+
+const MAIN_SCENE: PackedScene = preload("res://scenes/core/main.tscn")
+const MAIN_MENU_SCENE: PackedScene = preload("res://scenes/flow/main_menu.tscn")
+const CHARACTER_SELECT_SCENE: PackedScene = preload("res://scenes/flow/character_select.tscn")
+const MATCH_PREPARE_SCENE: PackedScene = preload("res://scenes/flow/match_prepare.tscn")
+const MATCH_RESULT_SCENE: PackedScene = preload("res://scenes/flow/match_result.tscn")
+const PITCH_SCENE: PackedScene = preload("res://scenes/match/pitch.tscn")
+
+## 角色模板表；选角与 Run 生成共用同一份只读数据。
+const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
+
+## 由本流程在运行时实例化的框架外壳。
+var _main
+
+## 当前显示的流程界面；同一时刻只保留一个。
+var _screen: Node
+
+## 当前运行中的球场；没有比赛时为 null。
+var _pitch: Pitch
+
+## 当前 Run 数据；选角确认后创建。
+var _run: RunState
+
+
+func _ready() -> void:
+	_main = MAIN_SCENE.instantiate()
+	add_child(_main)
+	_main.set_shell_visible(false)
+	_show_main_menu()
+
+
+func _show_main_menu() -> void:
+	_show_screen(MAIN_MENU_SCENE, _on_main_menu_advanced)
+
+
+func _show_character_select() -> void:
+	_show_screen(CHARACTER_SELECT_SCENE, _on_character_select_confirmed, "confirmed")
+
+
+func _show_match_prepare() -> void:
+	_show_screen(MATCH_PREPARE_SCENE, _start_match)
+	if _run != null:
+		_screen.call("show_run", _run)
+
+
+func _show_match_result() -> void:
+	_show_screen(MATCH_RESULT_SCENE, _show_match_prepare)
+
+
+## 换屏：清掉上一屏，把新界面挂到 Main.UILayer，并连接它的推进信号。
+func _show_screen(scene: PackedScene, handler: Callable, signal_name: StringName = &"advanced") -> void:
+	_clear_screen()
+	_screen = scene.instantiate()
+	_main.mount_ui(_screen)
+	_screen.connect(signal_name, handler)
+
+
+## 开新一场：先清掉上一场，再实例化全新球场，比分从零开始。
+func _start_match() -> void:
+	_clear_screen()
+	_clear_pitch()
+	_pitch = PITCH_SCENE.instantiate()
+	# 挂载前把本轮 Run 交给球场，让重生点按 roster 生成玩家与队友。
+	_pitch.configure_run(_run)
+	_main.mount_world(_pitch)
+	_pitch.connect("match_finished", _on_match_finished)
+
+
+func _on_match_finished() -> void:
+	_clear_pitch()
+	_show_match_result()
+
+
+func _on_main_menu_advanced() -> void:
+	_show_character_select()
+
+
+## 选角确认：按种子创建 Run，生成玩家本人与两名随机队友，再进入比赛准备。
+func _on_character_select_confirmed(character_id: StringName, seed_text: String) -> void:
+	var run := RunState.new()
+	if not run.start_new_run(_resolve_seed(seed_text), character_id, CHARACTER_TABLE):
+		push_error("无法创建 Run：角色或角色池不合法。")
+		return
+
+	_run = run
+	_show_match_prepare()
+
+
+## 种子文本转整数：留空时用全局随机生成；数字直接使用；其他文本按哈希固定映射。
+func _resolve_seed(seed_text: String) -> int:
+	if seed_text.is_empty():
+		return randi()
+	if seed_text.is_valid_int():
+		return seed_text.to_int()
+	return int(seed_text.hash())
+
+
+func _clear_screen() -> void:
+	if _screen == null:
+		return
+
+	if is_instance_valid(_screen):
+		var parent: Node = _screen.get_parent()
+		if parent != null:
+			parent.remove_child(_screen)
+		_screen.queue_free()
+	_screen = null
+
+
+func _clear_pitch() -> void:
+	if _pitch != null and is_instance_valid(_pitch):
+		_pitch.queue_free()
+	_pitch = null

@@ -1,0 +1,70 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/flow/character_select.gd" id="1_screen"]
+
+[node name="CharacterSelect" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_screen")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.047, 0.055, 0.078, 1)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Content" type="VBoxContainer" parent="Center"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Center/Content"]
+layout_mode = 2
+text = "选择你的角色"
+horizontal_alignment = 1
+
+[node name="CharacterList" type="ItemList" parent="Center/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(320, 220)
+layout_mode = 2
+size_flags_horizontal = 4
+
+[node name="SeedRow" type="HBoxContainer" parent="Center/Content"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SeedLabel" type="Label" parent="Center/Content/SeedRow"]
+layout_mode = 2
+text = "随机种子"
+
+[node name="SeedInput" type="LineEdit" parent="Center/Content/SeedRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(180, 0)
+layout_mode = 2
+placeholder_text = "留空则自动生成"
+
+[node name="Hint" type="Label" parent="Center/Content"]
+layout_mode = 2
+text = "本次只能选择 Alex；确认后按种子随机生成两名队友。"
+horizontal_alignment = 1
+autowrap_mode = 1
+
+[node name="Button" type="Button" parent="Center/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 4
+text = "确认"

@@ -1,0 +1,31 @@
+class_name CharacterTemplate
+extends Resource
+
+## 角色模板：一个具体角色的只读定义。
+## 所有角色模板集中在一份角色模板表里；比赛生成球员时把数值拷贝到 Unit，
+## 运行时不再回写模板，因此调整模板不会影响本轮已经生成的角色。
+
+## 稳定引用标识；被重生点或角色池引用后不要再改名。
+@export var id: StringName = &""
+
+## 角色名；这是角色身份的一部分，不是球员人名。
+## 赋值时同步写回 resource_name，编辑器里的资源槽与数组行会直接显示这个名字。
+@export var name: String = "":
+	set(value):
+		name = value
+		resource_name = value
+
+## 角色特质分类，用于角色池筛选与分组。
+@export var tag: StringName = &""
+
+## 移动速度，单位：像素/秒。
+@export var move_speed: float = 180.0
+
+## 攻击力：决定击球初速，数值越大球速越快。
+@export var attack_power: float = 50.0
+
+## 攻击范围 = 自身尺寸 × 该倍率。
+@export var attack_range_scale: float = 1.25
+
+## 击打冷却，单位：秒。
+@export var strike_cooldown: float = 0.7
