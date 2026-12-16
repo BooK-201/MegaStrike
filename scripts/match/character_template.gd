@@ -19,7 +19,7 @@ extends Resource
 @export var tag: StringName = &""
 
 ## 移动速度，单位：像素/秒。
-@export var move_speed: float = 180.0
+@export var move_speed: float = 90.0
 
 ## 攻击力：决定击球初速，数值越大球速越快。
 @export var attack_power: float = 50.0

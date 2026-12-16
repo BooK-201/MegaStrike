@@ -27,7 +27,7 @@ signal health_changed(current_health: float, max_health: float)
 @export var health_bar_size: Vector2 = Vector2(28, 5)
 
 ## 移动速度，单位：像素/秒。
-@export var move_speed: float = 180.0
+@export var move_speed: float = 90.0
 
 ## 攻击力：决定击球初速，数值越大球速越快。
 @export var attack_power: float = 50.0
@@ -58,6 +58,12 @@ var _strike_cooldown_left := 0.0
 ## 场景里配置的体型基础半径；用于按体型倍率换算，不随倍率变化。
 var _base_body_radius := 0.0
 
+## 角色正常状态下的外观颜色；攻击闪白结束后渐变回该颜色。
+var _body_color := Color(0.2, 0.7, 1, 1)
+
+## 攻击闪白的渐变补间；再次攻击或重置状态时会重新开始。
+var _flash_tween: Tween
+
 ## 当前生命值；初始与重新开球后的值由 reset_health() 设为 max_health。
 var health: float = 0.0
 
@@ -69,6 +75,7 @@ var health: float = 0.0
 
 func _ready() -> void:
 	_sync_body_scale()
+	_body_color = visual.color
 	_sync_attack_range()
 	reset_health()
 
@@ -127,6 +134,7 @@ func try_strike(direction: Vector2 = Vector2.ZERO) -> bool:
 		return false
 
 	_strike_cooldown_left = strike_cooldown
+	_play_strike_flash()
 
 	var hit_ball := false
 	for body in attack_range.get_overlapping_bodies():
@@ -136,6 +144,37 @@ func try_strike(direction: Vector2 = Vector2.ZERO) -> bool:
 		_kick(ball, direction)
 		hit_ball = true
 	return hit_ball
+
+
+## 攻击时外观闪白，并在击打冷却时长内渐变恢复为正常颜色。
+func _play_strike_flash() -> void:
+	if visual == null:
+		return
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+
+	visual.color = Color.WHITE
+	if strike_cooldown <= 0.0:
+		visual.color = _body_color
+		return
+
+	_flash_tween = create_tween()
+	_flash_tween.tween_property(visual, "color", _body_color, strike_cooldown)
+
+
+## 停止攻击闪白并立即恢复为正常颜色；由重置状态与重新着色调用。
+func _stop_strike_flash() -> void:
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	_flash_tween = null
+	if visual != null:
+		visual.color = _body_color
+
+
+## 设置角色正常外观颜色（用于敌我着色）；同时结束正在进行的闪白。
+func set_body_color(color: Color) -> void:
+	_body_color = color
+	_stop_strike_flash()
 
 
 ## 攻击范围内当前是否有球；供外部控制器判断是否击打，避免空挥进入冷却。
@@ -198,6 +237,7 @@ func reset_state() -> void:
 	move_direction = Vector2.ZERO
 	velocity = Vector2.ZERO
 	_strike_cooldown_left = 0.0
+	_stop_strike_flash()
 
 
 ## 按体型倍率同步碰撞体与外观尺寸；基础半径取场景里配置的碰撞半径。

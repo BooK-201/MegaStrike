@@ -267,6 +267,23 @@
 - 文档同步：`design_decisions.md`、`match.md` 3.3.1/3.4/3.5、`project_index.md`。
 - 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
 
+## 2026-12-16：球员移动速度减半
+
+- 用户要求：球员速度值统一设置为现在的一半。
+- 追加正式决策 D-036。
+- `unit.gd` 与 `character_template.gd` 的 `move_speed` 默认值减半；`character_table.tres` 中各角色显式配置的 `move_speed` 同步减半（未单独配置的 Alex 沿用减半后的默认值），角色间相对速度差保留。
+- 文档同步：`design_decisions.md`、`history.md`；其余文档只写参数名，无需改数值。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
+## 2026-12-16：角色攻击时闪白并按冷却时长渐变恢复
+
+- 用户要求：角色攻击的时候闪白，渐变恢复，恢复时间等于 cd。
+- 追加正式决策 D-037。
+- `unit.gd` 记录角色正常外观颜色与闪白补间；`try_strike()` 进入冷却时启动闪白，`strike_cooldown` 时长内从白色渐变回正常颜色；`reset_state()` 与重新着色会立即结束闪白。
+- `pitch.gd` 的 `_tint()` 改走 `Unit.set_body_color()`，保证敌方颜色是闪白恢复的目标色；玩家与 AI 单位共用同一逻辑。
+- 文档同步：`design_decisions.md`、`match.md` 3.5、`project_index.md`。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

@@ -170,6 +170,7 @@
 - 攻击范围：子节点 `AttackRange`（`Area2D`，掩码 2 检测球）；半径 = 基础体型半径 × `body_scale` × `attack_range_scale`，在 `_ready()` 里同步，不需要在场景里重复配置；`attack_range_scale` 是 `Unit` 上的全局倍率（见 D-035），角色模板不逐行配置，攻击范围完全由体型倍率决定。
 - 攻击范围显示：由 `Unit._draw()` 在角色周围绘制，半径取实际攻击范围；半透明填充加一圈描边，颜色沿用该单位的 `health_bar_color`。
 - 击打：`try_strike()` 任何时候都可尝试；冷却由 `strike_cooldown` 控制；命中攻击范围内所有球。
+- 攻击表现：开始一次击打时角色外观闪白，并在 `strike_cooldown` 时长内渐变恢复为正常颜色；恢复时间与击打冷却一致；重置状态时立即恢复。
 - 踢球：初速 = `base_kick_speed` × `attack_power` / `base_attack_power`，由 `get_kick_speed()` 换算；方向由 `_get_kick_direction()` 决定，默认从自身指向球，子类可覆盖。
 - 生命值：`max_health` 控制上限，基础值由 `Unit` 脚本参数给出（见 D-022）；`_ready()` 与重新开球时通过 `reset_health()` 回满。`health_changed(current_health, max_health)` 在变化时发出。
 - 头顶血条：由 `Unit._draw()` 在角色头顶绘制，填充色取 `health_bar_color`（玩家绿色、我方队员蓝色、敌方红色，见 D-022），宽度按当前生命值比例；位置与尺寸由 `health_bar_offset`、`health_bar_size` 控制。

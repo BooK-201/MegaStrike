@@ -467,11 +467,9 @@ func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
 		_ai_controllers.append(controller)
 
 
-## 用占位颜色区分敌我：身体与头顶血条一起改色；单位没有 Visual 时只改血条。
+## 用占位颜色区分敌我：身体与头顶血条一起改色，并同步闪白恢复的目标色。
 func _tint(unit: Unit, color: Color) -> void:
-	var visual := unit.get_node_or_null("Visual") as Polygon2D
-	if visual != null:
-		visual.color = color
+	unit.set_body_color(color)
 	unit.health_bar_color = color
 
 
