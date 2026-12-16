@@ -231,6 +231,12 @@
 - 文档同步：`project_index.md` 第 1 节/目录树/路由表、`docs/match.md` 状态/3.3.2/3.4/3.5/7.9/7.11、`AGENTS.md` 第 5 节、`project_rules.md` 第 1/6 节、`docs/flow.md` 第 5 节、`docs/game_framework.md` 第 4 节。
 - 未实现：P3 难度调参、P4 战术接入；AI 实际手感与验收仍需实际对战验证。
 
+## 2026-12-16：下调现有角色攻击力
+
+- 用户要求：现有球员攻击力 100→70、150→85。
+- 追加正式决策 D-033（原并发新增的 D-030 与 AI 决策编号冲突，按正式决策表顺延为 D-033）；仅改 `scenes/match/character_table.tres` 中 7 行角色的 `attack_power`，换算规则与默认值不变。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
