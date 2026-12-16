@@ -293,6 +293,14 @@
 - 文档同步：`design_decisions.md`、`match.md` 6.2/7.11、`game_framework.md` 9.3、`project_index.md`。
 - 只读验证：`--import`、`pitch.tscn` 600 帧 headless smoke，退出码 0；仅有环境级证书库错误；未做弹窗试玩，方向选择的实际效果待试玩调整。
 
+## 2026-12-16：取消守门员解围不得直指对方球门的限制
+
+- 用户要求：去掉“守门员的传球/解围方向也不能直指对方球门，避免门将直接得分”的限制。
+- 追加正式决策 D-039，取消 D-038 中该守门员方向限制。
+- `ai_controller.gd` 的 `_can_kick_toward()` 删除门将非射门方向的额外过滤；所有 AI 仍过滤直指本方球门的方向，守门员仍不选择射门候选。
+- 文档同步：`design_decisions.md`、`match.md` 6.2/7.11、`game_framework.md` 8.2、`project_index.md`。
+- 只读验证：`--import`、`pitch.tscn` 600 帧 headless smoke，退出码 0；仅有环境级证书库错误；未做弹窗试玩。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
