@@ -213,6 +213,14 @@
 - 文档同步：`design_decisions.md`、`match.md` 3.3.1/3.5/3.5.1、`project_index.md`、`run.md`、`meta.md`、`game_framework.md` 中的属性名称与换算。
 - 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
 
+## 2026-12-16：确认 AI 首版前提并写下实现基线
+
+- 用户确认三项前提：挡球只靠范围击打（球员与球不做实体碰撞）；AI 可读取球速并允许预测；首版 AI 立即区分职责。追加正式决策 D-030～D-032。
+- 在 `match.md` 第 7 节新增 7.5～7.10 AI 实现基线提案：稳定契约（`WorldView`/`Intent`）与可替换策略、Pitch/TeamAI/AiController/Unit 分层、按出生点槽位的门将+前锋职责、决策与移动、P0～P4 切片、验证与未定项。
+- 同步清除冲突草案：移除球员-球实体碰撞的旧表述（`match.md` 职责/3.5/6.1/待补/验收、`game_framework.md` 乐趣与物理描述、`project_index.md` 现状），把“AI 不做预判”改为可读球速预测但受误差与反应约束。
+- 修改 `project_index.md` 版本管理状态与 `project_rules.md` 第 10 节，反映 Git 已初始化并跟踪 GitHub 远端。
+- 本轮只新增/修改文档，没有新增或修改游戏代码；AI 仍未实现。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
