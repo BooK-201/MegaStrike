@@ -170,18 +170,18 @@ func _strike_if_possible(world: WorldView, self_state: WorldView.UnitSnapshot) -
 	debug_state = _kick_state_label(kind, world)
 
 
-## 生成候选踢球目标并评分：射门、传球、边路空当；守门员不射门且解围不直指对方球门。
+## 生成候选踢球目标并评分：射门、传球、边路空当；守门员不选择射门候选。
 func _choose_kick_option(world: WorldView) -> Dictionary:
 	var options: Array[Dictionary] = []
 	var ball := world.ball_position
 
 	for target in _space_targets(world):
-		if _can_kick_toward(world, target, KickKind.SPACE):
+		if _can_kick_toward(world, target):
 			options.append({"target": target, "kind": KickKind.SPACE})
 
 	if role != Role.GOALKEEPER:
 		var attack_goal := _attack_goal_position(world)
-		if ball.distance_to(attack_goal) <= maxf(shot_range, 0.0) and _can_kick_toward(world, attack_goal, KickKind.SHOT):
+		if ball.distance_to(attack_goal) <= maxf(shot_range, 0.0) and _can_kick_toward(world, attack_goal):
 			options.append({"target": attack_goal, "kind": KickKind.SHOT})
 
 	for other in world.units:
@@ -190,7 +190,7 @@ func _choose_kick_option(world: WorldView) -> Dictionary:
 		var pass_target := other.position
 		if ball.distance_to(pass_target) <= 1.0 or ball.distance_to(pass_target) > maxf(pass_range, 0.0):
 			continue
-		if _can_kick_toward(world, pass_target, KickKind.PASS):
+		if _can_kick_toward(world, pass_target):
 			options.append({"target": pass_target, "kind": KickKind.PASS})
 
 	if options.is_empty():
@@ -208,13 +208,11 @@ func _choose_kick_option(world: WorldView) -> Dictionary:
 	return best
 
 
-## 候选方向的合法性：不能直指本方球门；守门员的非射门方向不能直指对方球门。
-func _can_kick_toward(world: WorldView, target: Vector2, kind: int) -> bool:
+## 候选方向的合法性：不能直指本方球门；守门员与其他 AI 使用同一方向规则，不再额外排除对方球门方向。
+func _can_kick_toward(world: WorldView, target: Vector2) -> bool:
 	if target.distance_to(world.ball_position) <= 0.001:
 		return false
 	if _aims_at_goal(world, target, _own_goal_position(world)):
-		return false
-	if role == Role.GOALKEEPER and kind != KickKind.SHOT and _aims_at_goal(world, target, _attack_goal_position(world)):
 		return false
 	return true
 
@@ -262,7 +260,7 @@ func _space_targets(world: WorldView) -> Array[Vector2]:
 func _fallback_space_target(world: WorldView) -> Vector2:
 	var targets := _space_targets(world)
 	for target in targets:
-		if _can_kick_toward(world, target, KickKind.SPACE):
+		if _can_kick_toward(world, target):
 			return target
 	if not targets.is_empty():
 		return targets[0]
