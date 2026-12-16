@@ -237,6 +237,15 @@
 - 追加正式决策 D-033（原并发新增的 D-030 与 AI 决策编号冲突，按正式决策表顺延为 D-033）；仅改 `scenes/match/character_table.tres` 中 7 行角色的 `attack_power`，换算规则与默认值不变。
 - 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
 
+## 2026-12-16：AI 调试热键与敌方难度参数（P3）
+
+- 用户要求：运行中按 O 切换 `Pitch.ai_debug_enabled`，并接入 P3。
+- `Pitch` 增加 `_unhandled_input()`：按 O 切换 AI 调试文本显示，不新增输入映射；调试文本按需创建并在关闭时隐藏。
+- P3：`TeamAI` 增加决策刷新间隔与累计时间；`AiController` 增加球速预测误差与确定性瞄准摆动；`WorldView` 增加 AI 活动时间与预测速度缩放参数；`Pitch` 增加 `ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`，仅作用于敌方；默认中性，不改变 P2 行为。
+- 击打意图在每次施加后清除，避免反应间隔内重复尝试击打；`TeamAI` 的保持时间按累计时间衰减。
+- 只读验证：`--import`、`pitch.tscn` 600 帧 headless smoke，退出码 0；仅有环境级证书库错误；未做弹窗试玩、O 键实际输入验证与难度参数调校。
+- 文档同步：`project_index.md` 第 1 节/路由表、`docs/match.md` 状态/7.9/7.11、`AGENTS.md` 第 5 节、`project_rules.md` 第 1/6 节。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

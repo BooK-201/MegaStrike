@@ -1,6 +1,6 @@
 # match — 比赛（草案 v0.1-draft）
 
-> **状态**：设计态为主。已实现部分见 3.1.1～3.9、7.11 与 9.1（基础球场、球与重生点、双方重生点生成、球员模板与生命值、玩家、球门、计分板与左侧成员列表、开球回位与倒计时、进球演出与镜头反馈、基础 AI、先到 3 分结束、角色模板库）；完整比赛状态、AI 难度/战术接入与结算仍未实现。
+> **状态**：设计态为主。已实现部分见 3.1.1～3.9、7.11 与 9.1（基础球场、球与重生点、双方重生点生成、球员模板与生命值、玩家、球门、计分板与左侧成员列表、开球回位与倒计时、进球演出与镜头反馈、基础 AI、敌方难度参数、先到 3 分结束、角色模板库）；完整比赛状态、AI 战术接入、难度曲线与结算仍未实现。
 > **效力**：本文是草案；机制以 [docs/design_decisions.md](design_decisions.md) 的 `CONFIRMED` 决策为准，冲突时正式版优先。
 > 本文描述比赛行为、物理与 AI 规则；3.1.1～3.9、7.11 与 9.1 之外仍是设计态，实现需用户明确授权。
 > 上位文档：[docs/game_framework.md](game_framework.md)；数据接口见 [docs/run.md](run.md)。
@@ -350,7 +350,7 @@
 
 ## 7. AI 行为
 
-> **效力**：D-030～D-032 已确认为正式前提（挡球只靠范围击打、AI 可读取球速并允许预测、首版起区分职责）；7.1～7.4 是行为草案，7.5～7.10 是实现方案基线提案，7.11 记录已实现部分。P0～P2 基础 AI 已实现，P3/P4 未实现。
+> **效力**：D-030～D-032 已确认为正式前提（挡球只靠范围击打、AI 可读取球速并允许预测、首版起区分职责）；7.1～7.4 是行为草案，7.5～7.10 是实现方案基线提案，7.11 记录已实现部分。P0～P3 已实现，P4 未实现。
 
 ### 7.1 总体
 
@@ -423,7 +423,7 @@
 | P0 接口与生命周期 | `WorldView`、AI 意图、指定击打方向、按槽位挂接职责、冻结/重置时停用 AI | 倒计时/结束期间 AI 不行动；玩家操控与已有比赛流程不受影响 | 已实现，headless 只读验证通过 |
 | P1 单个 AI 闭环 | 1 名前锋追球、预测拦截、射门 | 实际对战中能稳定追到球并把球踢向对方球门，不乌龙、不卡墙 | 已实现，待试玩验收 |
 | P2 职责与协作 | 门将和前锋职责、回位/接应、主追球者选择与避让 | 不全员围球、不反复换追球者、门将不轻易离门 | 已实现（基础版），待试玩验收 |
-| P3 难度与调参 | 反应延迟、预测/瞄准误差与对手强度 | 玩家仍有扑救空间，难度可调且可复现 | 未实现 |
+| P3 难度与调参 | 反应延迟、预测/瞄准误差与对手强度 | 玩家仍有扑救空间，难度可调且可复现 | 已实现（敌方参数化、默认中性），待试玩调参 |
 | P4 战术接入 | 战术影响前压/回收与逼抢强度 | 战术差异可感知；战术数据就绪后实施 | 未实现 |
 
 - 每个切片都能实际对战验证、单独提交、整片回退；AI 实现使用独立功能分支，切片之间不混入无关改动。
@@ -445,9 +445,10 @@
 - 决策：`TeamAI` 只在前锋中选主追球者，使用保持时间与切换评分优势；主追球者预测球路并在进入攻击范围后朝对方球门击打；其他前锋留在边路随球接应；门将在门线附近横向跟球并适度出击，进入攻击范围后击打。
 - 避让：单位之间按 `ai_separation_distance` 做软避让；移动目标被约束在 `field_bounds` 内。
 - 接口：`Unit.try_strike(direction)` 可指定击打方向（零向量沿用默认）；新增 `has_ball_in_attack_range()`、`get_attack_radius()`；`Ball.get_radius()`。
-- 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示每个 AI 的职责、状态、主追球者标记与目标点；默认关闭，见 `Pitch._setup_ai_debug()`。
-- 可调参数（挂在 `Pitch`）：`field_bounds`、`ai_enabled`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_support_advance`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`。
-- 当前限制：P3 难度与 P4 战术接入未实现；没有自动对战评估；球路预测按矩形场地反射近似，忽略球门开口与击破；实际手感需试玩调参。
+- 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示每个 AI 的职责、状态、主追球者标记与目标点；默认关闭，运行中按 O 键切换（`Pitch._unhandled_input()`，不新增输入映射），见 `Pitch._setup_ai_debug()`。
+- 难度与调参（P3，仅敌方）：`Pitch.ai_enemy_reaction_time` 控制敌方 AI 决策刷新间隔，间隔内沿用已有移动/击打意图；`ai_enemy_prediction_error` 按比例低估球速；`ai_enemy_aim_error_radians` 给射击方向叠加随时间确定性摆动的误差；`ai_enemy_stat_scale` 在生成敌方时缩放移动速度与攻击力。默认中性，不改变基础行为；不使用随机数，相同参数下可复现；我方 AI 队友不随这组参数变弱。
+- 可调参数（挂在 `Pitch`）：`field_bounds`、`ai_enabled`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_support_advance`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`、`ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`。
+- 当前限制：P4 战术接入、难度曲线（与 Run 场次挂钩）与自动对战评估未实现；球路预测按矩形场地反射近似，忽略球门开口与击破；实际手感需试玩调参。
 
 ## 8. 得分与重置
 

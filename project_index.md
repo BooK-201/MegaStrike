@@ -47,8 +47,9 @@
 - 队伍已进入比赛：球场按重生点生成玩家本人、准备阶段的 2 名队友与 3 名随机敌方单位。
 - `match` 基础 AI 已实现：非玩家单位按重生点槽位挂接门将/前锋职责；`AiController` 读取 `WorldView` 输出 `AiIntent`，`Pitch` 施加意图并管理冻结/重置生命周期（见 `docs/match.md` 7.11）。
 - AI 行为：`TeamAI` 在各队前锋中选择主追球者；主追球者预测球路并追球射门，另一名前锋接应，门将在门线附近横向跟球并适度出击击打。
-- AI 调试：`Pitch.ai_debug_enabled` 打开时在左下角显示职责、状态、主追球者与目标点；默认关闭。
-- AI 当前仍缺：难度曲线与战术接入（基线切片 P3、P4）；球路预测按矩形场地近似，实际效果待试玩调参。
+- AI 调试：`Pitch.ai_debug_enabled` 默认关闭；运行中按 O 键切换，打开时在左下角显示职责、状态、主追球者与目标点。
+- AI 难度（P3，仅敌方）：`Pitch.ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale` 已接入；默认中性，我方 AI 队友不随难度变弱。
+- AI 当前仍缺：战术接入（P4）、难度曲线（与 Run 场次挂钩）与自动对战评估；球路预测按矩形场地近似，实际效果待试玩调参。
 - 球场由 `flow` 在比赛阶段挂到 `Main.World`；球、双方球员、球门、计分板与成员列表随球场一起加载。
 - 主场景：`res://scenes/flow/game_flow.tscn`；由 `flow` 在运行时实例化 `scenes/core/main.tscn` 作为框架外壳。
 - 输入映射：玩家移动 `player_move_up/down/left/right`（WASD 与方向键）与击打 `player_strike`（鼠标左键）；核心外壳只用内置 `ui_cancel`（Esc）退出，外壳隐藏后 Esc 归玩法，当前流程未实现返回或退出。
@@ -177,7 +178,7 @@ E:\Godot\MegaStrike\
 | core | `scenes/core/main.tscn` | [docs/core.md](docs/core.md) | 框架外壳：World/UILayer 挂载点、外壳显隐与退出 |
 | flow | `scenes/flow/game_flow.tscn`（主场景） | [docs/flow.md](docs/flow.md) | 流程骨架：主界面 → 选角（种子 + Alex）→ 准备（显示种子与队伍）→ 比赛 → 结算 → 下一场准备 |
 | run（部分） | `scripts/run/run_state.gd` | [docs/run.md](docs/run.md) | Run 数据（数据部分）：随机种子、队伍、`UnitProfile` 个体；金币/战术/战绩/结算未实现 |
-| match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 基础球场 + 球门 + 球重生点（运行时生成球） + 双方重生点（玩家、准备阶段队友、随机敌方） + 球员模板（生命值与头顶血条） + 角色模板库 + 计分板与我方成员列表 + 开球倒计时与进球演出 + 基础 AI（门将/前锋职责、主追球者、预测追球/射门/接应/门将） + 先到 3 分结束；无完整比赛状态 |
+| match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 基础球场 + 球门 + 球重生点（运行时生成球） + 双方重生点（玩家、准备阶段队友、随机敌方） + 球员模板（生命值与头顶血条） + 角色模板库 + 计分板与我方成员列表 + 开球倒计时与进球演出 + 基础 AI（门将/前锋职责、主追球者、预测追球/射门/接应/门将、敌方难度参数） + 先到 3 分结束；无完整比赛状态 |
 
 ## 6. 设计态模块（未建，勿当现状）
 

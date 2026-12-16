@@ -57,7 +57,7 @@
 | meta | 俱乐部 Hub：阵容、招募、训练、战术、开赛 | [docs/meta.md](docs/meta.md) |
 | match | 球场、球、球员、AI、计分、结果 | [docs/match.md](docs/match.md) |
 
-- `match` 的已实现范围见 [project_index.md](project_index.md) 第 1 节；AI 基础部分已实现，完整比赛状态、难度/战术接入与结果仍是设计态。
+- `match` 的已实现范围见 [project_index.md](project_index.md) 第 1 节；AI 基础部分与敌方难度参数已实现，完整比赛状态、AI 战术接入、难度曲线与结果仍是设计态。
 - 模块文档是草案，不是实施依据；先读 [docs/design_decisions.md](docs/design_decisions.md)，再确认第 16 节的关键决策。
 - 实施时若机制有变，以正式决策记录为准；冲突或需要偏离时先停下，不要自行“临时处理”。
 - 模块边界：`run` 是 Run 数据唯一来源；`meta` 只通过 `run` 接口读写；`match` 只读阵容/战术，结束后走 `run` 结算。
