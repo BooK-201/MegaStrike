@@ -284,6 +284,15 @@
 - 文档同步：`design_decisions.md`、`match.md` 3.5、`project_index.md`。
 - 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
 
+## 2026-12-16：AI 根据局面选择踢球方向
+
+- 用户要求：AI 不能只会朝前踢，要根据情况判断踢球方向。
+- 追加正式决策 D-038。
+- `ai_controller.gd` 增加踢球方向候选与评分：射门、队友传球、边路空当（解围/推进）；按前进收益、远离本方球门、线路/落点对手密度与类型权重选向；过滤直指本方球门的方向，守门员不射门且其非射门方向不直指对方球门；保留确定性瞄准误差。
+- `pitch.gd` 增加 `ai_shot_range`、`ai_pass_range`、`ai_kick_lane_clearance` 并注入所有 AI 控制器；新增参数沿用同一 AI 分组。
+- 文档同步：`design_decisions.md`、`match.md` 6.2/7.11、`game_framework.md` 9.3、`project_index.md`。
+- 只读验证：`--import`、`pitch.tscn` 600 帧 headless smoke，退出码 0；仅有环境级证书库错误；未做弹窗试玩，方向选择的实际效果待试玩调整。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

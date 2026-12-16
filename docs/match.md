@@ -333,7 +333,7 @@
 > 当前实现是 3.5 的“击打”式踢球：攻击范围与球重合时由 `Unit.try_strike()` 直接重定向球。玩家（`Player`）的击球方向由 D-015 定为指向鼠标；普通球员默认指向球。以下接触冲量、朝球门方向扰动等仍是完整目标。
 
 - 球员与球接触时可施加一次“踢球冲量”，有冷却。
-- 踢球方向：朝对方球门 + 基于站位/控球的扰动。
+- 踢球方向：AI 按场上局面在射门、传球、解围/推进之间选择（见 7.11）；玩家仍指向鼠标。
 - 攻击力属性影响初速；控球属性影响方向稳定性/冷却。
 - 守门员解围方向不能直指对方球门（避免门将直接得分）。
 - 同一球员不能每帧重复施力；同一球不能被多个球员同帧叠加成异常速度。
@@ -446,12 +446,13 @@
 - 脚本：`scripts/match/ai_intent.gd`、`world_view.gd`、`ai_controller.gd`、`team_ai.gd`；`pitch.gd` 装配控制器并每物理帧驱动。
 - 生命周期：AI 只在 `ai_enabled` 且未处于开球重置、进球慢动作、结算时更新；其他阶段清空 AI 意图并让 AI 单位停下，玩家输入不受影响。
 - 职责：按出生点槽位挂接；我方 2 名 AI 队友为前锋，敌方为 1 名门将 + 2 名前锋；玩家不挂 AI，见 3.3.2。
-- 决策：`TeamAI` 只在前锋中选主追球者，使用保持时间与切换评分优势；主追球者预测球路并在进入攻击范围后朝对方球门击打；其他前锋留在边路随球接应；门将在门线附近横向跟球并适度出击，进入攻击范围后击打。
+- 决策：`TeamAI` 只在前锋中选主追球者，使用保持时间与切换评分优势；主追球者预测球路并追球，其他前锋留在边路接应，门将在门线附近横向跟球并适度出击。
+- 踢球方向：进入攻击范围后，`AiController` 在射门、队友传球、边路空当（解围/推进）候选中按前进收益、远离本方球门、线路与落点安全度评分选向；`ai_shot_range` 内的非门将才考虑射门，`ai_pass_range` 内的队友才作为传球候选，`ai_kick_lane_clearance` 决定线路与落点的安全间距；守门员不射门，任何 AI 都不选择直指本方球门的方向；瞄准误差仍按敌方参数叠加。
 - 避让：单位之间按 `ai_separation_distance` 做软避让；移动目标被约束在 `field_bounds` 内。
 - 接口：`Unit.try_strike(direction)` 可指定击打方向（零向量沿用默认）；新增 `has_ball_in_attack_range()`、`get_attack_radius()`；`Ball.get_radius()`。
-- 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示每个 AI 的职责、状态、主追球者标记与目标点；默认关闭，运行中按 O 键切换（`Pitch._unhandled_input()`，不新增输入映射），见 `Pitch._setup_ai_debug()`。
+- 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示每个 AI 的职责、状态、主追球者标记与目标点；状态包含追球/接应/守位/出击/冷却以及踢球决策类型（射门/传球/解围/推进）；默认关闭，运行中按 O 键切换（`Pitch._unhandled_input()`，不新增输入映射），见 `Pitch._setup_ai_debug()`。
 - 难度与调参（P3，仅敌方）：`Pitch.ai_enemy_reaction_time` 控制敌方 AI 决策刷新间隔，间隔内沿用已有移动/击打意图；`ai_enemy_prediction_error` 按比例低估球速；`ai_enemy_aim_error_radians` 给射击方向叠加随时间确定性摆动的误差；`ai_enemy_stat_scale` 在生成敌方时缩放移动速度与攻击力。默认中性，不改变基础行为；不使用随机数，相同参数下可复现；我方 AI 队友不随这组参数变弱。
-- 可调参数（挂在 `Pitch`）：`field_bounds`、`ai_enabled`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_support_advance`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`、`ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`。
+- 可调参数（挂在 `Pitch`）：`field_bounds`、`ai_enabled`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_support_advance`、`ai_shot_range`、`ai_pass_range`、`ai_kick_lane_clearance`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`、`ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`。
 - 当前限制：P4 战术接入、难度曲线（与 Run 场次挂钩）与自动对战评估未实现；球路预测按矩形场地反射近似，忽略球门开口与击破；实际手感需试玩调参。
 
 ## 8. 得分与重置
