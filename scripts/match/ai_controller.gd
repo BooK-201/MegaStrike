@@ -7,6 +7,11 @@ extends RefCounted
 enum Team { OWN, ENEMY }
 enum Role { GOALKEEPER, FORWARD }
 
+## 追球/接应时距目标点小于该值就不再主动移动。
+const STOP_DISTANCE := 2.0
+## 目标点离场地内框的最小边距，避免把单位指挥进墙体。
+const EDGE_MARGIN := 12.0
+
 ## 所属单位；由 Pitch 在生成单位时注入。
 var unit: Unit
 
@@ -45,7 +50,7 @@ func reset() -> void:
 		target_position = unit.global_position
 
 
-## 每物理帧决策一次；P0 阶段只输出空意图，具体行为在后续切片接入。
+## 每物理帧决策一次：目前由主追球者执行追球与射门，其余职责在后续切片接入。
 func update(world: WorldView, _delta: float) -> void:
 	intent.reset()
 	var self_state := world.find_unit(unit)
@@ -53,4 +58,65 @@ func update(world: WorldView, _delta: float) -> void:
 		debug_state = "无快照"
 		return
 	target_position = self_state.position
-	debug_state = "待机"
+
+	if role == Role.FORWARD and is_primary_chaser:
+		_update_chaser(world, self_state)
+		_strike_if_possible(world, self_state)
+	else:
+		debug_state = "待机"
+
+
+## 主追球者：按球路预测选拦截点并移动，进入攻击范围后射向对方球门。
+func _update_chaser(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var reach := self_state.attack_radius + world.ball_radius
+	var target := world.find_intercept_position(self_state.position, self_state.move_speed, reach)
+	debug_state = "追球"
+	_set_move_target(world, self_state, target, 0.35)
+
+
+## 设置移动目标：把目标约束到场地内，叠加队友/对手避让后输出意图。
+func _set_move_target(world: WorldView, self_state: WorldView.UnitSnapshot, target: Vector2, separation_weight: float) -> void:
+	var clamped := world.clamp_to_field(target, EDGE_MARGIN)
+	target_position = clamped
+
+	var to_target := clamped - self_state.position
+	var desired := Vector2.ZERO
+	if to_target.length() > STOP_DISTANCE:
+		desired = to_target.normalized()
+
+	var steering := desired + _separation(world, self_state) * separation_weight
+	if steering.length() > 0.01:
+		intent.move_direction = steering.normalized()
+	else:
+		intent.move_direction = Vector2.ZERO
+
+
+## 与附近单位保持间距；单位之间没有实体碰撞，由 AI 自己避让。
+func _separation(world: WorldView, self_state: WorldView.UnitSnapshot) -> Vector2:
+	var result := Vector2.ZERO
+	for other in world.units:
+		if other.unit == self_state.unit:
+			continue
+		var offset := self_state.position - other.position
+		var distance := offset.length()
+		if distance > 0.001 and distance < separation_distance:
+			result += offset / distance * (1.0 - distance / separation_distance)
+	return result
+
+
+## 攻击范围内有球且冷却就绪时，朝对方球门方向击打。
+func _strike_if_possible(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	if not self_state.ball_in_range:
+		return
+	if not self_state.strike_ready:
+		debug_state = "冷却"
+		return
+
+	var goal := world.right_goal_position if team == Team.OWN else world.left_goal_position
+	var aim := goal - world.ball_position
+	if aim.is_zero_approx():
+		return
+
+	intent.strike = true
+	intent.strike_direction = aim.normalized()
+	debug_state = "击球"
