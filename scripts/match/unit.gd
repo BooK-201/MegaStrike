@@ -35,8 +35,11 @@ signal health_changed(current_health: float, max_health: float)
 ## 攻击力基准值；攻击力等于该值时击球初速为 base_kick_speed。
 @export var base_attack_power: float = 50.0
 
-## 攻击范围 = 自身尺寸 × 该倍率。
-@export var attack_range_scale: float = 1.25
+## 体型倍率：缩放角色外观与碰撞体；攻击范围由体型决定，随体型同步。
+@export var body_scale: float = 1.0
+
+## 攻击范围 = 体型（碰撞半径） × 该倍率。
+@export var attack_range_scale: float = 1.6
 
 ## 击打冷却，单位：秒。
 @export var strike_cooldown: float = 0.7
@@ -52,21 +55,28 @@ var facing := Vector2.RIGHT
 
 var _strike_cooldown_left := 0.0
 
+## 场景里配置的体型基础半径；用于按体型倍率换算，不随倍率变化。
+var _base_body_radius := 0.0
+
 ## 当前生命值；初始与重新开球后的值由 reset_health() 设为 max_health。
 var health: float = 0.0
 
 @onready var body_shape: CollisionShape2D = $CollisionShape2D
+@onready var visual: Polygon2D = $Visual
 @onready var attack_range: Area2D = $AttackRange
 @onready var attack_shape: CollisionShape2D = $AttackRange/CollisionShape2D
 
 
 func _ready() -> void:
+	_sync_body_scale()
 	_sync_attack_range()
 	reset_health()
 
 
-## 在角色头顶绘制血条；背景与边框固定，填充色与宽度由当前生命值决定。
+## 绘制攻击范围与头顶血条；攻击范围按实际半径画在角色周围。
 func _draw() -> void:
+	_draw_attack_range()
+
 	var bar_rect := Rect2(health_bar_offset - health_bar_size * 0.5, health_bar_size)
 	draw_rect(bar_rect.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
 	draw_rect(bar_rect, Color(0.15, 0.18, 0.22, 0.85))
@@ -77,6 +87,21 @@ func _draw() -> void:
 	var ratio := clampf(health / max_health, 0.0, 1.0)
 	if ratio > 0.0:
 		draw_rect(Rect2(bar_rect.position, Vector2(bar_rect.size.x * ratio, bar_rect.size.y)), health_bar_color)
+
+
+## 在角色周围绘制攻击范围：半透明填充加一圈描边，半径与实际攻击范围一致。
+func _draw_attack_range() -> void:
+	var radius := get_attack_radius()
+	if radius <= 0.0:
+		return
+
+	var fill_color := health_bar_color
+	fill_color.a *= 0.15
+	draw_circle(Vector2.ZERO, radius, fill_color)
+
+	var outline_color := health_bar_color
+	outline_color.a = 0.7
+	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, outline_color, 1.0, true)
 
 
 func _physics_process(delta: float) -> void:
@@ -175,15 +200,30 @@ func reset_state() -> void:
 	_strike_cooldown_left = 0.0
 
 
-## 按自身碰撞半径与倍率同步攻击范围半径，避免场景里重复配置。
-func _sync_attack_range() -> void:
+## 按体型倍率同步碰撞体与外观尺寸；基础半径取场景里配置的碰撞半径。
+func _sync_body_scale() -> void:
 	var body_circle := body_shape.shape as CircleShape2D
+	if body_circle == null:
+		return
+
+	if _base_body_radius <= 0.0:
+		_base_body_radius = body_circle.radius
+
+	var scaled_body := body_circle.duplicate() as CircleShape2D
+	scaled_body.radius = _base_body_radius * maxf(body_scale, 0.01)
+	body_shape.shape = scaled_body
+	if visual != null:
+		visual.scale = Vector2.ONE * maxf(body_scale, 0.01)
+
+
+## 按体型（碰撞半径）与倍率同步攻击范围半径，避免场景里重复配置。
+func _sync_attack_range() -> void:
 	var attack_circle := attack_shape.shape as CircleShape2D
-	if body_circle == null or attack_circle == null:
+	if attack_circle == null or _base_body_radius <= 0.0:
 		return
 
 	var scaled := attack_circle.duplicate() as CircleShape2D
-	scaled.radius = body_circle.radius * attack_range_scale
+	scaled.radius = _base_body_radius * maxf(body_scale, 0.01) * attack_range_scale
 	attack_shape.shape = scaled
 
 

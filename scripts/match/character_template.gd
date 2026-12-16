@@ -24,8 +24,8 @@ extends Resource
 ## 攻击力：决定击球初速，数值越大球速越快。
 @export var attack_power: float = 50.0
 
-## 攻击范围 = 自身尺寸 × 该倍率。
-@export var attack_range_scale: float = 1.25
+## 体型倍率：缩放角色外观与碰撞体；攻击范围由体型决定，随体型同步。
+@export var body_scale: float = 1.0
 
 ## 击打冷却，单位：秒。
 @export var strike_cooldown: float = 0.7

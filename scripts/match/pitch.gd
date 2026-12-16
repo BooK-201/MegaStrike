@@ -444,7 +444,7 @@ func _apply_profile(unit: Unit, profile: UnitProfile) -> void:
 	unit.display_name = profile.display_name
 	unit.move_speed = profile.move_speed
 	unit.attack_power = profile.attack_power
-	unit.attack_range_scale = profile.attack_range_scale
+	unit.body_scale = profile.body_scale
 	unit.strike_cooldown = profile.strike_cooldown
 
 

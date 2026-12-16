@@ -246,6 +246,27 @@
 - 只读验证：`--import`、`pitch.tscn` 600 帧 headless smoke，退出码 0；仅有环境级证书库错误；未做弹窗试玩、O 键实际输入验证与难度参数调校。
 - 文档同步：`project_index.md` 第 1 节/路由表、`docs/match.md` 状态/7.9/7.11、`AGENTS.md` 第 5 节、`project_rules.md` 第 1/6 节。
 
+## 2026-12-16：球减半、攻击范围统一为体型 1.35 倍并绘制
+
+- 用户要求：球大小改为现在的一半；绘制出角色攻击范围（体型的 1.35 倍）。
+- 追加正式决策 D-034，局部修订 D-008 的球尺寸并统一攻击范围倍率。
+- `ball_visual.gd` 的 `DIAMETER` 减半，`ball.tscn` 碰撞半径减半并移除旧的放大视觉多边形覆盖，球与球重生点共用新图案。
+- `Unit`、`CharacterTemplate`、`UnitProfile` 的 `attack_range_scale` 默认值与 `character_table.tres` 各角色行统一为 1.35。
+- `Unit._draw()` 新增 `_draw_attack_range()`：按实际攻击范围半径绘制半透明填充与描边，颜色取 `health_bar_color`。
+- 文档同步：`design_decisions.md`、`match.md` 3.4/3.5、`project_index.md`。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
+## 2026-12-16：球改半大、攻击范围为体型 1.6 倍、角色新增体型倍率
+
+- 用户要求：球视觉直径 16、碰撞半径 8；攻击范围统一为体型 1.6 倍；所有角色攻击范围由体型决定；给角色增加体型倍率（1、0.9、1.1、1.2），分配方式由用户选择“随机”。
+- 追加正式决策 D-035，更新 D-034 的球尺寸与攻击范围倍率；D-034 标记为 `SUPERSEDED`。
+- `ball_visual.gd` 的 `DIAMETER` 改为 16，`ball.tscn` 碰撞半径改为 8。
+- `character_template.gd`、`unit_profile.gd` 移除 `attack_range_scale`，新增 `body_scale` 并在快照中拷贝；`pitch.gd` 改为写入 `body_scale`。
+- `unit.gd` 新增 `body_scale` 与 `_sync_body_scale()`：按场景基础半径生成各自碰撞形状并缩放 `Visual`；攻击范围半径 = 基础体型半径 × `body_scale` × `attack_range_scale`；`attack_range_scale` 默认改为 1.6。
+- 角色表随机分配结果：Alex 1.2、Ben 0.9、Chris 1、David 1.2、Emma 1、Frank 1.1、Grace 0.9、Henry 1、Ivy 1.1、Jack 1.2；所有行的 `attack_range_scale` 移除，写入 `body_scale`。
+- 文档同步：`design_decisions.md`、`match.md` 3.3.1/3.4/3.5、`project_index.md`。
+- 只读验证：`--import`、`pitch.tscn` smoke load；未做弹窗与视觉验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

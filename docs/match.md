@@ -107,7 +107,7 @@
 
 ### 3.3.1 角色模板库（已实现）
 
-- 角色模板 `CharacterTemplate`（`scripts/match/character_template.gd`）：一个具体角色的只读定义，字段为 `id`、`name`、`tag`、`move_speed`、`attack_power`、`attack_range_scale`、`strike_cooldown`。
+- 角色模板 `CharacterTemplate`（`scripts/match/character_template.gd`）：一个具体角色的只读定义，字段为 `id`、`name`、`tag`、`move_speed`、`attack_power`、`body_scale`、`strike_cooldown`。
 - 角色模板表 `CharacterTable`（`scripts/match/character_table.gd`）：`characters`（`Array[CharacterTemplate]`）；整份表只有一个共享 `.tres`：`scenes/match/character_table.tres`。
 - 一行一个具体角色；位置（`role`）与队伍不属于模板，归个体与重生点槽位。
 - `base_kick_speed` 与 `base_attack_power` 是全局换算基准，留在 `Unit`，不逐行复制。
@@ -137,7 +137,7 @@
 ### 3.4 球与球重生点（已实现）
 
 - 入口：`scenes/match/ball.tscn`；根节点 `Ball`（`CharacterBody2D`），脚本 `scripts/match/ball.gd`。
-- 外观：20×20 的纯白色封闭圆形；图案由 `scenes/match/ball_visual.tscn` 生成，球与球重生点共用同一图案。
+- 外观：纯白色封闭圆形（尺寸见 D-035）；图案由 `scenes/match/ball_visual.tscn` 生成，球与球重生点共用同一图案。
 - 碰撞：`CircleShape2D`，半径与视觉半径一致；球在碰撞层 2、掩码 1，墙体在碰撞层 1。
 - 运动：俯视、无重力；每物理帧按 `Ball.deceleration` 固定减速，速度归零后停住。
 - 反弹：撞墙时按碰撞法线反射，反射不损失速度；每帧处理有限次连续碰撞，避墙角抖动。
@@ -163,10 +163,12 @@
 
 - 入口：`scenes/match/unit.tscn`；根节点 `Unit`（`CharacterBody2D`），脚本 `scripts/match/unit.gd`。球员英文统一用 `unit`；玩家英文用 `player`，两者不混用。
 - 定位：比赛中所有踢球单位的基础模板；玩家、AI 队友、对手都从它派生或复用，不把操控写进模板本身（玩家由 `Player` 派生并读取键鼠输入，见 3.5.1）。
-- 外观：20×20 圆形占位图案 `scenes/match/unit_visual.tscn`，颜色与球区分。
+- 外观：20×20 圆形占位图案 `scenes/match/unit_visual.tscn`，颜色与球区分；实际外观按 `body_scale` 缩放。
 - 碰撞：`CircleShape2D` 半径与视觉半径一致；球员在碰撞层 3、掩码 1，只与墙/球门做实体碰撞；不与球做实体碰撞，击球只走“击打”（D-030）。
 - 移动：八方向；`move_in_direction()` 接收方向并归一化，避免斜向加速；速度由 `move_speed` 控制。
-- 攻击范围：子节点 `AttackRange`（`Area2D`，掩码 2 检测球）；半径 = 自身碰撞半径 × `attack_range_scale`，在 `_ready()` 里同步，不需要在场景里重复配置。
+- 体型：`body_scale` 缩放角色的碰撞体与外观；基础体型半径取场景碰撞体半径，`_ready()` 时按倍率生成各自的碰撞形状，不改写共享资源。
+- 攻击范围：子节点 `AttackRange`（`Area2D`，掩码 2 检测球）；半径 = 基础体型半径 × `body_scale` × `attack_range_scale`，在 `_ready()` 里同步，不需要在场景里重复配置；`attack_range_scale` 是 `Unit` 上的全局倍率（见 D-035），角色模板不逐行配置，攻击范围完全由体型倍率决定。
+- 攻击范围显示：由 `Unit._draw()` 在角色周围绘制，半径取实际攻击范围；半透明填充加一圈描边，颜色沿用该单位的 `health_bar_color`。
 - 击打：`try_strike()` 任何时候都可尝试；冷却由 `strike_cooldown` 控制；命中攻击范围内所有球。
 - 踢球：初速 = `base_kick_speed` × `attack_power` / `base_attack_power`，由 `get_kick_speed()` 换算；方向由 `_get_kick_direction()` 决定，默认从自身指向球，子类可覆盖。
 - 生命值：`max_health` 控制上限，基础值由 `Unit` 脚本参数给出（见 D-022）；`_ready()` 与重新开球时通过 `reset_health()` 回满。`health_changed(current_health, max_health)` 在变化时发出。
@@ -184,7 +186,8 @@
 | `health_bar_offset` / `health_bar_size` | `@export Vector2` | 头顶血条的位置与宽高 |
 | `move_speed` | `@export float` | 移动速度 |
 | `attack_power` | `@export float` | 攻击力，决定击球初速 |
-| `attack_range_scale` | `@export float` | 攻击范围相对自身尺寸的倍率 |
+| `body_scale` | `@export float` | 体型倍率，同时缩放碰撞体与外观；攻击范围随体型换算 |
+| `attack_range_scale` | `@export float` | 攻击范围相对体型的全局倍率 |
 | `strike_cooldown` | `@export float` | 击打冷却 |
 | `base_attack_power` | `@export float` | 攻击力换算基准 |
 | `base_kick_speed` | `@export float` | 攻击力等于基准值时的击球初速；实际初速 = 基准球速 × 攻击力 / 攻击力基准 |

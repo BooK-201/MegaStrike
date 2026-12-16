@@ -10,7 +10,7 @@ id = &"alex"
 name = "Alex"
 tag = &"allrounder"
 attack_power = 70
-attack_range_scale = 1
+body_scale = 1.2
 strike_cooldown = 1
 
 [sub_resource type="Resource" id="Resource_ben"]
@@ -21,7 +21,7 @@ name = "Ben"
 tag = &"bruiser"
 move_speed = 150
 attack_power = 85
-attack_range_scale = 1
+body_scale = 0.9
 strike_cooldown = 2
 
 [sub_resource type="Resource" id="Resource_chris"]
@@ -31,7 +31,7 @@ id = &"chris"
 name = "Chris"
 tag = &"sprinter"
 move_speed = 220
-attack_range_scale = 1
+body_scale = 1
 strike_cooldown = 1
 
 [sub_resource type="Resource" id="Resource_david"]
@@ -42,7 +42,7 @@ name = "David"
 tag = &"anchor"
 move_speed = 140
 attack_power = 70
-attack_range_scale = 1
+body_scale = 1.2
 strike_cooldown = 2
 
 [sub_resource type="Resource" id="Resource_emma"]
@@ -52,7 +52,7 @@ id = &"emma"
 name = "Emma"
 tag = &"technician"
 move_speed = 190
-attack_range_scale = 2
+body_scale = 1
 strike_cooldown = 1
 
 [sub_resource type="Resource" id="Resource_frank"]
@@ -63,7 +63,7 @@ name = "Frank"
 tag = &"powerhouse"
 move_speed = 160
 attack_power = 85
-attack_range_scale = 1
+body_scale = 1.1
 strike_cooldown = 1
 
 [sub_resource type="Resource" id="Resource_grace"]
@@ -73,7 +73,7 @@ id = &"grace"
 name = "Grace"
 tag = &"sweeper"
 move_speed = 210
-attack_range_scale = 1
+body_scale = 0.9
 strike_cooldown = 2
 
 [sub_resource type="Resource" id="Resource_henry"]
@@ -84,7 +84,7 @@ name = "Henry"
 tag = &"wall"
 move_speed = 130
 attack_power = 85
-attack_range_scale = 2
+body_scale = 1
 strike_cooldown = 2
 
 [sub_resource type="Resource" id="Resource_ivy"]
@@ -95,7 +95,7 @@ name = "Ivy"
 tag = &"playmaker"
 move_speed = 200
 attack_power = 70
-attack_range_scale = 1
+body_scale = 1.1
 strike_cooldown = 2
 
 [sub_resource type="Resource" id="Resource_jack"]
@@ -106,7 +106,7 @@ name = "Jack"
 tag = &"striker"
 move_speed = 210
 attack_power = 70
-attack_range_scale = 1
+body_scale = 1.2
 strike_cooldown = 1
 
 [resource]

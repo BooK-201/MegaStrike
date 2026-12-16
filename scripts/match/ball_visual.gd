@@ -5,7 +5,7 @@ extends Polygon2D
 ## 球场景与球重生点共用本图案，保证两者视觉一致。
 ## 直径与球的碰撞体半径保持一致（见 ball.tscn 的 CollisionShape2D）。
 
-const DIAMETER := 20.0
+const DIAMETER := 16.0
 const SEGMENTS := 64
 
 

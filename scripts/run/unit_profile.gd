@@ -23,8 +23,8 @@ var move_speed: float = 0.0
 ## 攻击力：决定击球初速。
 var attack_power: float = 0.0
 
-## 攻击范围 = 自身尺寸 × 该倍率。
-var attack_range_scale: float = 1.0
+## 体型倍率：缩放角色外观与碰撞体；攻击范围由体型决定。
+var body_scale: float = 1.0
 
 ## 击打冷却，单位：秒。
 var strike_cooldown: float = 0.0
@@ -44,7 +44,7 @@ static func from_template(template: CharacterTemplate, user_owned: bool) -> Unit
 	profile.tag = template.tag
 	profile.move_speed = template.move_speed
 	profile.attack_power = template.attack_power
-	profile.attack_range_scale = template.attack_range_scale
+	profile.body_scale = template.body_scale
 	profile.strike_cooldown = template.strike_cooldown
 	profile.is_user = user_owned
 	return profile
