@@ -41,10 +41,14 @@
   - `match` 左侧我方成员列表：`UILayer/TeamList` 自上而下显示玩家与准备阶段队友；每行左侧纯色方形头像占位，右侧上方名字、下方血条，随单位生命值刷新。
   - 角色模板库 `scenes/match/character_table.tres`：`CharacterTable` 持有 `CharacterTemplate` 行，记录角色 `id`/`name`/`tag` 与可调数值；已实现按 `id` 查表与校验，已被选角界面与敌方重生点引用。
   - 球门 `scenes/match/goal.tscn`：左右各一，1×5 格封闭矩形占位，生命值归零触发得分。
-- 当前没有 AI、完整比赛状态机（`KICKOFF`/`PLAYING`/`GOAL`）与结算数据；结算界面只是流程占位。
+- 当前没有完整比赛状态机（`KICKOFF`/`PLAYING`/`GOAL`）与结算数据；结算界面只是流程占位。
 - 球员目前只有生命值接口、血条与成员列表显示，尚无扣血来源、生命值归零规则与球员离场机制。
-- 玩家已可直接操控；队友与敌方由重生点生成，但都没有 AI/操控；球与球员按 D-030 不做实体碰撞，触球只靠攻击范围内的击打。
-- 队伍已进入比赛：球场按重生点生成玩家本人、准备阶段的 2 名队友与 3 名随机敌方单位；队友与敌方仍无 AI。
+- 玩家已可直接操控；队友与敌方由重生点生成并由 AI 控制；球与球员按 D-030 不做实体碰撞，触球只靠攻击范围内的击打。
+- 队伍已进入比赛：球场按重生点生成玩家本人、准备阶段的 2 名队友与 3 名随机敌方单位。
+- `match` 基础 AI 已实现：非玩家单位按重生点槽位挂接门将/前锋职责；`AiController` 读取 `WorldView` 输出 `AiIntent`，`Pitch` 施加意图并管理冻结/重置生命周期（见 `docs/match.md` 7.11）。
+- AI 行为：`TeamAI` 在各队前锋中选择主追球者；主追球者预测球路并追球射门，另一名前锋接应，门将在门线附近横向跟球并适度出击击打。
+- AI 调试：`Pitch.ai_debug_enabled` 打开时在左下角显示职责、状态、主追球者与目标点；默认关闭。
+- AI 当前仍缺：难度曲线与战术接入（基线切片 P3、P4）；球路预测按矩形场地近似，实际效果待试玩调参。
 - 球场由 `flow` 在比赛阶段挂到 `Main.World`；球、双方球员、球门、计分板与成员列表随球场一起加载。
 - 主场景：`res://scenes/flow/game_flow.tscn`；由 `flow` 在运行时实例化 `scenes/core/main.tscn` 作为框架外壳。
 - 输入映射：玩家移动 `player_move_up/down/left/right`（WASD 与方向键）与击打 `player_strike`（鼠标左键）；核心外壳只用内置 `ui_cancel`（Esc）退出，外壳隐藏后 Esc 归玩法，当前流程未实现返回或退出。
@@ -102,11 +106,15 @@ E:\Godot\MegaStrike\
 │   │   ├── run_state.gd          # Run 数据：随机种子、队伍、种子随机流
 │   │   └── unit_profile.gd       # 球员个体：从角色模板拷贝的数值快照
 │   └── match\
-│       ├── ball.gd               # 球物理与 redirect()/respawn()、球门命中通知
+│       ├── ai_controller.gd      # AI 控制器：门将/前锋职责、追球/接应/击打决策
+│       ├── ai_intent.gd          # AI 意图：移动方向、是否击打、击打方向
+│       ├── team_ai.gd            # 队伍 AI：主追球者选择与保持
+│       ├── world_view.gd         # AI 只读世界快照与球路拦截预测
+│       ├── ball.gd               # 球物理与 redirect()/respawn()、球门命中通知、半径查询
 │       ├── ball_spawn.gd         # 球重生点：运行时生成球并绑定重生位置
 │       ├── ball_visual.gd        # 生成圆形多边形图案
 │       ├── goal.gd               # 球门生命值、hit/depleted 信号与破门期碰撞开关
-│       ├── pitch.gd              # 比分、球门命中编排、开球倒计时、进球慢动作与镜头反馈、成员列表接入
+│       ├── pitch.gd              # 比分、球门命中编排、开球倒计时、进球慢动作与镜头反馈、成员列表接入、AI 装配与生命周期
 │       ├── team_hud.gd           # 左侧我方成员列表：按单位生成成员行并绑定
 │       ├── team_member_row.gd    # 成员行：头像、名字、血条与单位生命值信号绑定
 │       ├── unit.gd               # 球员模板：移动、攻击力、攻击范围、击打冷却、生命值与头顶血条
@@ -169,7 +177,7 @@ E:\Godot\MegaStrike\
 | core | `scenes/core/main.tscn` | [docs/core.md](docs/core.md) | 框架外壳：World/UILayer 挂载点、外壳显隐与退出 |
 | flow | `scenes/flow/game_flow.tscn`（主场景） | [docs/flow.md](docs/flow.md) | 流程骨架：主界面 → 选角（种子 + Alex）→ 准备（显示种子与队伍）→ 比赛 → 结算 → 下一场准备 |
 | run（部分） | `scripts/run/run_state.gd` | [docs/run.md](docs/run.md) | Run 数据（数据部分）：随机种子、队伍、`UnitProfile` 个体；金币/战术/战绩/结算未实现 |
-| match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 基础球场 + 球门 + 球重生点（运行时生成球） + 双方重生点（玩家、准备阶段队友、随机敌方） + 球员模板（生命值与头顶血条） + 角色模板库 + 计分板与我方成员列表 + 开球倒计时与进球演出 + 先到 3 分结束；无 AI/完整比赛状态 |
+| match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 基础球场 + 球门 + 球重生点（运行时生成球） + 双方重生点（玩家、准备阶段队友、随机敌方） + 球员模板（生命值与头顶血条） + 角色模板库 + 计分板与我方成员列表 + 开球倒计时与进球演出 + 基础 AI（门将/前锋职责、主追球者、预测追球/射门/接应/门将） + 先到 3 分结束；无完整比赛状态 |
 
 ## 6. 设计态模块（未建，勿当现状）
 

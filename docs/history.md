@@ -221,6 +221,16 @@
 - 修改 `project_index.md` 版本管理状态与 `project_rules.md` 第 10 节，反映 Git 已初始化并跟踪 GitHub 远端。
 - 本轮只新增/修改文档，没有新增或修改游戏代码；AI 仍未实现。
 
+## 2026-12-16：实现 AI 基础（P0～P2）
+
+- 用户说“开始实现”后，按已确认基线在分支 `feat/ai-controller` 上分三次提交：P0 接口与生命周期、P1 主追球与射门、P2 门将/接应与调试显示。
+- 新增 `scripts/match/ai_intent.gd`、`world_view.gd`、`ai_controller.gd`、`team_ai.gd`；`pitch.gd` 增加 AI 装配、每物理帧驱动、冻结/重置生命周期、AI 参数与可选调试文本。
+- `unit.gd` 的 `try_strike()` 支持传入击打方向，并新增 `has_ball_in_attack_range()`、`get_attack_radius()`；`ball.gd` 新增 `get_radius()`。
+- 行为：前锋用球速与减速预测拦截点并追球射门；非主追球前锋在边路接应；门将横向跟球并适度出击击打；单位之间软避让；主追球者有保持时间与切换评分优势。
+- 只读验证：`--import`、新增脚本 `--check-only`、`pitch.tscn` 600 帧 headless smoke；仅有环境级证书库错误，未见脚本或资源错误；未做弹窗试玩与视觉验收。
+- 文档同步：`project_index.md` 第 1 节/目录树/路由表、`docs/match.md` 状态/3.3.2/3.4/3.5/7.9/7.11、`AGENTS.md` 第 5 节、`project_rules.md` 第 1/6 节、`docs/flow.md` 第 5 节、`docs/game_framework.md` 第 4 节。
+- 未实现：P3 难度调参、P4 战术接入；AI 实际手感与验收仍需实际对战验证。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
