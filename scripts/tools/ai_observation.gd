@@ -2,7 +2,7 @@ extends Node
 
 ## 作者用 AI 观察场：全 AI 自动对局，可配置双方每个槽位的角色，用于稳定观察 AI 技能决策。
 ## 只用于开发观察，不参与正式流程；复用同一个 Pitch 及其规则，不写回 Run 或比赛数据。
-## 界面：右上角时间控制、右侧实时技能判断、底部最近决策日志与“阵容配置”浮层。
+## 界面：右上角时间控制、右侧实时技能判断、底部最近决策日志与“阵容配置”浮层；可隐藏 UI，打开期间随窗口缩放。
 
 const PITCH_SCENE: PackedScene = preload("res://scenes/match/pitch.tscn")
 const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
@@ -23,6 +23,18 @@ const UI_LAYER := 10
 
 ## 球场所在的世界节点；子节点按暂停状态一起停止。
 var _world: Node2D
+## 观察界面的根控件；隐藏 UI 时一起隐藏。
+var _ui_root: Control
+## 隐藏 UI 后仍保留的恢复按钮。
+var _show_ui_button: Button
+## 当前是否隐藏了观察界面与球场 HUD。
+var _ui_hidden := false
+## 根窗口与进入场景前的内容缩放设置；离开场景时还原。
+var _window: Window
+var _saved_content_scale_mode := Window.CONTENT_SCALE_MODE_DISABLED
+var _saved_content_scale_aspect := Window.CONTENT_SCALE_ASPECT_KEEP
+var _saved_content_scale_size := Vector2i.ZERO
+var _saved_content_scale_factor := 1.0
 ## 当前观察用球场；每次重开都会替换。
 var _pitch: Pitch
 ## 角色模板列表；配置界面用它填充槽位选项。
@@ -55,6 +67,7 @@ var _step_button: Button
 var _speed_button: Button
 var _restart_button: Button
 var _config_button: Button
+var _hide_ui_button: Button
 var _live_label: Label
 var _event_label: Label
 var _config_overlay: Control
@@ -67,6 +80,7 @@ func _ready() -> void:
 	# 观察界面需要暂停时继续响应；Pitch 子树单独设为可暂停，避免一起被固定。
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	get_tree().paused = false
+	_apply_content_scale()
 	_load_characters()
 	_init_default_config()
 	_world = Node2D.new()
@@ -77,15 +91,44 @@ func _ready() -> void:
 	_create_pitch()
 
 
+## 让观察界面与球场 HUD 随窗口一起缩放；只改本场景打开期间的窗口设置，离开时还原。
+func _apply_content_scale() -> void:
+	_window = get_window()
+	if _window == null:
+		return
+	_saved_content_scale_mode = _window.content_scale_mode
+	_saved_content_scale_aspect = _window.content_scale_aspect
+	_saved_content_scale_size = _window.content_scale_size
+	_saved_content_scale_factor = _window.content_scale_factor
+	_window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	# 铺满窗口：单独拖宽或拖高边框时，界面与球场内容都会跟着放大/缩小。
+	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE
+	_window.content_scale_size = Vector2i(
+		int(ProjectSettings.get_setting("display/window/size/viewport_width")),
+		int(ProjectSettings.get_setting("display/window/size/viewport_height")))
+	_window.content_scale_factor = 1.0
+
+
+## 还原进入观察场前的窗口内容缩放设置。
+func _restore_content_scale() -> void:
+	if _window == null or not is_instance_valid(_window):
+		return
+	_window.content_scale_mode = _saved_content_scale_mode
+	_window.content_scale_aspect = _saved_content_scale_aspect
+	_window.content_scale_size = _saved_content_scale_size
+	_window.content_scale_factor = _saved_content_scale_factor
+
+
 func _process(_delta: float) -> void:
 	_refresh_panels()
 
 
-## 离开场景树时解除暂停，避免影响随后运行的场景。
+## 离开场景树时解除暂停并还原窗口缩放设置，避免影响随后运行的场景。
 func _exit_tree() -> void:
 	var tree := get_tree()
 	if tree != null:
 		tree.paused = false
+	_restore_content_scale()
 	Engine.time_scale = 1.0
 
 
@@ -138,6 +181,7 @@ func _build_ui() -> void:
 	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(ui_root)
 	ui_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ui_root = ui_root
 
 	# 右上：配置摘要 + 两行按钮。
 	var controls := PanelContainer.new()
@@ -232,6 +276,10 @@ func _build_ui() -> void:
 	_config_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	event_header.add_child(_config_button)
 
+	_hide_ui_button = _make_button("隐藏 UI", _on_hide_ui_pressed)
+	_hide_ui_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	event_header.add_child(_hide_ui_button)
+
 	_event_label = Label.new()
 	_event_label.add_theme_font_size_override("font_size", 10)
 	_event_label.clip_text = true
@@ -239,6 +287,18 @@ func _build_ui() -> void:
 	event_box.add_child(_event_label)
 
 	_build_config_overlay(ui_root)
+
+	# 隐藏 UI 后只保留右上角这个恢复按钮。
+	_show_ui_button = _make_button("显示 UI", _on_show_ui_pressed)
+	_show_ui_button.name = "ShowUI"
+	_show_ui_button.anchor_left = 1.0
+	_show_ui_button.anchor_right = 1.0
+	_show_ui_button.offset_left = -96.0
+	_show_ui_button.offset_right = -8.0
+	_show_ui_button.offset_top = 8.0
+	_show_ui_button.offset_bottom = 40.0
+	_show_ui_button.visible = false
+	layer.add_child(_show_ui_button)
 
 
 ## 阵容配置浮层：双方各三个槽位的角色下拉，对手可套用预设队伍。
@@ -383,6 +443,7 @@ func _create_pitch() -> void:
 	# 观察界面始终响应，球场及其单位在暂停时停止。
 	_pitch.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_world.add_child(_pitch)
+	_pitch.set_observation_hud_visible(not _ui_hidden)
 	_pitch.set_observation_time_scale(_current_speed())
 	_pitch.match_finished.connect(_on_match_finished)
 
@@ -436,6 +497,7 @@ func _refresh_controls() -> void:
 	_speed_button.disabled = locked
 	_restart_button.disabled = locked
 	_config_button.disabled = locked
+	_hide_ui_button.disabled = locked
 	_speed_button.text = "速度 %sx" % str(_current_speed())
 
 
@@ -568,6 +630,28 @@ func _on_opponent_slot_selected(_index: int, _slot: int) -> void:
 	if _syncing_config_controls:
 		return
 	_opponent_preset_option.select(0)
+
+
+func _on_hide_ui_pressed() -> void:
+	if _stepping or _config_open:
+		return
+	_set_ui_hidden(true)
+
+
+func _on_show_ui_pressed() -> void:
+	_set_ui_hidden(false)
+
+
+## 隐藏或恢复观察界面与球场自带 HUD；隐藏后只保留“显示 UI”按钮。
+func _set_ui_hidden(hidden: bool) -> void:
+	_ui_hidden = hidden
+	if _ui_root != null:
+		_ui_root.visible = not hidden
+	if _show_ui_button != null:
+		_show_ui_button.visible = hidden
+	if _pitch != null and is_instance_valid(_pitch):
+		_pitch.set_observation_hud_visible(not hidden)
+	_refresh_controls()
 
 
 func _on_pause_pressed() -> void:

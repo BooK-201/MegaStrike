@@ -27,3 +27,25 @@ extends Resource
 ## 基类视为无法释放。
 func activate(_caster: Node2D, _slot: int, _direction: Vector2) -> bool:
 	return false
+
+
+## 是否需要“按下开始蓄力、松开才释放”的按住语义；基类默认不需要。
+func uses_hold() -> bool:
+	return false
+
+
+## 开始按住蓄力；由 Unit.begin_skill_hold() 在通过硬门槛后调用。
+## 返回是否成功开始；开始后技能负责让单位进入行动锁并调用 Unit.start_skill_charge()。
+func begin_hold(_caster: Node2D, _slot: int, _direction: Vector2) -> bool:
+	return false
+
+
+## 松开释放；由 Unit.release_skill_hold() 在确认仍处于蓄力状态后调用。
+## elapsed 是本次蓄力已持续的时间，单位：秒。
+func release_hold(_caster: Node2D, _slot: int, _direction: Vector2, _elapsed: float) -> bool:
+	return false
+
+
+## 取消按住蓄力（被击退、重新开球或调试替换时调用）；基类无事可做。
+func cancel_hold(_caster: Node2D, _slot: int) -> void:
+	pass

@@ -24,6 +24,7 @@ move_speed = 75
 attack_power = 85
 body_scale = 0.9
 strike_cooldown = 2
+skill_ids = Array[StringName]([&"heavy_punch", &"speed_boost"])
 
 [sub_resource type="Resource" id="Resource_chris"]
 resource_name = "Chris"
@@ -33,6 +34,7 @@ name = "Chris"
 tag = &"sprinter"
 move_speed = 110
 strike_cooldown = 1
+skill_ids = Array[StringName]([&"speed_boost", &"jump"])
 
 [sub_resource type="Resource" id="Resource_david"]
 resource_name = "David"
@@ -44,6 +46,7 @@ move_speed = 70
 attack_power = 70
 body_scale = 1.2
 strike_cooldown = 2
+skill_ids = Array[StringName]([&"barrier", &"hook"])
 
 [sub_resource type="Resource" id="Resource_emma"]
 resource_name = "Emma"
@@ -53,6 +56,7 @@ name = "Emma"
 tag = &"technician"
 move_speed = 95
 strike_cooldown = 1
+skill_ids = Array[StringName]([&"supernova", &"volley"])
 
 [sub_resource type="Resource" id="Resource_frank"]
 resource_name = "Frank"
@@ -64,6 +68,7 @@ move_speed = 80
 attack_power = 85
 body_scale = 1.1
 strike_cooldown = 1
+skill_ids = Array[StringName]([&"burst_missile", &"supernova"])
 
 [sub_resource type="Resource" id="Resource_grace"]
 resource_name = "Grace"
@@ -74,6 +79,7 @@ tag = &"sweeper"
 move_speed = 105
 body_scale = 0.9
 strike_cooldown = 2
+skill_ids = Array[StringName]([&"hook", &"flying_kick"])
 
 [sub_resource type="Resource" id="Resource_henry"]
 resource_name = "Henry"
@@ -84,6 +90,7 @@ tag = &"wall"
 move_speed = 65
 attack_power = 85
 strike_cooldown = 2
+skill_ids = Array[StringName]([&"volley", &"barrier"])
 
 [sub_resource type="Resource" id="Resource_ivy"]
 resource_name = "Ivy"
@@ -95,6 +102,7 @@ move_speed = 100
 attack_power = 70
 body_scale = 1.1
 strike_cooldown = 2
+skill_ids = Array[StringName]([&"flying_kick", &"missile"])
 
 [sub_resource type="Resource" id="Resource_jack"]
 resource_name = "Jack"
@@ -106,6 +114,7 @@ move_speed = 105
 attack_power = 70
 body_scale = 1.2
 strike_cooldown = 1
+skill_ids = Array[StringName]([&"burst_missile", &"jump"])
 
 [resource]
 script = ExtResource("1_table")

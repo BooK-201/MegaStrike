@@ -1,12 +1,14 @@
 [gd_resource type="Resource" script_class="MapTable" format=3]
 
+[ext_resource type="Script" path="res://scripts/match/map_preset.gd" id="1_0ut73"]
 [ext_resource type="Script" path="res://scripts/match/map_table.gd" id="1_table"]
 [ext_resource type="Resource" path="res://scenes/match/maps/map_central_walls.tres" id="2_central"]
 [ext_resource type="Resource" path="res://scenes/match/maps/map_barrier_lanes.tres" id="3_barrier"]
 [ext_resource type="Resource" path="res://scenes/match/maps/map_standard.tres" id="4_standard"]
 [ext_resource type="Resource" path="res://scenes/match/maps/map_compact_court.tres" id="5_compact"]
 [ext_resource type="Resource" path="res://scenes/match/maps/map_wide_court.tres" id="6_wide"]
+[ext_resource type="Resource" path="res://scenes/match/maps/map_custom_1.tres" id="7_phn4j"]
 
 [resource]
 script = ExtResource("1_table")
-maps = Array[ExtResource("2_central")]([ExtResource("2_central"), ExtResource("3_barrier"), ExtResource("4_standard"), ExtResource("5_compact"), ExtResource("6_wide")])
+maps = Array[ExtResource("1_0ut73")]([ExtResource("2_central"), ExtResource("3_barrier"), ExtResource("4_standard"), ExtResource("5_compact"), ExtResource("6_wide"), ExtResource("7_phn4j")])

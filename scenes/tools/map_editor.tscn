@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://c8uvyi6gvqgmf"]
 
-[ext_resource type="Script" uid="uid://c22de7ptgh4bl" path="res://scripts/match/map_editor.gd" id="1_editor"]
+[ext_resource type="Script" uid="uid://c22de7ptgh4bl" path="res://scripts/tools/map_editor.gd" id="1_editor"]
 
 [node name="MapEditor" type="Control" unique_id=658994723]
 layout_mode = 3

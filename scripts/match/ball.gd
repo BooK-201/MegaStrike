@@ -12,6 +12,9 @@ const MAX_COLLISIONS_PER_FRAME := 4
 ## 固定减速度，单位：像素/秒²。
 @export var deceleration: float = 25.0
 
+## 撞到弹力墙并完成反射后，在球速上增加的固定速度，单位：像素/秒。
+@export var bounce_wall_speed_bonus: float = 50.0
+
 ## 当前重生点；由 BallSpawn 在生成球后绑定。
 var spawn_point: Node2D
 
@@ -56,6 +59,21 @@ func _move_and_bounce(delta: float) -> void:
 		var normal := collision.get_normal()
 		velocity = velocity.bounce(normal)
 		motion = collision.get_remainder().bounce(normal)
+		if _is_bounce_wall(collider):
+			_apply_bounce_wall_bonus()
+
+
+## 碰撞体是否属于弹力墙（只影响球的碰撞层）；由 MapTerrain 在弹力墙碰撞体上标记。
+func _is_bounce_wall(collider: Object) -> bool:
+	return collider != null and collider.has_meta("bounce_wall") and bool(collider.get_meta("bounce_wall"))
+
+
+## 反射后按固定值增加球速，方向保持反射后的方向。
+func _apply_bounce_wall_bonus() -> void:
+	var speed := velocity.length()
+	if speed <= 0.0:
+		return
+	velocity = velocity.normalized() * (speed + maxf(bounce_wall_speed_bonus, 0.0))
 
 
 ## 重定向球：速度设为 speed，方向设为 direction。

@@ -1,6 +1,6 @@
 [gd_scene load_steps=2 format=3]
 
-[ext_resource type="Script" path="res://scripts/match/ai_observation.gd" id="1_observation"]
+[ext_resource type="Script" path="res://scripts/tools/ai_observation.gd" id="1_observation"]
 
 [node name="AiObservation" type="Node"]
 script = ExtResource("1_observation")

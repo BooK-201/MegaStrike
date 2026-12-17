@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="MapPreset" format=3]
+
+[ext_resource type="Script" path="res://scripts/match/map_preset.gd" id="1_feq7r"]
+
+[resource]
+script = ExtResource("1_feq7r")
+id = &"map_bounce"
+display_name = "弹力球场"
+width_cells = 25
+height_cells = 15
+bounce_wall_cells = Array[Vector2i]([Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(4, 0), Vector2i(5, 0), Vector2i(6, 0), Vector2i(7, 0), Vector2i(8, 0), Vector2i(9, 0), Vector2i(10, 0), Vector2i(11, 0), Vector2i(12, 0), Vector2i(13, 0), Vector2i(14, 0), Vector2i(15, 0), Vector2i(16, 0), Vector2i(17, 0), Vector2i(18, 0), Vector2i(19, 0), Vector2i(20, 0), Vector2i(21, 0), Vector2i(22, 0), Vector2i(23, 0), Vector2i(24, 0), Vector2i(0, 1), Vector2i(24, 1), Vector2i(0, 13), Vector2i(24, 13), Vector2i(0, 14), Vector2i(1, 14), Vector2i(2, 14), Vector2i(3, 14), Vector2i(4, 14), Vector2i(5, 14), Vector2i(6, 14), Vector2i(7, 14), Vector2i(8, 14), Vector2i(9, 14), Vector2i(10, 14), Vector2i(11, 14), Vector2i(12, 14), Vector2i(13, 14), Vector2i(14, 14), Vector2i(15, 14), Vector2i(16, 14), Vector2i(17, 14), Vector2i(18, 14), Vector2i(19, 14), Vector2i(20, 14), Vector2i(21, 14), Vector2i(22, 14), Vector2i(23, 14), Vector2i(24, 14)])
+bounce_slope_top_left_cells = Array[Vector2i]([Vector2i(1, 1), Vector2i(0, 2)])
+bounce_slope_top_right_cells = Array[Vector2i]([Vector2i(23, 1), Vector2i(24, 2)])
+bounce_slope_bottom_left_cells = Array[Vector2i]([Vector2i(0, 12), Vector2i(1, 13)])
+bounce_slope_bottom_right_cells = Array[Vector2i]([Vector2i(24, 12), Vector2i(23, 13)])
+ball_spawn_cells = Array[Vector2i]([Vector2i(12, 4), Vector2i(12, 7), Vector2i(12, 10)])
+character_spawn_cells = Array[Vector2i]([Vector2i(5, 3), Vector2i(19, 3), Vector2i(2, 7), Vector2i(22, 7), Vector2i(5, 11), Vector2i(19, 11)])

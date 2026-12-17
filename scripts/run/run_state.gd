@@ -13,6 +13,9 @@ const TEAMMATE_COUNT: int = 2
 ## 本轮随机种子。
 var run_seed: int = 0
 
+## 本局使用的地图池标签；为空时地图抽取退回全部地图。
+var map_pool_tag: StringName = &""
+
 ## 队伍：玩家本人 + 队友，顺序即生成顺序。
 var roster: Array[UnitProfile] = []
 

@@ -66,15 +66,25 @@ func _show_match_prepare() -> void:
 		_screen.call("show_run", _run, map_name, enemy_text)
 
 
-## 用 Run 的独立地图随机流抽取下一场地图；不消耗队伍生成流。
+## 用 Run 的独立地图随机流从指定地图池抽取下一场地图；未指定池时退回全部地图。
+## 不消耗队伍生成流。
 func _roll_next_match_map() -> MapPreset:
 	if _run == null or MAP_TABLE == null or MAP_TABLE.maps.is_empty():
 		push_error("无法选择地图：Run 未创建或地图表为空。")
 		return null
-	var index := _run.roll_next_map_index(MAP_TABLE.maps.size())
-	if index < 0 or index >= MAP_TABLE.maps.size():
+
+	var candidates := MAP_TABLE.get_maps_by_tag(_run.map_pool_tag)
+	if candidates.is_empty():
+		if _run.map_pool_tag == &"":
+			push_error("无法选择地图：地图表为空。")
+		else:
+			push_error("无法选择地图：地图池 %s 为空。" % String(_run.map_pool_tag))
 		return null
-	return MAP_TABLE.maps[index]
+
+	var index := _run.roll_next_map_index(candidates.size())
+	if index < 0 or index >= candidates.size():
+		return null
+	return candidates[index]
 
 
 ## 用 Run 的独立对手队伍随机流抽取下一场对手；不消耗地图或队伍生成流。

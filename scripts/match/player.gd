@@ -4,10 +4,24 @@ extends Unit
 ## 玩家角色：在 Unit 模板上增加键鼠操控。
 ## 移动：WASD 或方向键（八方向）；击打：鼠标左键，方向为玩家指向鼠标；
 ## 第一技能：鼠标右键；第二技能：Shift。技能方向同样指向鼠标。
+## 技能改为按住显示半透明预览、松开时按当前朝向释放。
 ## 只负责读取本机输入；比赛状态、胜负与结算仍由比赛层决定。
 
 ## 是否读取键鼠输入；作者观察场把玩家单位也交给 AI 时关闭，避免两套控制互相覆盖。
 @export var input_enabled: bool = true
+
+## 当前正在预览的技能栏位；-1 表示没有在按住技能键。
+var _aim_slot := -1
+## 技能预览节点；作为玩家子节点跟随移动与瞄准。
+var _skill_preview: SkillPreview
+
+
+func _ready() -> void:
+	super._ready()
+	_skill_preview = SkillPreview.new()
+	_skill_preview.name = "SkillPreview"
+	_skill_preview.owner_unit = self
+	add_child(_skill_preview)
 
 
 ## 每物理帧读取移动、击打与技能，再交给 Unit 基类处理移动和冷却。
@@ -21,13 +35,83 @@ func _physics_process(delta: float) -> void:
 		if Input.is_action_just_pressed("player_strike"):
 			try_strike()
 
-		var aim_direction := get_global_mouse_position() - global_position
-		if Input.is_action_just_pressed("player_skill_1"):
-			try_use_skill(0, aim_direction)
-		if Input.is_action_just_pressed("player_skill_2"):
-			try_use_skill(1, aim_direction)
+		_update_skill_aim()
+	else:
+		_clear_skill_aim()
 
 	super._physics_process(delta)
+
+
+## 按下技能键开始瞄准并显示预览，按住期间方向跟随鼠标，松开时释放。
+func _update_skill_aim() -> void:
+	var pressed_slot := -1
+	if Input.is_action_just_pressed("player_skill_1"):
+		pressed_slot = 0
+	if Input.is_action_just_pressed("player_skill_2"):
+		pressed_slot = 1
+	if pressed_slot >= 0:
+		_begin_skill_aim(pressed_slot)
+
+	if _aim_slot < 0:
+		return
+	if get_skill(_aim_slot) == null:
+		_clear_skill_aim()
+		return
+	if is_action_locked() and not is_skill_charging(_aim_slot):
+		_clear_skill_aim()
+		return
+
+	var aim_direction := _current_aim_direction()
+	var action := _skill_action_name(_aim_slot)
+	if Input.is_action_just_released(action):
+		var slot := _aim_slot
+		var skill := get_skill(slot)
+		_clear_skill_aim()
+		if skill != null and skill.uses_hold():
+			if is_skill_charging(slot):
+				release_skill_hold(slot, aim_direction)
+		else:
+			try_use_skill(slot, aim_direction)
+		return
+	if not Input.is_action_pressed(action):
+		_clear_skill_aim()
+		return
+	_skill_preview.show_preview(get_skill(_aim_slot), aim_direction, get_skill_charge_elapsed(_aim_slot))
+
+
+## 开始瞄准指定技能栏位；空栏位或行动锁定时忽略。
+## 需要按住蓄力的技能在按下的瞬间开始蓄力，方向在松开时按当前瞄准方向结算。
+func _begin_skill_aim(slot: int) -> void:
+	if is_action_locked() or get_skill(slot) == null:
+		return
+	_aim_slot = slot
+	var skill := get_skill(slot)
+	if skill != null and skill.uses_hold():
+		begin_skill_hold(slot, _current_aim_direction())
+
+
+## 结束瞄准并清除预览。
+func _clear_skill_aim() -> void:
+	_aim_slot = -1
+	if _skill_preview != null and is_instance_valid(_skill_preview):
+		_skill_preview.clear_preview()
+
+
+## 当前鼠标指向；鼠标与角色重合时退回最近朝向。
+func _current_aim_direction() -> Vector2:
+	var aim := get_global_mouse_position() - global_position
+	return aim if not aim.is_zero_approx() else facing
+
+
+## 技能栏位对应的输入动作名。
+func _skill_action_name(slot: int) -> StringName:
+	return &"player_skill_1" if slot == 0 else &"player_skill_2"
+
+
+## 重新开球或冻结时取消正在进行的瞄准，避免预览残留。
+func reset_state() -> void:
+	_clear_skill_aim()
+	super.reset_state()
 
 
 ## 玩家击打方向为自身指向鼠标，而不是指向球。

@@ -1,12 +1,12 @@
 class_name TerrainMap
 extends RefCounted
 
-## 当前比赛地形的只读查询层：整格墙/屏障查询、斜面三角形几何、球员寻路、球路线检查。
+## 当前比赛地形的只读查询层：整格块、斜面、圆角墙、圆柱的几何查询、球员寻路与球路线检查。
 ## 由 Pitch 按选中的地图预设构建一次；AI 通过 WorldView 读取它，不直接访问节点。
 
-## 球员路径规划只考虑整格墙与斜面墙；屏障对球员可通行。
-## 球路线检查同时考虑整格墙、斜面墙与屏障。
-## AStarGrid2D 只用于球员寻路；含斜面的地图使用细分导航网格。
+## 球员路径规划只考虑墙类（整格、斜面、圆角、圆柱）；屏障与弹力墙对球员可通行。
+## 球路线检查同时考虑墙、屏障与弹力墙的所有形状。
+## AStarGrid2D 只用于球员寻路；含墙类曲面/斜面时使用细分导航网格。
 const NAV_SUBDIVISIONS := 4
 ## 跳跃落点卡墙时，沿跳跃方向向前/向后搜索可站立位置的步长（像素）。
 const JUMP_LANDING_SEARCH_STEP := 1.0
@@ -14,9 +14,30 @@ const JUMP_LANDING_SEARCH_STEP := 1.0
 var field_bounds := Rect2(-240, -144, 480, 288)
 var cell_size := MapPreset.CELL_SIZE
 var grid_size := Vector2i(15, 9)
+
+## 整格形状：墙、屏障、弹力墙。
 var walls := {}
 var barriers := {}
+var bounce_walls := {}
+
+## 斜面与圆角墙：按材质分组的格子 -> 朝向。
 var slopes := {}
+var bounce_slopes := {}
+var barrier_slopes := {}
+var round_walls := {}
+var bounce_round_walls := {}
+var barrier_round_walls := {}
+
+## 圆柱：按材质分组的格子集合。
+var cylinders := {}
+var bounce_cylinders := {}
+var barrier_cylinders := {}
+
+## 球与球员的几何碰撞源；每个来源是一个 {cells, round, bounce} 字典。
+var _player_polygon_sources: Array = []
+var _ball_polygon_sources: Array = []
+var _player_cylinder_sources: Array = []
+var _ball_cylinder_sources: Array = []
 
 var _astar := AStarGrid2D.new()
 var _nav_subdivisions := 1
@@ -31,13 +52,32 @@ func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)
 			walls[cell] = true
 		for cell in preset.barrier_cells:
 			barriers[cell] = true
+		for cell in preset.bounce_wall_cells:
+			bounce_walls[cell] = true
+		for cell in preset.cylinder_cells:
+			cylinders[cell] = true
+		for cell in preset.bounce_cylinder_cells:
+			bounce_cylinders[cell] = true
+		for cell in preset.barrier_cylinder_cells:
+			barrier_cylinders[cell] = true
 		for orientation in MapPreset.SLOPE_ORIENTATIONS:
 			for cell in preset.get_slope_cells(orientation):
 				slopes[cell] = orientation
+			for cell in preset.get_bounce_slope_cells(orientation):
+				bounce_slopes[cell] = orientation
+			for cell in preset.get_barrier_slope_cells(orientation):
+				barrier_slopes[cell] = orientation
+			for cell in preset.get_round_wall_cells(orientation):
+				round_walls[cell] = orientation
+			for cell in preset.get_bounce_round_wall_cells(orientation):
+				bounce_round_walls[cell] = orientation
+			for cell in preset.get_barrier_round_wall_cells(orientation):
+				barrier_round_walls[cell] = orientation
 
 	cell_size = field_bounds.size.x / float(grid_size.x)
-	_nav_subdivisions = NAV_SUBDIVISIONS if not slopes.is_empty() else 1
+	_nav_subdivisions = NAV_SUBDIVISIONS if not slopes.is_empty() or not round_walls.is_empty() or not cylinders.is_empty() else 1
 	_nav_size = Vector2i(grid_size.x * _nav_subdivisions, grid_size.y * _nav_subdivisions)
+	_build_shape_sources()
 	_astar.region = Rect2i(Vector2i.ZERO, _nav_size)
 	_astar.cell_size = Vector2.ONE
 	_astar.offset = Vector2.ZERO
@@ -49,6 +89,29 @@ func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)
 			var nav_cell := Vector2i(x, y)
 			if _is_nav_point_blocked(nav_cell):
 				_astar.set_point_solid(nav_cell, true)
+
+
+func _build_shape_sources() -> void:
+	_player_polygon_sources = [
+		{"cells": slopes, "round": false, "bounce": false},
+		{"cells": round_walls, "round": true, "bounce": false},
+	]
+	_ball_polygon_sources = [
+		{"cells": slopes, "round": false, "bounce": false},
+		{"cells": bounce_slopes, "round": false, "bounce": true},
+		{"cells": barrier_slopes, "round": false, "bounce": false},
+		{"cells": round_walls, "round": true, "bounce": false},
+		{"cells": bounce_round_walls, "round": true, "bounce": true},
+		{"cells": barrier_round_walls, "round": true, "bounce": false},
+	]
+	_player_cylinder_sources = [
+		{"cells": cylinders, "bounce": false},
+	]
+	_ball_cylinder_sources = [
+		{"cells": cylinders, "bounce": false},
+		{"cells": bounce_cylinders, "bounce": true},
+		{"cells": barrier_cylinders, "bounce": false},
+	]
 
 
 ## 格子是否在当前地图的内部网格内。
@@ -68,17 +131,22 @@ func cell_to_world(cell: Vector2i) -> Vector2:
 	return field_bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * cell_size
 
 
-## 该格是否不存在整格墙；斜面格是否能走需按三角形几何判断，不能只看该函数。
+## 该格是否不存在整格墙；斜面/圆角/圆柱格是否能走需按几何判断，不能只看该函数。
 func is_walkable_cell(cell: Vector2i) -> bool:
 	return is_inside(cell) and not walls.has(cell)
 
 
-## 该格是否被整格墙或屏障阻挡；斜面格是否阻挡需用三角形几何判断。
+## 该格是否被整格墙、屏障或整格弹力墙阻挡；其他形状需按几何判断。
 func is_ball_blocked_cell(cell: Vector2i) -> bool:
-	return walls.has(cell) or barriers.has(cell)
+	return walls.has(cell) or barriers.has(cell) or bounce_walls.has(cell)
 
 
-## 半径为 radius 的球员圆是否完全位于场地内，且不与整格墙或斜面墙相交；屏障与球不参与判断。
+## 该格是否是整格弹力墙（只影响球）。
+func is_bounce_wall_cell(cell: Vector2i) -> bool:
+	return bounce_walls.has(cell)
+
+
+## 半径为 radius 的球员圆是否完全位于场地内，且不与墙类形状相交；屏障与弹力墙不参与判断。
 func is_standable_circle(position: Vector2, radius: float) -> bool:
 	var safe_radius := maxf(radius, 0.0)
 	if (
@@ -97,7 +165,28 @@ func is_standable_circle(position: Vector2, radius: float) -> bool:
 			if walls.has(cell):
 				if _circle_intersects_rect(position, safe_radius, _cell_rect_world(cell)):
 					return false
-			if slopes.has(cell) and _circle_intersects_slope(position, safe_radius, cell, int(slopes[cell])):
+			if slopes.has(cell) and _circle_intersects_corner_shape(
+				position,
+				safe_radius,
+				cell,
+				int(slopes[cell]),
+				false
+			):
+				return false
+			if round_walls.has(cell) and _circle_intersects_corner_shape(
+				position,
+				safe_radius,
+				cell,
+				int(round_walls[cell]),
+				true
+			):
+				return false
+			if cylinders.has(cell) and _circle_intersects_circle(
+				position,
+				safe_radius,
+				_cell_rect_world(cell).get_center(),
+				cell_size * 0.5
+			):
 				return false
 	return true
 
@@ -134,15 +223,15 @@ func find_jump_landing(start: Vector2, direction: Vector2, distance: float, radi
 	return target
 
 
-## 从起点到终点是否存在直线通路；for_ball 为真时同时检查屏障。
-## 整格墙/屏障按格采样，斜面墙按三角形与线段精确求交。
+## 从起点到终点是否存在直线通路；for_ball 为真时同时检查屏障与弹力墙。
+## 整格形状按格采样，斜面/圆角/圆柱按几何求交。
 func has_clear_line(from: Vector2, to: Vector2, for_ball: bool) -> bool:
 	var delta := to - from
 	var distance := delta.length()
 	if distance <= 0.001:
 		return true
 
-	if not find_slope_collision(from, to).is_empty():
+	if not find_shape_collision(from, to, for_ball).is_empty():
 		return false
 
 	var sample_step := cell_size * 0.25
@@ -160,18 +249,18 @@ func has_clear_line(from: Vector2, to: Vector2, for_ball: bool) -> bool:
 	return true
 
 
-## 球员直线可达检查（忽略屏障）。
+## 球员直线可达检查（忽略屏障与弹力墙）。
 func has_walkable_line(from: Vector2, to: Vector2) -> bool:
 	return has_clear_line(from, to, false)
 
 
-## 球直线可达检查（整格墙、斜面墙与屏障都检查）。
+## 球直线可达检查（墙、屏障与弹力墙的所有形状都检查）。
 func has_ball_line(from: Vector2, to: Vector2) -> bool:
 	return has_clear_line(from, to, true)
 
 
 ## 返回从起点到终点的球员寻路点（世界坐标，包含起点格中心与终点格中心）。
-## 含斜面的地图使用细分导航网格；终点在阻挡子格内时会改去最近的可走子格；
+## 含墙类曲面/斜面的地图使用细分导航网格；终点在阻挡子格内时会改去最近的可走子格；
 ## 不可达时返回空数组。
 func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 	var start := _world_to_nav(from_world)
@@ -195,11 +284,10 @@ func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 	return result
 
 
-## 找到线段与任意斜面三角形的最早碰撞；没有碰撞时返回空字典。
+## 找到线段与墙类形状的最早碰撞；没有碰撞时返回空字典。
+## for_ball 为真时同时检查屏障与弹力墙；bounce 表示碰撞的是弹力墙类形状。
 ## 返回值的 point 为碰撞点，normal 为指向来球一侧的碰撞法线。
-func find_slope_collision(from: Vector2, to: Vector2) -> Dictionary:
-	if slopes.is_empty():
-		return {}
+func find_shape_collision(from: Vector2, to: Vector2, for_ball: bool) -> Dictionary:
 	if (to - from).length_squared() <= 0.000001:
 		return {}
 
@@ -208,53 +296,115 @@ func find_slope_collision(from: Vector2, to: Vector2) -> Dictionary:
 	var best_distance := INF
 	var best_point := Vector2.ZERO
 	var best_normal := Vector2.ZERO
+	var best_bounce := false
 
-	for cell in slopes:
-		var cell_position := Vector2i(cell)
-		var orientation: int = slopes[cell]
-		var cell_rect := _cell_rect_world(cell_position)
-		if (
-			segment_max.x < cell_rect.position.x
-			or segment_min.x > cell_rect.end.x
-			or segment_max.y < cell_rect.position.y
-			or segment_min.y > cell_rect.end.y
-		):
-			continue
-
-		var triangle := MapPreset.slope_triangle_points(cell_rect, orientation)
-		if triangle.size() != 3:
-			continue
-
-		if MapPreset.point_in_slope_triangle(from, cell_rect, orientation):
-			var centroid := (triangle[0] + triangle[1] + triangle[2]) / 3.0
-			var inside_normal := from - centroid
-			if inside_normal.is_zero_approx():
-				inside_normal = Vector2.RIGHT
-			if best_distance > 0.0:
-				best_distance = 0.0
-				best_point = from
-				best_normal = inside_normal.normalized()
-			continue
-
-		for edge_index in range(3):
-			var edge_a: Vector2 = triangle[edge_index]
-			var edge_b: Vector2 = triangle[(edge_index + 1) % 3]
-			var hit = Geometry2D.segment_intersects_segment(from, to, edge_a, edge_b)
-			if hit == null:
+	var polygon_sources: Array = _ball_polygon_sources if for_ball else _player_polygon_sources
+	for source in polygon_sources:
+		var cells: Dictionary = source["cells"]
+		var is_round: bool = source["round"]
+		var is_bounce: bool = source["bounce"]
+		for cell in cells:
+			var cell_position := Vector2i(cell)
+			var orientation: int = cells[cell]
+			var cell_rect := _cell_rect_world(cell_position)
+			if (
+				segment_max.x < cell_rect.position.x
+				or segment_min.x > cell_rect.end.x
+				or segment_max.y < cell_rect.position.y
+				or segment_min.y > cell_rect.end.y
+			):
 				continue
-			var hit_point: Vector2 = hit
+
+			var points: PackedVector2Array
+			if is_round:
+				points = MapPreset.round_wall_polygon_points(cell_rect, orientation)
+			else:
+				points = MapPreset.slope_triangle_points(cell_rect, orientation)
+			if points.is_empty():
+				continue
+
+			var point_inside := false
+			if is_round:
+				point_inside = MapPreset.point_in_round_wall(from, cell_rect, orientation)
+			else:
+				point_inside = MapPreset.point_in_slope_triangle(from, cell_rect, orientation)
+			if point_inside:
+				var inside_normal: Vector2
+				if is_round:
+					inside_normal = from - MapPreset._round_wall_center(cell_rect, orientation)
+				else:
+					inside_normal = from - (points[0] + points[1] + points[2]) / 3.0
+				if inside_normal.is_zero_approx():
+					inside_normal = Vector2.RIGHT
+				if best_distance > 0.0:
+					best_distance = 0.0
+					best_point = from
+					best_normal = inside_normal.normalized()
+					best_bounce = is_bounce
+				continue
+
+			var polygon_hit := _segment_polygon_collision(from, to, points)
+			if polygon_hit.is_empty():
+				continue
+			var hit_point: Vector2 = polygon_hit["point"]
 			var hit_distance := from.distance_to(hit_point)
 			if hit_distance >= best_distance:
 				continue
-
-			var edge := edge_b - edge_a
-			var normal := Vector2(-edge.y, edge.x).normalized()
-			if normal.dot(from - hit_point) < 0.0:
-				normal = -normal
 			best_distance = hit_distance
 			best_point = hit_point
-			best_normal = normal
+			best_normal = polygon_hit["normal"]
+			best_bounce = is_bounce
 
+	var cylinder_sources: Array = _ball_cylinder_sources if for_ball else _player_cylinder_sources
+	for source in cylinder_sources:
+		var cell_set: Dictionary = source["cells"]
+		var is_bounce: bool = source["bounce"]
+		for cell in cell_set:
+			var center := _cell_rect_world(Vector2i(cell)).get_center()
+			var radius := cell_size * 0.5
+			var circle_hit := _segment_circle_collision(from, to, center, radius)
+			if circle_hit.is_empty():
+				continue
+			var hit_point: Vector2 = circle_hit["point"]
+			var hit_distance := from.distance_to(hit_point)
+			if hit_distance >= best_distance:
+				continue
+			best_distance = hit_distance
+			best_point = hit_point
+			best_normal = circle_hit["normal"]
+			best_bounce = is_bounce
+
+	if best_distance == INF:
+		return {}
+	return {"point": best_point, "normal": best_normal, "bounce": best_bounce}
+
+
+## 线段与多边形边的最早碰撞；用于三角斜面与圆角墙。
+func _segment_polygon_collision(
+	from: Vector2,
+	to: Vector2,
+	points: PackedVector2Array
+) -> Dictionary:
+	var best_distance := INF
+	var best_point := Vector2.ZERO
+	var best_normal := Vector2.ZERO
+	for index in range(points.size()):
+		var edge_a: Vector2 = points[index]
+		var edge_b: Vector2 = points[(index + 1) % points.size()]
+		var hit = Geometry2D.segment_intersects_segment(from, to, edge_a, edge_b)
+		if hit == null:
+			continue
+		var hit_point: Vector2 = hit
+		var hit_distance := from.distance_to(hit_point)
+		if hit_distance >= best_distance:
+			continue
+		var edge := edge_b - edge_a
+		var normal := Vector2(-edge.y, edge.x).normalized()
+		if normal.dot(from - hit_point) < 0.0:
+			normal = -normal
+		best_distance = hit_distance
+		best_point = hit_point
+		best_normal = normal
 	if best_distance == INF:
 		return {}
 	return {"point": best_point, "normal": best_normal}
@@ -269,19 +419,86 @@ func _circle_intersects_rect(position: Vector2, radius: float, rect: Rect2) -> b
 	return position.distance_squared_to(closest) <= radius * radius
 
 
-## 圆是否与斜面三角形相交（含相切）；用于跳跃落点校验。
-func _circle_intersects_slope(position: Vector2, radius: float, cell: Vector2i, orientation: int) -> bool:
+## 圆是否与三角斜面或圆角墙相交（含相切）；用于跳跃落点校验。
+func _circle_intersects_corner_shape(
+	position: Vector2,
+	radius: float,
+	cell: Vector2i,
+	orientation: int,
+	is_round: bool
+) -> bool:
 	var cell_rect := _cell_rect_world(cell)
-	if MapPreset.point_in_slope_triangle(position, cell_rect, orientation):
-		return true
+	if is_round:
+		if MapPreset.point_in_round_wall(position, cell_rect, orientation):
+			return true
+	else:
+		if MapPreset.point_in_slope_triangle(position, cell_rect, orientation):
+			return true
 
-	var points := MapPreset.slope_triangle_points(cell_rect, orientation)
+	var points: PackedVector2Array
+	if is_round:
+		points = MapPreset.round_wall_polygon_points(cell_rect, orientation)
+	else:
+		points = MapPreset.slope_triangle_points(cell_rect, orientation)
 	for index in range(points.size()):
 		var edge_start: Vector2 = points[index]
 		var edge_end: Vector2 = points[(index + 1) % points.size()]
 		if _distance_point_to_segment(position, edge_start, edge_end) <= radius:
 			return true
 	return false
+
+
+func _circle_intersects_circle(
+	position: Vector2,
+	radius: float,
+	center: Vector2,
+	other_radius: float
+) -> bool:
+	var radius_sum := radius + other_radius
+	return position.distance_squared_to(center) <= radius_sum * radius_sum
+
+
+## 线段与圆的碰撞：返回 point 与 normal；不相交时返回空字典。
+func _segment_circle_collision(
+	from: Vector2,
+	to: Vector2,
+	center: Vector2,
+	radius: float
+) -> Dictionary:
+	var offset_from := from - center
+	var radius_squared := radius * radius
+	if offset_from.length_squared() <= radius_squared:
+		var inside_normal := offset_from
+		if inside_normal.is_zero_approx():
+			inside_normal = Vector2.RIGHT
+		return {"point": from, "normal": inside_normal.normalized()}
+
+	var direction := to - from
+	var a := direction.length_squared()
+	if a <= 0.000001:
+		return {}
+	var b := 2.0 * offset_from.dot(direction)
+	var c := offset_from.length_squared() - radius_squared
+	var discriminant := b * b - 4.0 * a * c
+	if discriminant < 0.0:
+		return {}
+
+	var sqrt_discriminant := sqrt(maxf(discriminant, 0.0))
+	var t := -1.0
+	var t_one := (-b - sqrt_discriminant) / (2.0 * a)
+	var t_two := (-b + sqrt_discriminant) / (2.0 * a)
+	if t_one >= 0.0 and t_one <= 1.0:
+		t = t_one
+	elif t_two >= 0.0 and t_two <= 1.0:
+		t = t_two
+	if t < 0.0:
+		return {}
+
+	var point := from + direction * t
+	var normal := point - center
+	if normal.is_zero_approx():
+		normal = Vector2.RIGHT
+	return {"point": point, "normal": normal.normalized()}
 
 
 ## 点到线段的最短距离。
@@ -343,10 +560,23 @@ func _is_nav_point_blocked(nav_cell: Vector2i) -> bool:
 	)
 	if walls.has(cell):
 		return true
-	if slopes.has(cell):
-		var cell_rect := Rect2(Vector2(cell) * cell_size, Vector2(cell_size, cell_size))
-		if MapPreset.point_in_slope_triangle(local_center, cell_rect, int(slopes[cell])):
-			return true
+	var cell_rect := Rect2(Vector2(cell) * cell_size, Vector2(cell_size, cell_size))
+	if slopes.has(cell) and MapPreset.point_in_slope_triangle(
+		local_center,
+		cell_rect,
+		int(slopes[cell])
+	):
+		return true
+	if round_walls.has(cell) and MapPreset.point_in_round_wall(
+		local_center,
+		cell_rect,
+		int(round_walls[cell])
+	):
+		return true
+	if cylinders.has(cell) and local_center.distance_squared_to(cell_rect.get_center()) <= (
+		cell_size * 0.5 * cell_size * 0.5
+	):
+		return true
 	return false
 
 

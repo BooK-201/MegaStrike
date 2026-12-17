@@ -66,7 +66,7 @@
 - `flow_screen.gd`：`signal advanced`。`Button.pressed` 时发出，由 `game_flow.gd` 连接推进回调（主界面、结算）。
 - `character_select.gd`：`signal confirmed(player_character_id, seed_text)`；确认时发出所选角色 id 与去掉首尾空白的种子文本。
 - `match_prepare.gd`：`signal advanced` 与 `show_run(run, map_name = "—", enemy_text = "—")`；由流程层在挂载后调用，显示种子、地图名称、对手队伍与我方队伍。
-- `game_flow.gd`：`_show_screen(scene, handler, signal_name)` 统一换屏；选角确认后解析种子、创建 `RunState` 并生成队伍；每次进入准备前调用 `RunState.roll_next_map_index()` 抽图、调用 `RunState.roll_next_opponent_index()` 抽对手队伍并持有当前预设；开赛前调用 `Pitch.configure_run(run)`、`Pitch.configure_map(map_preset)` 与 `Pitch.configure_opponent_team(team)` 把队伍、地图和对手队伍交给球场；不提供 Autoload/全局单例。
+- `game_flow.gd`：`_show_screen(scene, handler, signal_name)` 统一换屏；选角确认后解析种子、创建 `RunState` 并生成队伍；每次进入准备前按 `RunState.map_pool_tag` 过滤地图池（空标签时用全部地图），再调用 `RunState.roll_next_map_index()` 抽图、调用 `RunState.roll_next_opponent_index()` 抽对手队伍并持有当前预设；开赛前调用 `Pitch.configure_run(run)`、`Pitch.configure_map(map_preset)` 与 `Pitch.configure_opponent_team(team)` 把队伍、地图和对手队伍交给球场；不提供 Autoload/全局单例。
 - 种子解析：留空用 `randi()` 生成；整数文本直接使用；其他文本按哈希固定映射为整数。
 - 比赛结束：连接 `Pitch.match_finished`；结束条件由 `Pitch.score_to_win` 决定（当前为 3 分）。
 - 流程持有 `RunState` 引用；结算界面仍是占位，不发放奖励、不写战绩。
@@ -84,9 +84,10 @@
 ## 6. 地图选择与准备显示（已实现）
 
 - 已确认（D-041、D-042）：每场重新选图；地图由 Run 种子决定；地图在进入准备阶段前确定，准备阶段显示地图名称。
-- 流程实现：`game_flow._show_match_prepare()` 先调用 `RunState.roll_next_map_index(MAP_TABLE.maps.size())` 抽取地图，把 `_current_map` 暂存在流程层；准备界面通过 `show_run(run, map_name)` 显示地图名称；`_start_match()` 调用 `Pitch.configure_map(_current_map)` 把同一预设交给球场。
+- 流程实现：`game_flow._show_match_prepare()` 先用 `MAP_TABLE.get_maps_by_tag(_run.map_pool_tag)` 过滤候选地图，再调用 `RunState.roll_next_map_index(候选数量)` 抽取地图，把 `_current_map` 暂存在流程层；准备界面通过 `show_run(run, map_name)` 显示地图名称；`_start_match()` 调用 `Pitch.configure_map(_current_map)` 把同一预设交给球场。
+- 地图池：标签构成池，一张地图可有多个标签；`RunState.map_pool_tag` 非空时只从对应标签的候选地图抽取，为空时退回全部地图；指定了标签但池为空时报错，不跨池抽取。
 - 随机流实现：`RunState` 持有独立地图随机流，在 `start_new_run()` 中由 `run_seed` 派生；每次进入准备阶段推进一次，不消耗队伍生成流。角色选择后的首次准备与结算后的下一场准备都会重新选图。
-- 地图预设来源：`game_flow.gd` 预加载 `scenes/match/map_table.tres`；流程不自行使用全局随机。
+- 地图预设来源：`game_flow.gd` 预加载 `scenes/match/map_table.tres`，通过 `MapTable.get_maps_by_tag()` 读取标签池；流程不自行使用全局随机。
 - 界面实现：`match_prepare.tscn` 新增 `%MapLabel`，当前只显示地图名称，不显示完整布局。
 - 当前限制：准备阶段不显示地图预览；连续两张相同地图允许。
 

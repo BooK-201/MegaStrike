@@ -7,6 +7,11 @@
 [ext_resource type="Script" uid="uid://drdm2orh5tjx5" path="res://scripts/match/speed_boost_skill.gd" id="5_speed_boost"]
 [ext_resource type="Script" uid="uid://c4mymh1gw66sg" path="res://scripts/match/jump_skill.gd" id="6_jump"]
 [ext_resource type="Script" uid="uid://rcukbdk2oh22" path="res://scripts/match/barrier_skill.gd" id="7_barrier"]
+[ext_resource type="Script" uid="uid://dwv8gvx0arg8q" path="res://scripts/match/supernova_skill.gd" id="8_supernova"]
+[ext_resource type="Script" uid="uid://bd80vud0f1lcq" path="res://scripts/match/burst_missile_skill.gd" id="9_burst_missile"]
+[ext_resource type="Script" uid="uid://cva436h6n3o4s" path="res://scripts/match/hook_skill.gd" id="10_hook"]
+[ext_resource type="Script" uid="uid://do3fkh58vfjfi" path="res://scripts/match/volley_skill.gd" id="11_volley"]
+[ext_resource type="Script" uid="uid://bbxtqt3ulrhn1" path="res://scripts/match/flying_kick_skill.gd" id="12_flying_kick"]
 
 [sub_resource type="Resource" id="Resource_missile"]
 resource_name = "飞弹"
@@ -48,6 +53,46 @@ name = "屏障"
 cooldown = 8.0
 icon_color = Color(0.15, 0.48, 0.58, 1)
 
+[sub_resource type="Resource" id="Resource_supernova"]
+resource_name = "超新星"
+script = ExtResource("8_supernova")
+id = &"supernova"
+name = "超新星"
+cooldown = 7.0
+icon_color = Color(0.75, 0.45, 0.85, 1)
+
+[sub_resource type="Resource" id="Resource_burst_missile"]
+resource_name = "爆裂飞弹"
+script = ExtResource("9_burst_missile")
+id = &"burst_missile"
+name = "爆裂飞弹"
+cooldown = 5.0
+icon_color = Color(0.85, 0.3, 0.18, 1)
+
+[sub_resource type="Resource" id="Resource_hook"]
+resource_name = "钩子"
+script = ExtResource("10_hook")
+id = &"hook"
+name = "钩子"
+cooldown = 5.0
+icon_color = Color(0.3, 0.65, 0.35, 1)
+
+[sub_resource type="Resource" id="Resource_volley"]
+resource_name = "连射"
+script = ExtResource("11_volley")
+id = &"volley"
+name = "连射"
+cooldown = 6.0
+icon_color = Color(0.8, 0.55, 0.2, 1)
+
+[sub_resource type="Resource" id="Resource_flying_kick"]
+resource_name = "飞踢"
+script = ExtResource("12_flying_kick")
+id = &"flying_kick"
+name = "飞踢"
+cooldown = 4.0
+icon_color = Color(0.9, 0.65, 0.35, 1)
+
 [resource]
 script = ExtResource("1_table")
-skills = Array[ExtResource("2_skill")]([SubResource("Resource_missile"), SubResource("Resource_heavy_punch"), SubResource("Resource_speed_boost"), SubResource("Resource_jump"), SubResource("Resource_barrier")])
+skills = Array[ExtResource("2_skill")]([SubResource("Resource_missile"), SubResource("Resource_heavy_punch"), SubResource("Resource_speed_boost"), SubResource("Resource_jump"), SubResource("Resource_barrier"), SubResource("Resource_supernova"), SubResource("Resource_burst_missile"), SubResource("Resource_hook"), SubResource("Resource_volley"), SubResource("Resource_flying_kick")])

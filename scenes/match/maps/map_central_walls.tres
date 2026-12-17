@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="MapPreset" format=3 uid="uid://ca7xwtmubefpk"]
+[gd_resource type="Resource" script_class="MapPreset" format=3 uid="uid://n6qebm00usr"]
 
 [ext_resource type="Script" uid="uid://c2trxrr56xhdd" path="res://scripts/match/map_preset.gd" id="1_preset"]
 
@@ -6,8 +6,12 @@
 script = ExtResource("1_preset")
 id = &"central_walls"
 display_name = "中央石墙"
-wall_cells = Array[Vector2i]([Vector2i(6, 3), Vector2i(7, 3), Vector2i(8, 3), Vector2i(6, 5), Vector2i(7, 5), Vector2i(8, 5)])
-slope_top_left_cells = Array[Vector2i]([Vector2i(0, 0)])
-slope_top_right_cells = Array[Vector2i]([Vector2i(14, 0)])
-slope_bottom_left_cells = Array[Vector2i]([Vector2i(0, 8)])
-slope_bottom_right_cells = Array[Vector2i]([Vector2i(14, 8)])
+width_cells = 25
+height_cells = 11
+wall_cells = Array[Vector2i]([Vector2i(0, 0), Vector2i(6, 5), Vector2i(7, 5), Vector2i(8, 5), Vector2i(9, 5), Vector2i(10, 5), Vector2i(14, 5), Vector2i(15, 5), Vector2i(16, 5), Vector2i(17, 5), Vector2i(18, 5), Vector2i(24, 10)])
+slope_top_left_cells = Array[Vector2i]([Vector2i(1, 0), Vector2i(0, 1)])
+slope_top_right_cells = Array[Vector2i]([Vector2i(24, 0)])
+slope_bottom_left_cells = Array[Vector2i]([Vector2i(0, 10)])
+slope_bottom_right_cells = Array[Vector2i]([Vector2i(24, 9), Vector2i(23, 10)])
+ball_spawn_cells = Array[Vector2i]([Vector2i(12, 2), Vector2i(12, 8)])
+character_spawn_cells = Array[Vector2i]([Vector2i(8, 2), Vector2i(16, 2), Vector2i(2, 5), Vector2i(22, 5), Vector2i(8, 8), Vector2i(16, 8)])

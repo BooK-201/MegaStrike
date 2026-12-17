@@ -437,6 +437,65 @@
 - 文档同步：`design_decisions.md`、`docs/run.md`、`docs/flow.md`、`docs/match.md`、`project_index.md`、`docs/history.md`。
 - 只读验证：`--import`、`pitch.tscn` 120 帧与 `game_flow.tscn` 60 帧 headless smoke、6 个改动/新增脚本 `--check-only` 退出码均为 0；仅有环境级证书库错误；未做弹窗试玩。
 
+## 2026-12-18：AI 接入其余四个技能并完善玩家侧表现
+
+- 用户要求：飞弹的技能释放已大致没问题，完善剩下的重拳、加速、跳跃、屏障；本轮选择 AI 与玩家侧都做。追加正式决策 D-056、D-057。
+- `AiController` 新增 S2 技能评估：每帧按飞弹→屏障→重拳→跳跃→加速顺序评估，最多写入一个技能意图；重拳选重拳范围内贴近球的敌方目标并按前摇预判位置，屏障在球朝本方球门运动且屏障落在来球线路时施放，跳跃在步行路线被阻挡且落点能缩短到目标距离时使用，加速在到移动目标较远时使用。
+- 技能决策记录改为按技能名分键去重，`debug_skill_decision` 按栏位拼接各技能摘要，事件里的 `skill` 字段写入实际技能名；7.15 与 7.13/7.14 的“仅飞弹记录/释放”说明同步更新。
+- `Pitch` 新增 AI 参数 `ai_heavy_punch_ball_range`、`ai_speed_boost_min_distance`、`ai_jump_min_gain`、`ai_barrier_threat_distance`、`ai_barrier_min_ball_speed` 并注入控制器；敌方 AI 复用瞄准误差与预判误差，不使用随机数。
+- 角色模板调整：Chris 装备加速与跳跃，Ben 装备重拳与加速，David 装备屏障与重拳；`Unit` 为加速生效增加体型外占位环、为跳跃空中增加起点轨迹与落点圈（只改 `_draw`，不新增素材或输入）。
+- 文档同步：`design_decisions.md`（D-056、D-057）、`docs/match.md`（3.5.2、7.13～7.15、新增 7.17）、`project_index.md`（第 1 节技能与 AI 现状）、`docs/history.md`。
+- 只读验证：`--import` 成功；`ai_controller.gd`、`pitch.gd`、`unit.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn` 600 帧与 `ai_observation.tscn` 600 帧 headless smoke 退出码均为 0，`ai_observation.tscn` 另以固定 60 FPS 跑 3600 帧及最终改动后 1200 帧退出码 0 且无 `ERROR` / `SCRIPT ERROR`；未做弹窗试玩与视觉验收。
+
+## 2026-12-18：玩家技能按住预览、松开释放
+
+- 用户要求：按下技能按键、还没放开时可以看到预览，所有技能都有，用半透明表示。追加正式决策 D-058。
+- `Player` 输入语义改为：按下右键或 Shift 进入瞄准并显示预览，按住期间方向跟随鼠标，松开同一按键时按当前朝向调用 `try_use_skill()`；短按在松开帧释放；行动锁定、重新开球、切换为 AI 控制时清除瞄准且不释放。
+- 新增 `SkillPreview`（`scripts/match/skill_preview.gd`）作为玩家子节点，按技能的 `icon_color` 以半透明绘制：飞弹为瞄准虚线与末端圈（地形阻挡时二分查找可通行距离）、重拳为命中矩形、加速为自身范围圈、跳跃为地形校验落点轨迹、屏障为施放位置矩形；只做绘制，不参与判定。
+- 文档同步：`docs/design_decisions.md`（D-058）、`docs/match.md`（3.5.2、输入表）、`project_index.md`（第 1 节、目录树、输入映射）、`docs/history.md`。
+- 只读验证：`--import` 成功；`player.gd`、`skill_preview.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn` 与 `ai_observation.tscn` 各 600 帧 headless smoke 退出码均为 0 且无 `ERROR` / `SCRIPT ERROR`；按住/松开与预览的实际观感需窗口试玩确认。
+
+## 2026-12-18：地图编辑器镜像、手动重生点与弹力墙
+
+- 用户要求：地图编辑器增加中心对称镜像（默认打开）；手动放置球重生点与角色重生点、未放置时用默认位置；球重生点可多个并在每次开球随机选一个；新增普通与斜面弹力墙，暂用粉色纯色块，球碰到加速、对人不影响。追加正式决策 D-059；用户选择角色重生点按左半场我方/右半场敌方分配，镜像作用于全部可编辑元素，弹力墙按固定值增加球速。
+- `MapPreset` 新增整格/四向斜面弹力墙数组、手动球重生点与角色重生点数组，以及中心对称镜像的格子与斜面朝向换算；编辑器新增对应笔刷、粉色弹力墙绘制、重生点标记与默认开启的镜像开关，擦除、尺寸裁剪与保存排序覆盖全部新数组。
+- `MapTerrain` 新增粉色弹力墙（碰撞层 4、只挡球）并把弹力墙碰撞体标记给球；`Ball` 在反射后按 `bounce_wall_speed_bonus` 固定加速；`TerrainMap`/`WorldView` 把弹力墙纳入球的可通性与预测，球员可走层仍忽略屏障与弹力墙。
+- `Pitch` 按地图手动重生点重建球与六个角色重生点，球重生点每次开球随机选择；角色重生点按左右半场归属队伍、按槽位排序并用默认位置补齐。
+- 文档同步：`docs/design_decisions.md`（D-059）、`docs/match.md`（3.3.2、3.4、3.8、3.9、3.10、7.12）、`project_index.md`（第 1 节与目录树）、`docs/history.md`。
+
+## 2026-12-18：地图编辑器重生点编号、镜像重建与笔刷分类
+
+- 用户要求：角色重生点显示数字编号，1 为守门员（我方为玩家）；开启镜像时修改边界以左半边为准更新镜像；笔刷按“墙/弹力墙（+ 屏障）- 方块/斜面”分类，选中斜面后滚轮切换方向。追加正式决策 D-060。
+- 编辑器在角色重生点标记上按双方各自槽位绘制编号（我方与敌方均从 1 起，1 为门将位）；新增笔刷类型与形状两级选择，原四个方向的斜面按钮合并为形状=斜面后滚轮切换方向，并显示当前方向；屏障只有方块。
+- 镜像开启时应用尺寸先裁剪越界格，再以左半边（奇数宽度含中列）为准、按中心旋转 180° 重建右半边，覆盖墙、屏障、弹力墙、普通/弹力斜面与两类重生点。
+- 文档同步：`docs/design_decisions.md`（D-060）、`docs/match.md`（3.3.2、3.10）、`project_index.md`（第 1 节）、`docs/history.md`。
+- 只读验证：`map_editor.gd --check-only` 退出码 0；`map_editor.tscn` headless 10 帧 smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`；本轮未改运行时脚本，未做窗口试玩。
+
+## 2026-12-18：作者工具统一迁入 tools 目录
+
+- 用户要求：地图编辑器、AI 观察场这类工具单独放在一个地方，便于人工打开。追加正式决策 D-061。
+- 将 `map_editor.tscn`、`ai_observation.tscn` 从 `scenes/match/` 迁到 `scenes/tools/`；对应 `map_editor.gd`、`ai_observation.gd` 及其 `.uid` 从 `scripts/match/` 迁到 `scripts/tools/`；更新两个场景的脚本引用路径。
+- 布局约定同步到 `AGENTS.md`、`project_rules.md`、`project_index.md`：作者工具统一在 `scenes/tools/` 与 `scripts/tools/` 镜像目录，不混入游戏模块目录、不参与正式流程。
+- 文档同步：`docs/design_decisions.md`（D-061）、`docs/match.md`（3.10、7.16）、`project_index.md`（第 1、2、3.1 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；迁移后的 `map_editor.gd`、`ai_observation.gd` 的 `--check-only` 退出码均为 0；`scenes/tools/map_editor.tscn` 与 `scenes/tools/ai_observation.tscn` headless 10 帧 smoke 退出码均为 0，无 `ERROR` / `SCRIPT ERROR`；未做窗口试玩与视觉验收。
+
+## 2026-12-18：地图编辑器新增圆柱/圆角形状、半透明预览与保存裁剪
+
+- 用户要求：角色重生点过多时多余的不保存；当前绘制物体加入半透明预览；新增 1 格圆柱和四向圆角墙（半径 1 格）；“形状”行移到“类型”下一行。追加正式决策 D-063；用户确认圆角墙为格内四分之一圆实心，并明确圆柱与圆角属于所有类型（墙/弹力墙/屏障）都可选的形状。
+- `MapPreset` 为墙/屏障/弹力墙三种材质补齐方块、四向斜面、圆柱与四向圆角墙数据与几何辅助；`MapTerrain` 按材质层生成对应形状的可见图形与碰撞，墙类同时阻挡球员与球，屏障与弹力墙只阻挡球。
+- `TerrainMap`/`WorldView` 的球员可走、球可通、寻路、踢球线路与拦截预测接入圆柱和圆角墙几何；弹力类形状仍计入固定加速。
+- 编辑器工具栏改为“类型”行与下一行“形状”行，形状含方块/斜面/圆柱/圆角；鼠标所在格及镜像格显示当前笔刷的半透明预览；保存时每方只保留按槽位排序的前 3 个角色重生点。
+- 文档同步：`docs/design_decisions.md`（D-063）、`docs/match.md`（3.3.2、3.10、7.12）、`project_index.md`（第 1、2 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`map_preset.gd`、`map_terrain.gd`、`terrain_map.gd`、`world_view.gd`、`pitch.gd`、`map_editor.gd`、`ai_observation.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn`、`scenes/tools/map_editor.tscn`、`scenes/tools/ai_observation.tscn` headless 10 帧 smoke 退出码均为 0，无 `ERROR` / `SCRIPT ERROR`；现有地图未含新形状，未做窗口试玩与视觉验收。
+
+## 2026-12-18：地图编辑器地图增删与地图池标签
+
+- 用户要求：地图编辑器新增增加、删除地图功能；可以给地图增加标签，以此构成地图池；地图池有多个，每张地图可有多个标签并属于不同池；游戏中抽取地图时只从指定的地图池抽取。追加正式决策 D-065；用户选择“Run 数据提供地图池字段、由外部指定，未指定时退回全部地图”。
+- `MapPreset` 新增 `tags: Array[StringName]`；`MapTable` 新增 `get_maps_by_tag()` 与 `get_all_tags()`；`RunState` 新增 `map_pool_tag`；`game_flow._roll_next_match_map()` 先按池过滤再从池内抽索引，指定池为空时报错。
+- 地图编辑器工具栏新增“地图信息”行，可编辑 ID、名称；标签按钮打开编辑窗口，可在列表中逐个添加/删除多个标签；新增地图写入 `scenes/match/maps/` 并追加到地图表，删除地图从地图表与磁盘移除且至少保留一张；新增地图与删除地图都有确认/失败处理。
+- 文档同步：`docs/design_decisions.md`（D-065）、`docs/match.md`（3.10）、`docs/flow.md`（第 4、6 节）、`docs/run.md`（第 0、8.1 节）、`project_index.md`（第 1、2 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`map_preset.gd`、`map_table.gd`、`run_state.gd`、`game_flow.gd`、`map_editor.gd` 的 `--check-only` 退出码均为 0；`game_flow.tscn`、`pitch.tscn`、`scenes/tools/map_editor.tscn` headless 10 帧 smoke 退出码均为 0，无 `ERROR` / `SCRIPT ERROR`；未做窗口试玩、按钮交互与地图池实际抽取验证。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

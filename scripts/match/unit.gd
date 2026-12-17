@@ -17,6 +17,17 @@ const SKILL_SLOT_COUNT: int = 2
 ## 球员统一加入的分组；技能通过该分组查找可命中的角色。
 const GROUP_NAME: StringName = &"units"
 
+## 加速生效时体型外占位环的颜色。
+const SPEED_BOOST_RING_COLOR := Color(0.35, 0.95, 0.55, 0.85)
+## 跳跃空中起点到当前位置轨迹的占位颜色。
+const JUMP_TRAIL_COLOR := Color(0.55, 0.8, 1.0, 0.5)
+## 跳跃空中落点圈的占位颜色。
+const JUMP_LANDING_RING_COLOR := Color(0.55, 0.8, 1.0, 0.8)
+## 飞踢冲刺起点到当前位置的轨迹颜色。
+const FLY_KICK_TRAIL_COLOR := Color(1.0, 0.65, 0.35, 0.55)
+## 飞踢命中范围的占位圈颜色。
+const FLY_KICK_RING_COLOR := Color(1.0, 0.65, 0.35, 0.7)
+
 ## 临时技能效果分组；调试切换技能时按来源栏位清理对应飞弹与屏障。
 const SKILL_EFFECT_GROUP: StringName = &"skill_effects"
 
@@ -95,6 +106,7 @@ var _knockback_remaining := 0.0
 
 ## 跳跃产生的快速位移；期间不会被攻击命中，并可越过墙体。
 var _jump_velocity := Vector2.ZERO
+var _jump_start_position := Vector2.ZERO
 var _jump_target := Vector2.ZERO
 var _jump_remaining := 0.0
 ## 当前跳跃来自哪个技能栏位；调试替换该栏位技能时用于取消跳跃。
@@ -103,11 +115,31 @@ var _jump_slot := -1
 var _jump_saved_collision_mask := 0
 var _jump_mask_disabled := false
 
+## 飞踢产生的冲刺位移；期间每个目标只受一次攻击，撞墙或时间结束后停止。
+var _fly_kick_remaining := 0.0
+var _fly_kick_velocity := Vector2.ZERO
+var _fly_kick_direction := Vector2.RIGHT
+var _fly_kick_start_position := Vector2.ZERO
+var _fly_kick_slot := -1
+var _fly_kick_damage := 0.0
+var _fly_kick_knockback_speed := 0.0
+var _fly_kick_knockback_duration := 0.0
+var _fly_kick_ball_kick_speed := 0.0
+var _fly_kick_hit_radius_padding := 0.0
+var _fly_kick_hit_ids: Dictionary = {}
+
 ## 站定类技能（如重拳前摇）的行动锁；token 用于在被打断或重置后识别失效。
 var _action_lock_active := false
 var _action_lock_token := 0
 ## 当前行动锁来自哪个技能栏位；调试替换该栏位技能时用于取消前摇。
 var _action_lock_slot := -1
+
+## 按住蓄力技能（如超新星）的当前状态；蓄力期间同样处于行动锁中。
+var _charge_active := false
+var _charge_slot := -1
+var _charge_token := 0
+var _charge_direction := Vector2.RIGHT
+var _charge_elapsed := 0.0
 
 ## 场景里配置的体型基础半径；用于按体型倍率换算，不随倍率变化。
 var _base_body_radius := 0.0
@@ -135,9 +167,12 @@ func _ready() -> void:
 	reset_health()
 
 
-## 绘制攻击范围与头顶血条；攻击范围按实际半径画在角色周围。
+## 绘制攻击范围、技能占位反馈与头顶血条；攻击范围按实际半径画在角色周围。
 func _draw() -> void:
 	_draw_attack_range()
+	_draw_speed_boost_indicator()
+	_draw_jump_feedback()
+	_draw_fly_kick_feedback()
 
 	var bar_rect := Rect2(health_bar_offset - health_bar_size * 0.5, health_bar_size)
 	draw_rect(bar_rect.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
@@ -166,14 +201,41 @@ func _draw_attack_range() -> void:
 	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, outline_color, 1.0, true)
 
 
+## 加速生效期间在体型外画一圈占位环；仅表现，不参与判定。
+func _draw_speed_boost_indicator() -> void:
+	if _speed_boosts.is_empty():
+		return
+	draw_arc(Vector2.ZERO, get_body_radius() + 5.0, 0.0, TAU, 32, SPEED_BOOST_RING_COLOR, 2.0, true)
+
+
+## 跳跃空中画起点到当前位置的轨迹与落点圈；仅占位表现，不参与判定。
+func _draw_jump_feedback() -> void:
+	if _jump_remaining <= 0.0:
+		return
+	draw_line(_jump_start_position - global_position, Vector2.ZERO, JUMP_TRAIL_COLOR, 2.0, true)
+	draw_arc(_jump_target - global_position, get_body_radius() + 3.0, 0.0, TAU, 24, JUMP_LANDING_RING_COLOR, 1.5, true)
+
+
+## 飞踢冲刺期间画出起点到当前位置的轨迹与命中范围圈；仅占位表现，不参与判定。
+func _draw_fly_kick_feedback() -> void:
+	if _fly_kick_remaining <= 0.0:
+		return
+	draw_line(_fly_kick_start_position - global_position, Vector2.ZERO, FLY_KICK_TRAIL_COLOR, 2.0, true)
+	draw_arc(Vector2.ZERO, get_body_radius() + _fly_kick_hit_radius_padding, 0.0, TAU, 24, FLY_KICK_RING_COLOR, 1.5, true)
+
+
 func _physics_process(delta: float) -> void:
 	_strike_cooldown_left = maxf(_strike_cooldown_left - delta, 0.0)
 	_tick_skill_cooldowns(delta)
 	_tick_speed_boosts(delta)
 	_tick_knockback_state(delta)
+	_tick_skill_charge(delta)
 
 	if _jump_remaining > 0.0:
 		_update_jump(delta)
+		return
+	if _fly_kick_remaining > 0.0:
+		_update_fly_kick(delta)
 		return
 	if _knockback_remaining > 0.0:
 		velocity = _knockback_velocity
@@ -212,6 +274,7 @@ func _update_jump(delta: float) -> void:
 		return
 	velocity = _jump_velocity
 	move_and_slide()
+	queue_redraw()
 
 
 ## 结束跳跃：清除位移状态并恢复跳跃前的碰撞掩码。
@@ -222,6 +285,106 @@ func _finish_jump() -> void:
 	if _jump_mask_disabled:
 		collision_mask = _jump_saved_collision_mask
 		_jump_mask_disabled = false
+	queue_redraw()
+
+
+## 推进飞踢冲刺：沿固定方向移动并逐帧结算命中；撞墙或时间结束后停止。
+func _update_fly_kick(delta: float) -> void:
+	_fly_kick_remaining -= delta
+	velocity = _fly_kick_velocity
+	move_and_slide()
+	_apply_fly_kick_hits()
+	var hit_wall := get_slide_collision_count() > 0
+	if _fly_kick_remaining <= 0.0 or hit_wall:
+		_finish_fly_kick()
+		velocity = Vector2.ZERO
+	queue_redraw()
+
+
+## 对飞踢命中范围内尚未命中的球与敌方角色各施加一次攻击；队友与跳跃空中角色不受影响。
+func _apply_fly_kick_hits() -> void:
+	var world := get_world_2d()
+	if world == null:
+		return
+	var circle := CircleShape2D.new()
+	circle.radius = get_body_radius() + _fly_kick_hit_radius_padding
+	var query := PhysicsShapeQueryParameters2D.new()
+	query.shape = circle
+	query.transform = Transform2D(0.0, global_position)
+	query.collision_mask = 2 | 4
+	query.collide_with_bodies = true
+	var excluded: Array[RID] = [get_rid()]
+	query.exclude = excluded
+
+	for result in world.direct_space_state.intersect_shape(query, 32):
+		var body: Object = result.get("collider")
+		if body == null or body == self:
+			continue
+		var target_id := body.get_instance_id()
+		if _fly_kick_hit_ids.has(target_id):
+			continue
+
+		if body is Ball:
+			_fly_kick_hit_ids[target_id] = true
+			(body as Ball).redirect(_fly_kick_ball_kick_speed, _fly_kick_direction)
+			continue
+
+		var target := body as Unit
+		if target == null or target.team == team or target.is_invulnerable():
+			continue
+		_fly_kick_hit_ids[target_id] = true
+		target.take_heavy_hit(
+			_fly_kick_damage, _fly_kick_direction, _fly_kick_knockback_speed, _fly_kick_knockback_duration)
+
+
+## 结束飞踢冲刺并清理命中记录；由正常结束、被重攻击打断或重新开球调用。
+func _finish_fly_kick() -> void:
+	_fly_kick_remaining = 0.0
+	_fly_kick_velocity = Vector2.ZERO
+	_fly_kick_slot = -1
+	_fly_kick_hit_ids.clear()
+	queue_redraw()
+
+
+## 开始一次飞踢冲刺：沿指定方向快速移动，途中对碰到的球与敌方角色各攻击一次。
+func start_fly_kick(
+	direction: Vector2,
+	speed: float,
+	duration: float,
+	damage: float,
+	knockback_speed: float,
+	knockback_duration: float,
+	ball_kick_speed: float,
+	hit_radius_padding: float,
+	slot: int = -1
+) -> bool:
+	if direction.is_zero_approx() or speed <= 0.0 or duration <= 0.0:
+		return false
+
+	if _jump_remaining > 0.0:
+		global_position = _jump_target
+	_finish_jump()
+	_finish_fly_kick()
+	_cancel_skill_action()
+	_knockback_velocity = Vector2.ZERO
+	_knockback_remaining = 0.0
+
+	var kick_direction := direction.normalized()
+	_fly_kick_direction = kick_direction
+	_fly_kick_start_position = global_position
+	_fly_kick_velocity = kick_direction * speed
+	_fly_kick_remaining = duration
+	_fly_kick_slot = slot
+	_fly_kick_damage = maxf(damage, 0.0)
+	_fly_kick_knockback_speed = maxf(knockback_speed, 0.0)
+	_fly_kick_knockback_duration = maxf(knockback_duration, 0.0)
+	_fly_kick_ball_kick_speed = maxf(ball_kick_speed, 0.0)
+	_fly_kick_hit_radius_padding = maxf(hit_radius_padding, 0.0)
+	_fly_kick_hit_ids.clear()
+	move_direction = Vector2.ZERO
+	facing = kick_direction
+	queue_redraw()
+	return true
 
 
 ## 推进加速效果的剩余时间；效果结束（自然到期或重新开球被清除）时开始对应栏位冷却。
@@ -241,6 +404,7 @@ func _finish_speed_boost(boost: Dictionary) -> void:
 	if slot >= 0 and slot < _skill_active.size():
 		_skill_active[slot] = false
 	start_skill_cooldown(slot, float(boost["cooldown"]))
+	queue_redraw()
 
 
 ## 结束全部加速效果；重新开球时调用，冷却按“效果已结束”开始且不会被清空。
@@ -287,6 +451,8 @@ func try_use_skill(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
 
 	if direction.is_zero_approx():
 		direction = facing
+	if skill.uses_hold():
+		return begin_skill_hold(slot, direction)
 	return skill.activate(self, slot, direction)
 
 
@@ -323,6 +489,84 @@ func start_skill_cooldown(slot: int, seconds: float) -> void:
 	_skill_cooldown_left[slot] = maxf(seconds, 0.0)
 
 
+## 开始按住蓄力：仅对需要按住语义的技能生效；通过硬门槛后交给技能开始蓄力。
+func begin_skill_hold(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
+	if slot < 0 or slot >= _skill_slots.size() or is_action_locked():
+		return false
+	var skill := _skill_slots[slot]
+	if skill == null or not skill.uses_hold():
+		return false
+	if _skill_cooldown_left[slot] > 0.0 or _skill_active[slot]:
+		return false
+
+	var hold_direction := direction.normalized() if not direction.is_zero_approx() else facing.normalized()
+	if hold_direction.is_zero_approx():
+		hold_direction = Vector2.RIGHT
+	return skill.begin_hold(self, slot, hold_direction)
+
+
+## 松开蓄力技能：按已蓄力时间交给技能结算，并结束本次行动锁。
+func release_skill_hold(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
+	if not _charge_active or _charge_slot != slot:
+		return false
+	if slot < 0 or slot >= _skill_slots.size():
+		_clear_skill_charge()
+		return false
+	var skill := _skill_slots[slot]
+	if skill == null:
+		_clear_skill_charge()
+		return false
+
+	var elapsed := _charge_elapsed
+	var token := _charge_token
+	var release_direction := direction.normalized() if not direction.is_zero_approx() else _charge_direction
+	_clear_skill_charge()
+	var released := skill.release_hold(self, slot, release_direction, elapsed)
+	if is_skill_action_active(token):
+		end_skill_action(token)
+	return released
+
+
+## 指定栏位当前是否正在蓄力。
+func is_skill_charging(slot: int) -> bool:
+	return _charge_active and _charge_slot == slot
+
+
+## 指定栏位已蓄力的时间，单位：秒；未在蓄力时返回 0。
+func get_skill_charge_elapsed(slot: int) -> float:
+	if not is_skill_charging(slot):
+		return 0.0
+	return _charge_elapsed
+
+
+## 由蓄力技能在进入行动锁后调用，登记本次蓄力状态。
+func start_skill_charge(slot: int, token: int, direction: Vector2) -> void:
+	_charge_active = true
+	_charge_slot = slot
+	_charge_token = token
+	_charge_direction = direction
+	_charge_elapsed = 0.0
+	if slot >= 0 and slot < _skill_active.size():
+		_skill_active[slot] = true
+
+
+## 推进蓄力时间；蓄力时长本身由具体技能按参数换算范围。
+func _tick_skill_charge(delta: float) -> void:
+	if _charge_active:
+		_charge_elapsed += delta
+
+
+## 清除蓄力登记与对应栏位的生效标记；不改变冷却。
+func _clear_skill_charge() -> void:
+	if _charge_active and _charge_slot >= 0 and _charge_slot < _skill_active.size():
+		_skill_active[_charge_slot] = false
+	_charge_active = false
+	_charge_slot = -1
+	_charge_token = 0
+	_charge_direction = Vector2.RIGHT
+	_charge_elapsed = 0.0
+
+
 ## 进入站定前摇等行动锁定状态；成功返回非零 token，失败返回 0。slot 记录来源技能栏位。
 func begin_skill_action(slot: int = -1) -> int:
 	if is_action_locked():
@@ -349,7 +593,12 @@ func is_skill_action_active(token: int) -> bool:
 
 ## 角色当前是否无法主动移动、击打或释放技能（站定前摇、击退或跳跃中）。
 func is_action_locked() -> bool:
-	return _action_lock_active or _knockback_remaining > 0.0 or _jump_remaining > 0.0
+	return (
+		_action_lock_active
+		or _knockback_remaining > 0.0
+		or _jump_remaining > 0.0
+		or _fly_kick_remaining > 0.0
+	)
 
 
 ## 当前是否处于不会受到攻击的跳跃空中阶段。
@@ -367,6 +616,7 @@ func start_jump(direction: Vector2, speed: float, duration: float, slot: int = -
 	if _jump_remaining > 0.0:
 		global_position = _jump_target
 	_finish_jump()
+	_finish_fly_kick()
 
 	var jump_direction := direction.normalized()
 	var jump_distance := speed * duration
@@ -378,6 +628,7 @@ func start_jump(direction: Vector2, speed: float, duration: float, slot: int = -
 	_knockback_velocity = Vector2.ZERO
 	_knockback_remaining = 0.0
 	_jump_target = target
+	_jump_start_position = global_position
 	_jump_velocity = (target - global_position) / duration
 	_jump_remaining = duration
 	_jump_slot = slot
@@ -386,6 +637,7 @@ func start_jump(direction: Vector2, speed: float, duration: float, slot: int = -
 	_jump_mask_disabled = true
 	move_direction = Vector2.ZERO
 	facing = jump_direction
+	queue_redraw()
 	return true
 
 
@@ -405,6 +657,7 @@ func take_heavy_hit(
 
 	_cancel_skill_action()
 	_finish_jump()
+	_finish_fly_kick()
 	move_direction = Vector2.ZERO
 
 	if not direction.is_zero_approx() and knockback_speed > 0.0 and knockback_duration > 0.0:
@@ -427,6 +680,7 @@ func start_speed_boost(multiplier: float, duration: float, slot: int, cooldown_a
 		"slot": slot,
 		"cooldown": maxf(cooldown_after, 0.0),
 	})
+	queue_redraw()
 	return true
 
 
@@ -445,7 +699,16 @@ func get_body_radius() -> float:
 
 
 ## 让当前行动锁定失效；被打断或重新开球时调用，之后的延迟效果会据此取消。
+## 若正在蓄力，同时取消蓄力并通知技能（不会开始冷却）。
 func _cancel_skill_action() -> void:
+	if _charge_active:
+		var slot := _charge_slot
+		var skill: Skill = null
+		if slot >= 0 and slot < _skill_slots.size():
+			skill = _skill_slots[slot]
+		_clear_skill_charge()
+		if skill != null:
+			skill.cancel_hold(self, slot)
 	_action_lock_active = false
 	_action_lock_slot = -1
 	_action_lock_token += 1
@@ -462,6 +725,8 @@ func replace_skill_slot(slot: int, skill: Skill) -> void:
 	if _jump_remaining > 0.0 and _jump_slot == slot:
 		global_position = _jump_target
 		_finish_jump()
+	if _fly_kick_remaining > 0.0 and _fly_kick_slot == slot:
+		_finish_fly_kick()
 
 	_remove_speed_boosts_for_slot(slot)
 	_skill_active[slot] = false
@@ -475,6 +740,7 @@ func _remove_speed_boosts_for_slot(slot: int) -> void:
 	for index in range(_speed_boosts.size() - 1, -1, -1):
 		if int(_speed_boosts[index]["slot"]) == slot:
 			_speed_boosts.remove_at(index)
+	queue_redraw()
 
 
 ## 清理由指定栏位放出的飞弹与屏障；只处理属于本单位的临时技能效果。
@@ -608,6 +874,7 @@ func reset_state() -> void:
 	_knockback_velocity = Vector2.ZERO
 	_knockback_remaining = 0.0
 	_finish_jump()
+	_finish_fly_kick()
 	_finish_all_speed_boosts()
 	for index in range(_skill_active.size()):
 		_skill_active[index] = false

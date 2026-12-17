@@ -66,6 +66,7 @@
 ## 6. 布局与命名
 
 - 顶层固定 `assets/`、`scenes/`、`scripts/`、`docs/`、`addons/`；前三个按游戏功能建镜像子目录，第三方资源与插件只进 `addons/`。
+- 作者用独立工具统一放在 `scenes/tools/` 与 `scripts/tools/`（镜像目录），不混入游戏模块目录；工具不参与正式流程。
 - 文件夹、文件名用 `snake_case`；节点名用 `PascalCase`。
 - 单场景/单角色自用的少量素材可共置在该场景目录，跨场景共享的才进 `assets/`。
 - 机制文档放 `docs/<模块>.md`，与模块同名；跨模块流程写进 [project_rules.md](project_rules.md)。

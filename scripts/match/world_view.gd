@@ -25,6 +25,10 @@ class UnitSnapshot extends RefCounted:
 	var skill_names: Array[String] = []
 	var skill_cooldown_left: Array[float] = []
 	var skill_active: Array[bool] = []
+	## 每个栏位是否正在按住蓄力（如超新星）；与技能栏位同索引。
+	var skill_charging: Array[bool] = []
+	## 每个栏位已蓄力的时间，单位：秒；未蓄力时为 0。
+	var skill_charge_elapsed: Array[float] = []
 	## 技能定义引用（与栏位同索引，空栏位为 null）；只读共享资源，供 AI 读取技能参数。
 	var skills: Array[Skill] = []
 
@@ -37,6 +41,8 @@ var ball_position := Vector2.ZERO
 var ball_velocity := Vector2.ZERO
 var ball_deceleration := 0.0
 var ball_radius := 0.0
+## 球撞弹力墙后的固定加速量；由 Pitch 从 Ball 同步，仅用于 AI 球路预测。
+var ball_bounce_wall_speed_bonus := 0.0
 var field_bounds := Rect2()
 var left_goal_position := Vector2.ZERO
 var right_goal_position := Vector2.ZERO
@@ -199,10 +205,12 @@ func _advance_ball(position: Vector2, velocity: Vector2, step: float, bounds: Re
 				velocity.y = -absf(velocity.y)
 
 		if terrain != null:
-			var slope_hit := terrain.find_slope_collision(previous_position, position)
+			var slope_hit := terrain.find_shape_collision(previous_position, position, true)
 			if not slope_hit.is_empty():
 				var slope_normal: Vector2 = slope_hit["normal"]
 				velocity = velocity.bounce(slope_normal)
+				if bool(slope_hit.get("bounce", false)):
+					velocity = _apply_bounce_wall_bonus(velocity)
 				position = previous_position
 			else:
 				var from_cell := terrain.world_to_cell(previous_position)
@@ -212,6 +220,16 @@ func _advance_ball(position: Vector2, velocity: Vector2, step: float, bounds: Re
 						velocity.x = -velocity.x
 					else:
 						velocity.y = -velocity.y
+					if terrain.is_bounce_wall_cell(to_cell):
+						velocity = _apply_bounce_wall_bonus(velocity)
 					position = previous_position
 
 	return {"position": position, "velocity": velocity}
+
+
+## 按球撞弹力墙后的固定加速量提高预测球速。
+func _apply_bounce_wall_bonus(velocity: Vector2) -> Vector2:
+	var speed := velocity.length()
+	if speed <= 0.0:
+		return velocity
+	return velocity.normalized() * (speed + maxf(ball_bounce_wall_speed_bonus, 0.0))

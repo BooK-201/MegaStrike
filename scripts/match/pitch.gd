@@ -90,6 +90,16 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 @export var ai_missile_min_ball_score: float = 1.0
 ## AI 用飞弹攻击敌方角色时，目标与球的最大距离，单位：像素；0 表示不主动攻击角色。
 @export var ai_missile_enemy_ball_range: float = 96.0
+## AI 用重拳攻击敌方角色时，目标与球的最大距离，单位：像素；0 表示不使用重拳。
+@export var ai_heavy_punch_ball_range: float = 96.0
+## AI 使用加速时，到当前移动目标的最小距离，单位：像素。
+@export var ai_speed_boost_min_distance: float = 120.0
+## AI 使用跳跃时，必须至少缩短到目标的距离，单位：像素。
+@export var ai_jump_min_gain: float = 24.0
+## AI 只在球距本方球门不超过该距离时考虑施放屏障，单位：像素。
+@export var ai_barrier_threat_distance: float = 260.0
+## AI 施放屏障时要求球朝本方球门运动的最小速度，单位：像素/秒。
+@export var ai_barrier_min_ball_speed: float = 20.0
 ## 传球判定的最大球到队友距离，单位：像素。
 @export var ai_pass_range: float = 260.0
 ## 判定踢球线路通畅所需的最小对手间距，单位：像素。
@@ -181,6 +191,12 @@ var _run: RunState
 
 ## 本场地图预设；由流程层在挂载前传入，未传入时使用调试默认地图。
 var _map_preset: MapPreset
+
+## 本场实际使用的地图预设；未传入时由调试默认地图补上，供重生点与地形几何共用。
+var _active_map: MapPreset
+
+## 本场可选的球重生点位置（世界坐标）；手动球重生点为空时退化为场地中心。
+var _ball_spawn_positions: Array[Vector2] = []
 
 ## 本场对手预设队伍；由流程层在挂载前传入，未传入时敌方退回逐个随机抽取。
 var _opponent_team: TeamPreset
@@ -337,6 +353,11 @@ func _setup_ai_teams() -> void:
 		controller.shot_proximity_bonus = maxf(ai_shot_proximity_bonus, 0.0)
 		controller.missile_min_ball_score = maxf(ai_missile_min_ball_score, 0.0)
 		controller.missile_enemy_ball_range = maxf(ai_missile_enemy_ball_range, 0.0)
+		controller.heavy_punch_ball_range = maxf(ai_heavy_punch_ball_range, 0.0)
+		controller.speed_boost_min_distance = maxf(ai_speed_boost_min_distance, 0.0)
+		controller.jump_min_gain = maxf(ai_jump_min_gain, 0.0)
+		controller.barrier_threat_distance = maxf(ai_barrier_threat_distance, 0.0)
+		controller.barrier_min_ball_speed = maxf(ai_barrier_min_ball_speed, 0.0)
 		controller.pass_range = maxf(ai_pass_range, 0.0)
 		controller.kick_lane_clearance = maxf(ai_kick_lane_clearance, 0.001)
 		controller.contact_min_time = maxf(ai_contact_min_time, 0.0)
@@ -360,6 +381,7 @@ func _build_world_view() -> WorldView:
 	view.ball_velocity = ball.velocity
 	view.ball_deceleration = ball.deceleration
 	view.ball_radius = ball.get_radius()
+	view.ball_bounce_wall_speed_bonus = ball.bounce_wall_speed_bonus
 	view.ball_path_stability = 1.0 - clampf(_ball_unstable_time_left / BALL_STABILITY_RECOVERY_TIME, 0.0, 1.0)
 	view.ball_event_id = _ball_event_id
 	view.field_bounds = field_bounds
@@ -391,6 +413,8 @@ func _build_world_view() -> WorldView:
 			snapshot.skill_names.append(skill.name if skill != null else "")
 			snapshot.skill_cooldown_left.append(unit.get_skill_cooldown_left(slot))
 			snapshot.skill_active.append(unit.is_skill_active(slot))
+			snapshot.skill_charging.append(unit.is_skill_charging(slot))
+			snapshot.skill_charge_elapsed.append(unit.get_skill_charge_elapsed(slot))
 			snapshot.skills.append(skill)
 		view.units.append(snapshot)
 
@@ -406,10 +430,16 @@ func _apply_ai_intents() -> void:
 			# 反应间隔内重复使用同一意图时，不重复尝试击打。
 			controller.intent.strike = false
 		if controller.intent.skill_slot >= 0:
-			controller.unit.try_use_skill(controller.intent.skill_slot, controller.intent.skill_direction)
+			if controller.intent.skill_release:
+				controller.unit.release_skill_hold(
+					controller.intent.skill_slot, controller.intent.skill_direction)
+			else:
+				controller.unit.try_use_skill(
+					controller.intent.skill_slot, controller.intent.skill_direction)
 			# 与击打相同：无论是否成功释放，本帧意图只尝试一次。
 			controller.intent.skill_slot = -1
 			controller.intent.skill_direction = Vector2.ZERO
+			controller.intent.skill_release = false
 
 
 ## 冻结或重新开球时清空 AI 控制器与队伍选择状态。
@@ -577,6 +607,13 @@ func set_observation_time_scale(scale: float) -> void:
 	_apply_time_scale()
 
 
+## 作者观察用：显示或隐藏球场自带 HUD（计分板、成员列表与倒计时）；不改变规则与输入。
+func set_observation_hud_visible(visible: bool) -> void:
+	var ui_layer := get_node_or_null("UILayer") as CanvasLayer
+	if ui_layer != null:
+		ui_layer.visible = visible
+
+
 ## 按“观察倍率 × 进球慢动作倍率”更新全局时间倍率。
 func _apply_time_scale() -> void:
 	Engine.time_scale = _slow_motion_time_scale * _observation_time_scale
@@ -701,6 +738,7 @@ func _setup_map_terrain() -> void:
 	var selected_map := _map_preset
 	if selected_map == null and MAP_TABLE != null:
 		selected_map = MAP_TABLE.get_by_id(FALLBACK_MAP_ID)
+	_active_map = selected_map
 
 	if selected_map != null:
 		var grid_size := Vector2i(maxi(selected_map.width_cells, 1), maxi(selected_map.height_cells, 1))
@@ -736,17 +774,107 @@ func _apply_map_geometry() -> void:
 
 	left_goal.position = Vector2(field_bounds.position.x - GOAL_OUTSET, 0.0)
 	right_goal.position = Vector2(field_bounds.end.x + GOAL_OUTSET, 0.0)
-	ball_spawn.position = field_bounds.position + field_bounds.size * 0.5
 
-	own_goal_spawn.position = Vector2(-half_width * KEEPER_SPAWN_X_FRACTION, 0.0)
-	enemy_goal_spawn.position = Vector2(half_width * KEEPER_SPAWN_X_FRACTION, 0.0)
+	_rebuild_ball_spawn_positions()
+	_choose_ball_spawn()
 
 	var forward_x := half_width * FORWARD_SPAWN_X_FRACTION
 	var forward_y := half_height * FORWARD_SPAWN_Y_FRACTION
-	own_forward_top_spawn.position = Vector2(-forward_x, -forward_y)
-	own_forward_bottom_spawn.position = Vector2(-forward_x, forward_y)
-	enemy_forward_top_spawn.position = Vector2(forward_x, -forward_y)
-	enemy_forward_bottom_spawn.position = Vector2(forward_x, forward_y)
+	var default_own: Array[Vector2] = [
+		Vector2(-half_width * KEEPER_SPAWN_X_FRACTION, 0.0),
+		Vector2(-forward_x, -forward_y),
+		Vector2(-forward_x, forward_y),
+	]
+	var default_enemy: Array[Vector2] = [
+		Vector2(half_width * KEEPER_SPAWN_X_FRACTION, 0.0),
+		Vector2(forward_x, -forward_y),
+		Vector2(forward_x, forward_y),
+	]
+
+	var own_positions := _merge_spawn_positions(default_own, _manual_character_spawn_positions(true))
+	var enemy_positions := _merge_spawn_positions(default_enemy, _manual_character_spawn_positions(false))
+	own_goal_spawn.position = own_positions[0]
+	own_forward_top_spawn.position = own_positions[1]
+	own_forward_bottom_spawn.position = own_positions[2]
+	enemy_goal_spawn.position = enemy_positions[0]
+	enemy_forward_top_spawn.position = enemy_positions[1]
+	enemy_forward_bottom_spawn.position = enemy_positions[2]
+
+
+## 汇总手动球重生点；没有任何有效手动格时退回场地中心。
+func _rebuild_ball_spawn_positions() -> void:
+	_ball_spawn_positions.clear()
+	if _active_map != null:
+		for cell in _active_map.ball_spawn_cells:
+			if _is_spawn_cell_in_bounds(cell):
+				_ball_spawn_positions.append(_spawn_cell_center(cell))
+	if _ball_spawn_positions.is_empty():
+		_ball_spawn_positions.append(field_bounds.position + field_bounds.size * 0.5)
+
+
+## 每次开球随机选择一个球重生点；只有一个时直接使用它。
+func _choose_ball_spawn() -> void:
+	if _ball_spawn_positions.is_empty():
+		_rebuild_ball_spawn_positions()
+	var index := 0
+	if _ball_spawn_positions.size() > 1:
+		index = randi_range(0, _ball_spawn_positions.size() - 1)
+	ball_spawn.position = _ball_spawn_positions[index]
+
+
+## 取某一方的手动角色重生点：左半场给我方、右半场给敌方，按槽位顺序排序。
+func _manual_character_spawn_positions(is_own: bool) -> Array[Vector2]:
+	var positions: Array[Vector2] = []
+	if _active_map == null:
+		return positions
+
+	for cell in _active_map.character_spawn_cells:
+		if not _is_spawn_cell_in_bounds(cell):
+			continue
+		var position := _spawn_cell_center(cell)
+		if is_own and position.x <= 0.0:
+			positions.append(position)
+		elif not is_own and position.x > 0.0:
+			positions.append(position)
+
+	if is_own:
+		positions.sort_custom(_compare_own_spawn_positions)
+	else:
+		positions.sort_custom(_compare_enemy_spawn_positions)
+	return positions
+
+
+## 用默认槽位补齐手动重生点：每个槽位优先取对应序号的手动点，缺少时保留默认点。
+func _merge_spawn_positions(defaults: Array[Vector2], manual: Array[Vector2]) -> Array[Vector2]:
+	var positions: Array[Vector2] = []
+	positions.assign(defaults)
+	for index in range(mini(manual.size(), positions.size())):
+		positions[index] = manual[index]
+	return positions
+
+
+## 我方槽位顺序：靠己方球门（x 小）的为门将位，其余按从上到下排列。
+func _compare_own_spawn_positions(left: Vector2, right: Vector2) -> bool:
+	if not is_equal_approx(left.x, right.x):
+		return left.x < right.x
+	return left.y < right.y
+
+
+## 敌方槽位顺序：靠敌方球门（x 大）的为门将位，其余按从上到下排列。
+func _compare_enemy_spawn_positions(left: Vector2, right: Vector2) -> bool:
+	if not is_equal_approx(left.x, right.x):
+		return left.x > right.x
+	return left.y < right.y
+
+
+func _is_spawn_cell_in_bounds(cell: Vector2i) -> bool:
+	if _active_map == null:
+		return false
+	return cell.x >= 0 and cell.y >= 0 and cell.x < _active_map.width_cells and cell.y < _active_map.height_cells
+
+
+func _spawn_cell_center(cell: Vector2i) -> Vector2:
+	return field_bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * MapPreset.CELL_SIZE
 
 
 ## 按重生点生成双方：中间重生点生成玩家本人，上/下前场生成准备阶段的队友，敌方镜像且按预设队伍生成。
@@ -999,6 +1127,7 @@ func _finish_goal_reaction() -> void:
 		_is_slow_motion = false
 
 	_freeze_entities()
+	_choose_ball_spawn()
 
 	if _camera_return_tween != null and _camera_return_tween.is_valid():
 		_camera_return_tween.kill()

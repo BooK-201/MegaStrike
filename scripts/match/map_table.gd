@@ -14,3 +14,30 @@ func get_by_id(map_id: StringName) -> MapPreset:
 		if map != null and map.id == map_id:
 			return map
 	return null
+
+
+## 按地图池标签筛选地图；空标签表示全部地图。保持地图表中的原始顺序。
+func get_maps_by_tag(tag: StringName) -> Array[MapPreset]:
+	var result: Array[MapPreset] = []
+	for map in maps:
+		if map == null:
+			continue
+		if tag == &"" or map.tags.has(tag):
+			result.append(map)
+	return result
+
+
+## 返回地图表中出现过的全部非空标签，去重后按字符串排序。
+func get_all_tags() -> Array[StringName]:
+	var result: Array[StringName] = []
+	for map in maps:
+		if map == null:
+			continue
+		for tag in map.tags:
+			if String(tag).is_empty() or result.has(tag):
+				continue
+			result.append(tag)
+	result.sort_custom(func(left: StringName, right: StringName) -> bool:
+		return String(left) < String(right)
+	)
+	return result
