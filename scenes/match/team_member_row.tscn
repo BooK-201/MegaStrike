@@ -42,13 +42,69 @@ theme_override_font_sizes/font_size = 18
 text = "球员"
 mouse_filter = 2
 
-[node name="HealthBar" type="ProgressBar" parent="Details"]
-custom_minimum_size = Vector2(120, 10)
+[node name="StatsRow" type="HBoxContainer" parent="Details"]
+custom_minimum_size = Vector2(0, 24)
 layout_mode = 2
-size_flags_horizontal = 3
+theme_override_constants/separation = 4
+mouse_filter = 2
+
+[node name="HealthBar" type="ProgressBar" parent="Details/StatsRow"]
+custom_minimum_size = Vector2(72, 10)
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 4
 mouse_filter = 2
 theme_override_styles/background = SubResource("StyleBoxFlat_bar_bg")
 theme_override_styles/fill = SubResource("StyleBoxFlat_bar_fill")
 max_value = 100.0
 value = 100.0
 show_percentage = false
+
+[node name="Skills" type="HBoxContainer" parent="Details/StatsRow"]
+layout_mode = 2
+theme_override_constants/separation = 4
+mouse_filter = 2
+
+[node name="Skill1" type="ColorRect" parent="Details/StatsRow/Skills"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.14, 0.17, 0.22, 0.95)
+
+[node name="Label" type="Label" parent="Details/StatsRow/Skills/Skill1"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 2
+theme_override_font_sizes/font_size = 14
+text = "—"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Skill2" type="ColorRect" parent="Details/StatsRow/Skills"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.14, 0.17, 0.22, 0.95)
+
+[node name="Label" type="Label" parent="Details/StatsRow/Skills/Skill2"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 2
+theme_override_font_sizes/font_size = 14
+text = "—"
+horizontal_alignment = 1
+vertical_alignment = 1

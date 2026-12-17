@@ -1,0 +1,53 @@
+[gd_resource type="Resource" script_class="SkillTable" format=3 uid="uid://dql0snwx3sh8c"]
+
+[ext_resource type="Script" uid="uid://bsf1tl8k3m2ku" path="res://scripts/match/skill_table.gd" id="1_table"]
+[ext_resource type="Script" uid="uid://ch70yemd5q2do" path="res://scripts/match/skill.gd" id="2_skill"]
+[ext_resource type="Script" uid="uid://dm0q1tgxi2ogi" path="res://scripts/match/missile_skill.gd" id="3_missile"]
+[ext_resource type="Script" uid="uid://cf5uceux7q1i2" path="res://scripts/match/heavy_punch_skill.gd" id="4_heavy_punch"]
+[ext_resource type="Script" uid="uid://drdm2orh5tjx5" path="res://scripts/match/speed_boost_skill.gd" id="5_speed_boost"]
+[ext_resource type="Script" uid="uid://c4mymh1gw66sg" path="res://scripts/match/jump_skill.gd" id="6_jump"]
+[ext_resource type="Script" uid="uid://rcukbdk2oh22" path="res://scripts/match/barrier_skill.gd" id="7_barrier"]
+
+[sub_resource type="Resource" id="Resource_missile"]
+resource_name = "飞弹"
+script = ExtResource("3_missile")
+id = &"missile"
+name = "飞弹"
+cooldown = 4.0
+icon_color = Color(0.72, 0.36, 0.12, 1)
+
+[sub_resource type="Resource" id="Resource_heavy_punch"]
+resource_name = "重拳"
+script = ExtResource("4_heavy_punch")
+id = &"heavy_punch"
+name = "重拳"
+cooldown = 5.0
+icon_color = Color(0.62, 0.2, 0.22, 1)
+
+[sub_resource type="Resource" id="Resource_speed_boost"]
+resource_name = "加速"
+script = ExtResource("5_speed_boost")
+id = &"speed_boost"
+name = "加速"
+cooldown = 6.0
+icon_color = Color(0.16, 0.5, 0.3, 1)
+
+[sub_resource type="Resource" id="Resource_jump"]
+resource_name = "跳跃"
+script = ExtResource("6_jump")
+id = &"jump"
+name = "跳跃"
+cooldown = 4.0
+icon_color = Color(0.18, 0.35, 0.7, 1)
+
+[sub_resource type="Resource" id="Resource_barrier"]
+resource_name = "屏障"
+script = ExtResource("7_barrier")
+id = &"barrier"
+name = "屏障"
+cooldown = 8.0
+icon_color = Color(0.15, 0.48, 0.58, 1)
+
+[resource]
+script = ExtResource("1_table")
+skills = Array[ExtResource("2_skill")]([SubResource("Resource_missile"), SubResource("Resource_heavy_punch"), SubResource("Resource_speed_boost"), SubResource("Resource_jump"), SubResource("Resource_barrier")])

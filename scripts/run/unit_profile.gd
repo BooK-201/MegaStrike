@@ -29,6 +29,9 @@ var body_scale: float = 1.0
 ## 击打冷却，单位：秒。
 var strike_cooldown: float = 0.0
 
+## 两个技能栏位引用的技能 id 快照；空字符串表示空栏位。
+var skill_ids: Array[StringName] = [&"", &""]
+
 ## 是否玩家本人；玩家本人在一轮 Run 内只有一个。
 var is_user: bool = false
 
@@ -46,5 +49,6 @@ static func from_template(template: CharacterTemplate, user_owned: bool) -> Unit
 	profile.attack_power = template.attack_power
 	profile.body_scale = template.body_scale
 	profile.strike_cooldown = template.strike_cooldown
+	profile.skill_ids = template.skill_ids.duplicate()
 	profile.is_user = user_owned
 	return profile

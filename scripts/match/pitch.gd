@@ -106,7 +106,7 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 @export var ai_prediction_horizon: float = 1.5
 ## 球路预测的采样步长，单位：秒。
 @export var ai_prediction_step: float = 0.05
-## 是否显示 AI 调试信息；默认关闭，不属于正式界面设计；运行中按 O 键切换。
+## 是否显示调试信息（AI 状态与玩家当前技能）；默认关闭，不属于正式界面设计；运行中按 O 键切换。
 @export var ai_debug_enabled: bool = false
 ## 所有 AI 响应一次球被踢出事件的基础反应延迟，单位：秒。
 @export var ai_reaction_time: float = 0.08
@@ -130,6 +130,11 @@ const UNIT_SCENE: PackedScene = preload("res://scenes/match/unit.tscn")
 ## 地图预设表；直接打开球场调试时用其中一张作为默认地图。
 const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
 const FALLBACK_MAP_ID: StringName = &"wide_court"
+
+## 技能表；角色模板里的技能 id 由它解析成共享技能定义。
+const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
+## 临时技能效果（飞弹、屏障等）的分组；开球重置时统一清理。
+const SKILL_EFFECT_GROUP: StringName = &"skill_effects"
 
 ## 球门中心相对球场内侧边缘的外移距离：一格外墙 + 半个球门宽度。
 const GOAL_OUTSET := MapPreset.CELL_SIZE + 16.0
@@ -398,20 +403,71 @@ func _update_ball_path_stability(delta: float) -> void:
 	_ball_last_direction = direction
 
 
-## 运行中按 O 切换 AI 调试显示；不新增输入映射，不改变正式 HUD 布局。
+## 运行中按 O 切换调试显示；调试显示开启时 Alt+滚轮切换玩家第一技能栏。
+## 使用原始输入事件，不新增输入映射，不改变正式 HUD 布局。
 func _unhandled_input(event: InputEvent) -> void:
-	if not (event is InputEventKey):
-		return
-	var key_event := event as InputEventKey
-	if not key_event.pressed or key_event.echo:
-		return
-	if key_event.physical_keycode != KEY_O and key_event.keycode != KEY_O:
+	if event is InputEventKey:
+		var key_event := event as InputEventKey
+		if not key_event.pressed or key_event.echo:
+			return
+		if key_event.physical_keycode != KEY_O and key_event.keycode != KEY_O:
+			return
+
+		ai_debug_enabled = not ai_debug_enabled
+		_setup_ai_debug()
+		_update_ai_debug()
+		get_viewport().set_input_as_handled()
 		return
 
-	ai_debug_enabled = not ai_debug_enabled
-	_setup_ai_debug()
-	_update_ai_debug()
-	get_viewport().set_input_as_handled()
+	if event is InputEventMouseButton:
+		_handle_debug_skill_wheel(event as InputEventMouseButton)
+
+
+## 调试显示开启时，Alt+滚轮在玩家第一技能栏中按技能表顺序循环；滚轮下为后、上为前。
+func _handle_debug_skill_wheel(event: InputEventMouseButton) -> void:
+	if not ai_debug_enabled or not event.pressed or not event.alt_pressed:
+		return
+	if player == null or not is_instance_valid(player):
+		return
+
+	var step := 0
+	if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+		step = -1
+	elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		step = 1
+	else:
+		return
+
+	if _cycle_player_debug_skill(step):
+		_update_ai_debug()
+		get_viewport().set_input_as_handled()
+
+
+## 循环玩家第一技能栏（右键）；跳过技能表中的空条目，成功切换返回 true。
+func _cycle_player_debug_skill(step: int) -> bool:
+	if SKILL_TABLE == null or SKILL_TABLE.skills.is_empty():
+		return false
+
+	var current := player.get_skill(0)
+	var current_index := -1
+	if current != null:
+		current_index = SKILL_TABLE.skills.find(current)
+
+	var count := SKILL_TABLE.skills.size()
+	var next_index := 0
+	if current_index >= 0:
+		next_index = current_index + step
+	elif step < 0:
+		next_index = count - 1
+
+	for _offset in range(count):
+		next_index = posmod(next_index, count)
+		var candidate := SKILL_TABLE.skills[next_index]
+		if candidate != null:
+			player.replace_skill_slot(0, candidate)
+			return true
+		next_index += step
+	return false
 
 
 ## 创建并显示/隐藏 AI 调试文本；不改变正式 HUD 的节点与布局。
@@ -441,12 +497,16 @@ func _setup_ai_debug() -> void:
 	_ai_debug_label.visible = ai_debug_enabled
 
 
-## 刷新调试文本：列出每个 AI 单位的职责、状态、主追球者标记和当前目标点。
+## 刷新调试文本：先列出玩家当前两个技能，再列出每个 AI 单位的职责、状态、主追球者与目标点。
 func _update_ai_debug() -> void:
 	if _ai_debug_label == null or not _ai_debug_label.visible:
 		return
 
 	var lines := PackedStringArray()
+	if player != null and is_instance_valid(player):
+		lines.append("玩家技能  [右键] %s · [Shift] %s" % [
+			_debug_skill_name(player.get_skill(0)), _debug_skill_name(player.get_skill(1))])
+
 	for controller in _ai_controllers:
 		var team_text := "我" if controller.team == AiController.Team.OWN else "敌"
 		var role_text := "门将" if controller.role == AiController.Role.GOALKEEPER else "前锋"
@@ -456,6 +516,13 @@ func _update_ai_debug() -> void:
 			team_text, role_text, controller.unit.display_name,
 			controller.debug_state, primary_text, target.x, target.y])
 	_ai_debug_label.text = "\n".join(lines)
+
+
+## 调试显示使用的技能名；空栏位显示“空”，缺少名称时退回技能 id。
+func _debug_skill_name(skill: Skill) -> String:
+	if skill == null:
+		return "空"
+	return skill.name if not skill.name.is_empty() else String(skill.id)
 
 
 ## 每场比赛开场：球与角色已生成在各自重生点，冻结后直接进入开球倒计时，同时镜头由远拉近。
@@ -484,7 +551,19 @@ func _freeze_entities() -> void:
 	for unit in _units:
 		unit.reset_state()
 		unit.set_physics_process(false)
+	_clear_skill_effects()
 	_reset_ai_state()
+
+
+## 清理本场的临时技能效果：飞弹与屏障消失，重拳前摇等由 Unit.reset_state() 取消。
+func _clear_skill_effects() -> void:
+	for effect in get_tree().get_nodes_in_group(SKILL_EFFECT_GROUP):
+		if not is_instance_valid(effect) or not is_ancestor_of(effect):
+			continue
+		if effect.has_method("dismiss"):
+			effect.call("dismiss")
+		else:
+			effect.queue_free()
 
 
 ## 由流程层在挂载球场前调用，传入本轮 Run；玩家与队友按 roster 生成。
@@ -629,11 +708,14 @@ func _apply_profile(unit: Unit, profile: UnitProfile) -> void:
 	unit.attack_power = profile.attack_power
 	unit.body_scale = profile.body_scale
 	unit.strike_cooldown = profile.strike_cooldown
+	unit.configure_skill_slots(profile.skill_ids, SKILL_TABLE)
 
 
 ## 把单位挂到球场并记住它对应的重生点；位置用局部坐标，与重生点同属球场。
 func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
 	unit.position = spawn.position
+	unit.team = Unit.TEAM_OWN if is_own else Unit.TEAM_ENEMY
+	unit.terrain_map = _terrain_map
 	add_child(unit)
 	unit.struck.connect(_on_unit_struck)
 	_units.append(unit)

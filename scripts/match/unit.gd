@@ -11,6 +11,25 @@ signal health_changed(current_health: float, max_health: float)
 ## 单位尝试击打后发出；hit_ball 表示本次是否真正击中了球。
 signal struck(striker: Unit, hit_ball: bool)
 
+## 每个角色的技能栏位数：第一技能与第二技能。
+const SKILL_SLOT_COUNT: int = 2
+
+## 球员统一加入的分组；技能通过该分组查找可命中的角色。
+const GROUP_NAME: StringName = &"units"
+
+## 临时技能效果分组；调试切换技能时按来源栏位清理对应飞弹与屏障。
+const SKILL_EFFECT_GROUP: StringName = &"skill_effects"
+
+## 队伍标识；由 Pitch 在生成单位前写入，技能据此跳过队友。
+const TEAM_OWN: int = 0
+const TEAM_ENEMY: int = 1
+
+## 当前队伍；默认我方，Pitch 生成敌方单位时会改为 TEAM_ENEMY。
+var team: int = TEAM_OWN
+
+## 当前比赛地形；由 Pitch 在生成单位前注入，供跳跃落点校验使用。
+var terrain_map: TerrainMap
+
 ## 显示名；由生成方写入（我方取个体快照，敌方取角色模板）。
 @export var display_name: String = ""
 
@@ -58,6 +77,38 @@ var facing := Vector2.RIGHT
 
 var _strike_cooldown_left := 0.0
 
+## 两个技能栏位解析出的技能；null 表示空栏位或找不到对应技能。
+var _skill_slots: Array[Skill] = [null, null]
+
+## 各技能栏位的剩余冷却；不随开球或进球重置。
+var _skill_cooldown_left: Array[float] = [0.0, 0.0]
+
+## 各技能栏位是否正在持续生效（如加速）；生效期间不能再次释放该栏位。
+var _skill_active: Array[bool] = [false, false]
+
+## 正在生效的移动速度增益；每项包含倍率、剩余时长、栏位与结束后开始的冷却。
+var _speed_boosts: Array[Dictionary] = []
+
+## 重攻击造成的击退位移。
+var _knockback_velocity := Vector2.ZERO
+var _knockback_remaining := 0.0
+
+## 跳跃产生的快速位移；期间不会被攻击命中，并可越过墙体。
+var _jump_velocity := Vector2.ZERO
+var _jump_target := Vector2.ZERO
+var _jump_remaining := 0.0
+## 当前跳跃来自哪个技能栏位；调试替换该栏位技能时用于取消跳跃。
+var _jump_slot := -1
+## 跳跃期间临时关闭墙体碰撞，结束或取消时恢复。
+var _jump_saved_collision_mask := 0
+var _jump_mask_disabled := false
+
+## 站定类技能（如重拳前摇）的行动锁；token 用于在被打断或重置后识别失效。
+var _action_lock_active := false
+var _action_lock_token := 0
+## 当前行动锁来自哪个技能栏位；调试替换该栏位技能时用于取消前摇。
+var _action_lock_slot := -1
+
 ## 场景里配置的体型基础半径；用于按体型倍率换算，不随倍率变化。
 var _base_body_radius := 0.0
 
@@ -77,6 +128,7 @@ var health: float = 0.0
 
 
 func _ready() -> void:
+	add_to_group(GROUP_NAME)
 	_sync_body_scale()
 	_body_color = visual.color
 	_sync_attack_range()
@@ -116,12 +168,93 @@ func _draw_attack_range() -> void:
 
 func _physics_process(delta: float) -> void:
 	_strike_cooldown_left = maxf(_strike_cooldown_left - delta, 0.0)
-	velocity = move_direction * move_speed
+	_tick_skill_cooldowns(delta)
+	_tick_speed_boosts(delta)
+	_tick_knockback_state(delta)
+
+	if _jump_remaining > 0.0:
+		_update_jump(delta)
+		return
+	if _knockback_remaining > 0.0:
+		velocity = _knockback_velocity
+		move_and_slide()
+		return
+	if _action_lock_active:
+		velocity = Vector2.ZERO
+		move_and_slide()
+		return
+
+	velocity = move_direction * move_speed * get_move_speed_multiplier()
 	move_and_slide()
 
 
+## 技能冷却只在单位物理处理运行时推进；开球/进球冻结期间暂停，但剩余时间保留。
+func _tick_skill_cooldowns(delta: float) -> void:
+	for index in range(_skill_cooldown_left.size()):
+		_skill_cooldown_left[index] = maxf(_skill_cooldown_left[index] - delta, 0.0)
+
+
+## 推进击退的剩余时间；到点后由普通移动接管。
+func _tick_knockback_state(delta: float) -> void:
+	if _knockback_remaining > 0.0:
+		_knockback_remaining = maxf(_knockback_remaining - delta, 0.0)
+		if _knockback_remaining <= 0.0:
+			_knockback_velocity = Vector2.ZERO
+
+
+## 推进跳跃位移；期间碰撞掩码为 0，可直接越过墙体，到点后精确落到已校验的落点。
+func _update_jump(delta: float) -> void:
+	_jump_remaining -= delta
+	if _jump_remaining <= 0.0:
+		global_position = _jump_target
+		_finish_jump()
+		velocity = Vector2.ZERO
+		return
+	velocity = _jump_velocity
+	move_and_slide()
+
+
+## 结束跳跃：清除位移状态并恢复跳跃前的碰撞掩码。
+func _finish_jump() -> void:
+	_jump_remaining = 0.0
+	_jump_velocity = Vector2.ZERO
+	_jump_slot = -1
+	if _jump_mask_disabled:
+		collision_mask = _jump_saved_collision_mask
+		_jump_mask_disabled = false
+
+
+## 推进加速效果的剩余时间；效果结束（自然到期或重新开球被清除）时开始对应栏位冷却。
+func _tick_speed_boosts(delta: float) -> void:
+	for index in range(_speed_boosts.size() - 1, -1, -1):
+		var boost: Dictionary = _speed_boosts[index]
+		boost["remaining"] = float(boost["remaining"]) - delta
+		if float(boost["remaining"]) > 0.0:
+			continue
+		_speed_boosts.remove_at(index)
+		_finish_speed_boost(boost)
+
+
+## 结束一项加速效果：清除生效标记并开始该栏位的技能冷却。
+func _finish_speed_boost(boost: Dictionary) -> void:
+	var slot := int(boost["slot"])
+	if slot >= 0 and slot < _skill_active.size():
+		_skill_active[slot] = false
+	start_skill_cooldown(slot, float(boost["cooldown"]))
+
+
+## 结束全部加速效果；重新开球时调用，冷却按“效果已结束”开始且不会被清空。
+func _finish_all_speed_boosts() -> void:
+	while not _speed_boosts.is_empty():
+		var boost: Dictionary = _speed_boosts.pop_back()
+		_finish_speed_boost(boost)
+
+
 ## 设置移动方向；非零方向归一化，保证斜向移动不加速。
+## 击退、跳跃与站定前摇期间无视移动输入。
 func move_in_direction(direction: Vector2) -> void:
+	if is_action_locked():
+		return
 	if direction.is_zero_approx():
 		move_direction = Vector2.ZERO
 		return
@@ -129,12 +262,240 @@ func move_in_direction(direction: Vector2) -> void:
 	facing = move_direction
 
 
-## 尝试击打：冷却中返回 false；否则进入冷却，并击打攻击范围内所有球。
+## 按角色快照配置两个技能栏位；必须在 add_child 前调用。
+## 技能 id 从共享技能表解析，空 id 或找不到定义时该栏位保持为空。
+func configure_skill_slots(skill_ids: Array[StringName], table: SkillTable) -> void:
+	for index in range(SKILL_SLOT_COUNT):
+		var skill_id := &""
+		if index < skill_ids.size():
+			skill_id = skill_ids[index]
+		_skill_slots[index] = null
+		if table != null and skill_id != &"":
+			_skill_slots[index] = table.get_by_id(skill_id)
+		_skill_cooldown_left[index] = 0.0
+		_skill_active[index] = false
+
+
+## 尝试释放指定栏位的技能：空栏位、冷却中、持续生效中或行动被锁定时返回 false。
+## direction 为零向量时沿用最近一次非零移动方向；冷却由具体技能决定何时开始。
+func try_use_skill(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
+	if slot < 0 or slot >= _skill_slots.size() or is_action_locked():
+		return false
+	var skill := _skill_slots[slot]
+	if skill == null or _skill_cooldown_left[slot] > 0.0 or _skill_active[slot]:
+		return false
+
+	if direction.is_zero_approx():
+		direction = facing
+	return skill.activate(self, slot, direction)
+
+
+## 技能栏位总数。
+func get_skill_slot_count() -> int:
+	return SKILL_SLOT_COUNT
+
+
+## 指定栏位解析出的技能；空栏位或越界时返回 null。
+func get_skill(slot: int) -> Skill:
+	if slot < 0 or slot >= _skill_slots.size():
+		return null
+	return _skill_slots[slot]
+
+
+## 指定栏位的剩余冷却；0 表示没有冷却（仍可能因持续生效或行动锁定而不可用）。
+func get_skill_cooldown_left(slot: int) -> float:
+	if slot < 0 or slot >= _skill_cooldown_left.size():
+		return 0.0
+	return _skill_cooldown_left[slot]
+
+
+## 指定栏位是否仍在持续生效（例如加速）；越界时返回 false。
+func is_skill_active(slot: int) -> bool:
+	if slot < 0 or slot >= _skill_active.size():
+		return false
+	return _skill_active[slot]
+
+
+## 开始指定栏位的冷却；由具体技能在释放时或效果结束时调用。
+func start_skill_cooldown(slot: int, seconds: float) -> void:
+	if slot < 0 or slot >= _skill_cooldown_left.size():
+		return
+	_skill_cooldown_left[slot] = maxf(seconds, 0.0)
+
+
+## 进入站定前摇等行动锁定状态；成功返回非零 token，失败返回 0。slot 记录来源技能栏位。
+func begin_skill_action(slot: int = -1) -> int:
+	if is_action_locked():
+		return 0
+	_action_lock_slot = slot
+	_action_lock_token += 1
+	_action_lock_active = true
+	move_direction = Vector2.ZERO
+	velocity = Vector2.ZERO
+	return _action_lock_token
+
+
+## 结束指定 token 的行动锁定；token 已失效时忽略。
+func end_skill_action(token: int) -> void:
+	if is_skill_action_active(token):
+		_action_lock_active = false
+		_action_lock_slot = -1
+
+
+## 指定 token 的行动锁定是否仍然有效。
+func is_skill_action_active(token: int) -> bool:
+	return _action_lock_active and token == _action_lock_token
+
+
+## 角色当前是否无法主动移动、击打或释放技能（站定前摇、击退或跳跃中）。
+func is_action_locked() -> bool:
+	return _action_lock_active or _knockback_remaining > 0.0 or _jump_remaining > 0.0
+
+
+## 当前是否处于不会受到攻击的跳跃空中阶段。
+func is_invulnerable() -> bool:
+	return _jump_remaining > 0.0
+
+
+## 向指定方向开始一次快速跳跃；期间无法行动、不会受到攻击，并可越过墙体。
+## 落点会交给地形查询；若目标在墙内，沿跳跃方向就近调整到可站立位置。slot 记录来源技能栏位。
+func start_jump(direction: Vector2, speed: float, duration: float, slot: int = -1) -> bool:
+	if direction.is_zero_approx() or speed <= 0.0 or duration <= 0.0:
+		return false
+
+	# 上一次跳跃若尚未结束，先落到它的目标点，避免从半空继续起跳。
+	if _jump_remaining > 0.0:
+		global_position = _jump_target
+	_finish_jump()
+
+	var jump_direction := direction.normalized()
+	var jump_distance := speed * duration
+	var target := global_position + jump_direction * jump_distance
+	if terrain_map != null:
+		target = terrain_map.find_jump_landing(global_position, jump_direction, jump_distance, get_body_radius())
+
+	_cancel_skill_action()
+	_knockback_velocity = Vector2.ZERO
+	_knockback_remaining = 0.0
+	_jump_target = target
+	_jump_velocity = (target - global_position) / duration
+	_jump_remaining = duration
+	_jump_slot = slot
+	_jump_saved_collision_mask = collision_mask
+	collision_mask = 0
+	_jump_mask_disabled = true
+	move_direction = Vector2.ZERO
+	facing = jump_direction
+	return true
+
+
+## 受到一次重攻击：跳跃空中阶段不生效；否则扣血并被击退，同时打断站定前摇。
+## 击退期间角色无法行动，但仍可继续受到重攻击；返回本次是否命中。
+func take_heavy_hit(
+	damage: float,
+	direction: Vector2,
+	knockback_speed: float,
+	knockback_duration: float
+) -> bool:
+	if is_invulnerable():
+		return false
+
+	if damage > 0.0:
+		take_damage(damage)
+
+	_cancel_skill_action()
+	_finish_jump()
+	move_direction = Vector2.ZERO
+
+	if not direction.is_zero_approx() and knockback_speed > 0.0 and knockback_duration > 0.0:
+		_knockback_velocity = direction.normalized() * knockback_speed
+		_knockback_remaining = knockback_duration
+	else:
+		_knockback_velocity = Vector2.ZERO
+		_knockback_remaining = 0.0
+	return true
+
+
+## 开始一项加速效果；结束时由 Unit 清除生效标记并开始该栏位冷却。
+func start_speed_boost(multiplier: float, duration: float, slot: int, cooldown_after: float) -> bool:
+	if slot < 0 or slot >= _skill_active.size() or _skill_active[slot] or duration <= 0.0:
+		return false
+	_skill_active[slot] = true
+	_speed_boosts.append({
+		"multiplier": maxf(multiplier, 0.01),
+		"remaining": duration,
+		"slot": slot,
+		"cooldown": maxf(cooldown_after, 0.0),
+	})
+	return true
+
+
+## 当前移动速度倍率；多个加速效果同时存在时取最大值。
+func get_move_speed_multiplier() -> float:
+	var multiplier := 1.0
+	for boost in _speed_boosts:
+		multiplier = maxf(multiplier, float(boost["multiplier"]))
+	return multiplier
+
+
+## 当前体型碰撞半径；供技能按体型判断矩形命中范围。
+func get_body_radius() -> float:
+	var body_circle := body_shape.shape as CircleShape2D
+	return body_circle.radius if body_circle != null else _base_body_radius
+
+
+## 让当前行动锁定失效；被打断或重新开球时调用，之后的延迟效果会据此取消。
+func _cancel_skill_action() -> void:
+	_action_lock_active = false
+	_action_lock_slot = -1
+	_action_lock_token += 1
+
+
+## 调试用：替换指定栏位的技能并立即使其就绪，同时清空该栏位旧冷却与正在生效的状态。
+## 第二栏位不受影响；已放出的飞弹/屏障仅清理来源为该栏位的效果。
+func replace_skill_slot(slot: int, skill: Skill) -> void:
+	if slot < 0 or slot >= _skill_slots.size():
+		return
+
+	if _action_lock_active and _action_lock_slot == slot:
+		_cancel_skill_action()
+	if _jump_remaining > 0.0 and _jump_slot == slot:
+		global_position = _jump_target
+		_finish_jump()
+
+	_remove_speed_boosts_for_slot(slot)
+	_skill_active[slot] = false
+	_skill_cooldown_left[slot] = 0.0
+	_skill_slots[slot] = skill
+	_dismiss_skill_effects_from_slot(slot)
+
+
+## 移除指定栏位正在生效的加速，不开始冷却。
+func _remove_speed_boosts_for_slot(slot: int) -> void:
+	for index in range(_speed_boosts.size() - 1, -1, -1):
+		if int(_speed_boosts[index]["slot"]) == slot:
+			_speed_boosts.remove_at(index)
+
+
+## 清理由指定栏位放出的飞弹与屏障；只处理属于本单位的临时技能效果。
+func _dismiss_skill_effects_from_slot(slot: int) -> void:
+	if not is_inside_tree():
+		return
+	for effect in get_tree().get_nodes_in_group(SKILL_EFFECT_GROUP):
+		if effect == null or effect.get("owner_unit") != self:
+			continue
+		if int(effect.get("source_slot")) != slot:
+			continue
+		if effect.has_method("dismiss"):
+			effect.call("dismiss")
+
+
+## 尝试击打：冷却中或行动锁定时返回 false；否则进入冷却，并击打攻击范围内所有球。
 ## direction 为零向量时沿用 _get_kick_direction()（玩家仍指向鼠标，AI 可显式指定瞄准方向）。
 ## power_scale 缩放击球初速，供 AI 表现触球质量；默认 1 不改变玩家手感。
 ## 没有球在范围内也会进入冷却；返回本次是否击中了球。
 func try_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> bool:
-	if _strike_cooldown_left > 0.0:
+	if _strike_cooldown_left > 0.0 or is_action_locked():
 		return false
 
 	_strike_cooldown_left = strike_cooldown
@@ -237,11 +598,19 @@ func reset_health() -> void:
 	queue_redraw()
 
 
-## 清空移动、速度与击打冷却；由球场控制器在重新开球时调用。
+## 清空移动、速度、击打冷却与临时行动状态；由球场控制器在重新开球时调用。
+## 技能冷却不在此处重置，开球或进球不会清掉它；正在生效的加速会结束并按规则开始冷却。
 func reset_state() -> void:
 	move_direction = Vector2.ZERO
 	velocity = Vector2.ZERO
 	_strike_cooldown_left = 0.0
+	_cancel_skill_action()
+	_knockback_velocity = Vector2.ZERO
+	_knockback_remaining = 0.0
+	_finish_jump()
+	_finish_all_speed_boosts()
+	for index in range(_skill_active.size()):
+		_skill_active[index] = false
 	_stop_strike_flash()
 
 

@@ -12,6 +12,7 @@ tag = &"allrounder"
 attack_power = 70
 body_scale = 1.2
 strike_cooldown = 1
+skill_ids = Array[StringName]([&"missile", &"heavy_punch"])
 
 [sub_resource type="Resource" id="Resource_ben"]
 resource_name = "Ben"

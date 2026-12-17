@@ -23,7 +23,7 @@
 ## 0. 当前实现（部分）
 
 - `scripts/run/run_state.gd`：`RunState`（`RefCounted`）持有 `run_seed`、`roster`、队伍种子随机流与独立地图随机流；`start_new_run()` 生成玩家个体，再按种子抽取队友；`roll_next_map_index()` 供流程层每场准备前抽取地图索引。
-- `scripts/run/unit_profile.gd`：`UnitProfile`（`RefCounted`）保存个体快照，字段为 `id`、`display_name`、`preset_id`、`tag`、数值与 `is_user`。
+- `scripts/run/unit_profile.gd`：`UnitProfile`（`RefCounted`）保存个体快照，字段为 `id`、`display_name`、`preset_id`、`tag`、数值、两个技能 id（`skill_ids`）与 `is_user`。
 - 个体数值在生成时从 `CharacterTemplate` 拷贝；模板只读，调整模板不影响已生成个体（D-019）。
 - 队伍规模由 `RunState.TEAMMATE_COUNT` 控制；当前为玩家 + 两名队友（D-020）。
 - 队伍生成使用种子随机流；地图选择使用从 Run 种子派生的独立地图随机流（D-042），两者互不消耗；自动生成种子等随机走全局随机。

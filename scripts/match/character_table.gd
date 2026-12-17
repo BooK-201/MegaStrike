@@ -33,4 +33,6 @@ func validate() -> PackedStringArray:
 			seen_ids[character.id] = true
 		if character.name.is_empty():
 			problems.append("%s 缺少角色名。" % String(character.id))
+		if character.skill_ids.size() != CharacterTemplate.SKILL_SLOT_COUNT:
+			problems.append("%s 必须恰好配置 %d 个技能栏位。" % [String(character.id), CharacterTemplate.SKILL_SLOT_COUNT])
 	return problems

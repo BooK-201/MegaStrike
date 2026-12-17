@@ -1,6 +1,6 @@
 # match — 比赛（草案 v0.1-draft）
 
-> **状态**：设计态为主。已实现部分见 3.1.1～3.9、3.10、7.11、7.12 与 9.1（基础球场、球与重生点、双方重生点生成、球员模板与生命值、玩家、球门、计分板与左侧成员列表、开球回位与倒计时、进球演出与镜头反馈、基础 AI、敌方难度参数、地图预设与地形、AI 地形寻路、先到 3 分结束、角色模板库）；完整比赛状态、AI 战术接入、难度曲线与结算仍未实现。
+> **状态**：设计态为主。已实现部分见 3.1.1～3.9、3.10、7.11、7.12 与 9.1（基础球场、球与重生点、双方重生点生成、球员模板与生命值、玩家、技能（飞弹、重拳、加速、跳跃、屏障）、球门、计分板与左侧成员列表、开球回位与倒计时、进球演出与镜头反馈、基础 AI、敌方难度参数、地图预设与地形、AI 地形寻路、先到 3 分结束、角色模板库）；完整比赛状态、AI 战术接入、难度曲线与结算仍未实现。
 > **效力**：本文是草案；机制以 [docs/design_decisions.md](design_decisions.md) 的 `CONFIRMED` 决策为准，冲突时正式版优先。
 > 本文描述比赛行为、物理与 AI 规则；3.1.1～3.9、3.10、7.11、7.12 与 9.1 之外仍是设计态，实现需用户明确授权。
 > 上位文档：[docs/game_framework.md](game_framework.md)；数据接口见 [docs/run.md](run.md)。
@@ -92,7 +92,7 @@
 | 实体 | 职责 | 关键规则 |
 | --- | --- | --- |
 | 球 | 被碰撞、反弹、进球 | 基础物理与球门命中已实现（见 3.4、3.6）；始终可见；不能穿墙；进球后参与重新开球 |
-| 玩家 | 玩家直接控制 | 已实现 WASD/方向键移动与鼠标左键击打（见 3.5.1）；守门员职责与活动范围待定 |
+| 玩家 | 玩家直接控制 | 已实现 WASD/方向键移动、鼠标左键击打与右键/Shift 释放技能（见 3.5.1、3.5.2）；守门员职责与活动范围待定 |
 | AI 守门员 | 自动封堵 | 不轻易离开禁区；不读玩家输入作弊 |
 | 外场球员 | 跑位、争抢、踢球 | 角色/战术决定站位；避免堆叠 |
 | 球门 | 判定得分 | 被球撞击扣 1 点生命值；归零时对方得 1 分；开球时恢复 |
@@ -218,6 +218,66 @@
 - 当前仍缺：守门员职责与活动范围、冲刺/扑救、手柄支持与按键重绑定 UI。
 - 调试：`scenes/match/pitch.tscn` 里运行时生成的 `Player` 可直接用键鼠操作；也可以在运行中的场景里修改 `Player.position`、`attack_power` 等参数测试。
 
+### 3.5.2 技能（已实现）
+
+- 定位：每个角色拥有两个技能栏位；技能是独立的共享定义，不属于某个角色，不同角色可以按同一个技能 id 引用同一个技能（D-046、D-047）。
+- 数据：`Skill`（`scripts/match/skill.gd`）定义 `id`、`name`、`cooldown` 与 `activate(caster, slot, direction)` 入口；`SkillTable`（`scripts/match/skill_table.gd`）按 id 查找并校验；共享技能表 `scenes/match/skill_table.tres` 当前包含飞弹、重拳、加速、跳跃、屏障五个技能。
+- 角色引用：`CharacterTemplate.skill_ids` 固定两个栏位，空字符串表示空栏位；`UnitProfile` 在生成个体时拷贝这两个 id。当前仅 Alex 配置为 `missile`（第一栏位）与 `heavy_punch`（第二栏位），其余角色栏位为空。
+- 解析与生成：`Pitch` 用共享技能表解析技能 id，生成球员时通过 `Unit.configure_skill_slots()` 写入；玩家、队友与敌方都走同一路径，当前只有玩家的栏位会实际用于释放。
+- 释放与冷却：`Unit.try_use_skill(slot, direction)` 检查栏位、冷却、持续生效状态与行动状态；没有次数或充能限制。技能可以立即开始冷却，也可以像加速那样在效果结束时才开始冷却；冷却中的输入不生效。空栏位按键不生效。
+- 重攻击：命中目标角色时造成伤害并施加击退；被击退期间角色不能移动、击打或释放技能，但仍可被重攻击命中。跳跃的空中阶段不会受到重攻击；击退状态在重新开球时清除。
+- 队伍过滤：飞弹与重拳只命中敌方角色；施放者与队友不会被命中或击退。飞弹碰到队友会继续飞行，重拳的矩形判定直接跳过队友。
+- 飞弹：向瞄准方向发射投射物；命中敌方角色时按重攻击处理，命中球时把球沿飞行方向击飞；命中墙、球门或屏障后消失，达到最大距离后消失。处于跳跃空中的角色与队友不会被命中，飞弹继续飞行。
+- 重拳：施放时角色站定进入前摇，前摇期间无法行动；前摇结束后对前方矩形区域内除施放者、队友与跳跃空中目标外的角色造成伤害与击退。前摇期间受到重攻击会被打断，但已开始的冷却不重置。
+- 重拳范围视觉：范围以半透明纯色矩形覆盖显示，位置、朝向与尺寸与重拳判定一致；前摇期间显示较淡的覆盖层，命中生效时短暂变亮，随后消失。前摇被打断、调试切换或重新开球时覆盖层同步移除。
+- 加速：立即获得持续数秒的移动速度增益；增益期间该栏位不能再次释放，也不显示普通冷却；效果结束后才开始该栏位冷却。重新开球时若增益仍在，效果会结束并立即开始冷却。
+- 跳跃：沿瞄准方向快速位移；空中阶段无法行动且不会受到攻击，并可越过墙体；落地后恢复普通移动。落点由地形查询验证：若目标位置在墙内或超出场地，则沿跳跃方向向前或向后寻找最近的可站立位置并作为实际落点。
+- 屏障：在角色面前生成一道垂直于朝向上的临时屏障；屏障在碰撞层 4，只阻挡球、不阻挡角色，球撞上会反弹；飞弹命中屏障会被拦截。屏障存在时间结束后自动消失。
+- 重置范围：开球/进球时飞弹与屏障被清理，重拳前摇、击退与跳跃状态被取消，加速效果结束并按规则开始冷却；技能冷却不被清空，新一场比赛生成新单位时从零开始。击打冷却仍按原规则在重新开球时清空。
+- 玩家输入：鼠标右键为第一技能（`player_skill_1`，当前 Alex 为飞弹），Shift 为第二技能（`player_skill_2`，当前 Alex 为重拳）；与击打一样，技能释放方向取玩家指向鼠标的方向。
+- 调试切换：按 O 打开调试显示后，Alt+鼠标滚轮只循环第一技能栏（右键），顺序按技能表（飞弹→重拳→加速→跳跃→屏障），滚轮下为后、上为前；切换后新技能立即就绪，该栏位旧冷却清零，加速、跳跃、重拳前摇以及该栏位已放出的飞弹/屏障被取消；第二栏位不变。关闭调试显示后滚轮不生效。调试文本显示玩家两个栏位的当前技能。
+- AI：当前不读取或释放技能。
+- 表现：飞弹、屏障与重拳范围使用纯色占位图形；玩家技能图标与冷却数字见 3.7.1；其他技能当前没有额外的视觉反馈。
+
+技能可调参数（均在对应技能资源上，不在文档记录取值）：
+
+| 技能 | 可调参数 |
+| --- | --- |
+| 飞弹 | `cooldown`、`projectile_speed`、`max_distance`、`damage`、`knockback_speed`、`knockback_duration`、`ball_kick_speed` |
+| 重拳 | `cooldown`、`windup_time`、`reach`、`width`、`damage`、`knockback_speed`、`knockback_duration`、`hit_visual_duration` |
+| 加速 | `cooldown`、`speed_multiplier`、`duration` |
+| 跳跃 | `cooldown`、`jump_speed`、`jump_duration` |
+| 屏障 | `cooldown`、`spawn_distance`、`barrier_length`、`barrier_thickness`、`duration` |
+
+技能相关接口：
+
+| 成员 | 类型 | 作用 |
+| --- | --- | --- |
+| `CharacterTemplate.skill_ids` | `@export Array[StringName]` | 两个技能栏位引用的技能 id；空字符串为空栏位 |
+| `CharacterTemplate.SKILL_SLOT_COUNT` | 常量 | 角色技能栏位数 |
+| `Skill.id` / `Skill.name` / `Skill.cooldown` / `Skill.icon_color` | `@export` | 技能 id、显示名、冷却与 HUD 图标占位底色 |
+| `Skill.activate(caster, slot, direction)` | 方法 | 释放入口；返回是否成功释放，具体技能负责启动冷却或推迟冷却 |
+| `SkillTable.get_by_id(skill_id)` | 方法 | 按 id 查找技能；找不到返回 `null` |
+| `SkillTable.validate()` | 方法 | 校验 id 唯一、名称非空与冷却大于 0 |
+| `Unit.configure_skill_slots(skill_ids, table)` | 方法 | 生成球员时解析并写入两个技能栏位 |
+| `Unit.try_use_skill(slot, direction = Vector2.ZERO)` | 方法 | 尝试释放栏位技能；空栏位、冷却中、持续生效中或行动锁定时返回 `false` |
+| `Unit.start_skill_cooldown(slot, seconds)` | 方法 | 由技能调用，开始指定栏位冷却 |
+| `Unit.replace_skill_slot(slot, skill)` | 方法 | 调试切换用：替换栏位技能、清零该栏位冷却并清空该栏位正在生效的状态 |
+| `Unit.is_skill_active(slot)` | 方法 | 指定栏位是否仍在持续生效（如加速） |
+| `Unit.get_skill(slot)` | 方法 | 读取栏位解析出的技能；空栏位返回 `null` |
+| `Unit.get_skill_cooldown_left(slot)` | 方法 | 该栏位剩余冷却 |
+| `Unit.get_skill_slot_count()` | 方法 | 技能栏位总数 |
+| `Unit.begin_skill_action(slot = -1)` / `end_skill_action(token)` | 方法 | 开始/结束站定前摇等行动锁定；slot 记录来源栏位 |
+| `Unit.is_skill_action_active(token)` / `is_action_locked()` | 方法 | 判断行动锁定是否有效 / 角色当前是否无法行动 |
+| `Unit.take_heavy_hit(damage, direction, knockback_speed, knockback_duration)` | 方法 | 施加一次重攻击；跳跃空中返回 `false`，否则扣血并进入击退 |
+| `Unit.is_invulnerable()` | 方法 | 当前是否为跳跃空中免伤状态 |
+| `Unit.start_jump(direction, speed, duration, slot = -1)` | 方法 | 开始一次方向跳跃；落点由地形查询校验并允许越墙 |
+| `Unit.start_speed_boost(multiplier, duration, slot, cooldown_after)` | 方法 | 开始一项加速；结束后开始该栏位冷却并清除生效标记 |
+| `Unit.get_move_speed_multiplier()` / `get_body_radius()` | 方法 | 当前移动速度倍率 / 当前体型碰撞半径 |
+| `Unit.team` / `Unit.terrain_map` | 属性 | 当前队伍 / 生成时注入的比赛地形 |
+| `TerrainMap.is_standable_circle(position, radius)` | 方法 | 判断球员圆是否完全位于场地内且不碰墙或斜面 |
+| `TerrainMap.find_jump_landing(start, direction, distance, radius)` | 方法 | 目标可站立则直接使用；否则沿方向向前/向后搜索最近的可站立落点 |
+
 ### 3.6 球门（已实现）
 
 - 入口：`scenes/match/goal.tscn`；根节点 `Goal`（`StaticBody2D`），脚本 `scripts/match/goal.gd`。
@@ -238,8 +298,12 @@
 ### 3.7.1 我方成员列表（已实现）
 
 - 入口：`UILayer/TeamList`（`VBoxContainer`，脚本 `TeamHud`，`scripts/match/team_hud.gd`）；挂在已有比赛 UI 层左侧，自上而下排列。
-- 内容：只列我方参赛成员，顺序为玩家本人、队友；每行左侧是纯色方形头像占位，右侧上方是名字，下方是血条。
+- 内容：只列我方参赛成员，顺序为玩家本人、队友；每行左侧是纯色方形头像占位，右侧上方是名字，下方是血条（D-049）。
+- 血条：三行血条的宽度都缩短为原来的一半；血条仍按单位生命值比例填充，颜色与头顶血条一致。
 - 行场景：`scenes/match/team_member_row.tscn`，脚本 `scripts/match/team_member_row.gd`；头像与血条颜色取单位的头顶血条颜色，名字取 `Unit.display_name`。
+- 技能图标：只有玩家行在血条右侧显示两个方形技能图标，从左到右对应右键技能与 Shift 技能；队友行不显示图标。当前没有图标素材，图标用技能资源上的 `icon_color` 作为底色，并显示技能名首字；空栏位显示暗色方块。
+- 冷却倒计时：玩家技能进入冷却后，图标底色不变，中央改为显示剩余冷却向上取整的整数；冷却归零后立即恢复显示技能名首字或空栏位符号。加速在效果生效期间尚未进入冷却，因此不显示倒计时；效果结束后开始显示。
+- 刷新：成员行绑定玩家后按帧读取 `Unit.get_skill()` 与 `Unit.get_skill_cooldown_left()`，因此技能冷却变化和调试切换技能都会同步到图标和倒计时。
 - 数据绑定：`TeamHud.show_members()` 接收我方单位列表，逐行绑定 `Unit.health_changed`；单位扣血或回血时成员行同步刷新。
 - 构建：`Pitch` 在生成完我方单位后调用 `show_members(_own_units)`；成员行不拦截鼠标事件，不影响玩家的鼠标击打。
 
@@ -249,8 +313,8 @@
 - 开场：球与所有单位生成后先冻结，直接在屏幕中央开始倒计时，不经过回位补间。
 - 倒计时：屏幕中央 `UILayer/Countdown` 依次显示 3 → 2 → 1，白色大字加黑色描边；每档数字的显示时长由 `Pitch.countdown_step` 控制；倒计时结束即恢复比赛。
 - 开场镜头：仅每场开场与倒计时同时播放一次，`Camera2D.zoom` 从 `Pitch.intro_zoom_start` 平滑过渡到正常取景，过渡时长与开场倒计时一致；进球后的开球保持正常取景，不触发缩放。
-- 冻结：开场倒计时、慢动作结束后的复位阶段与开球倒计时期间球和所有单位停止物理处理，玩家输入不生效，角色不能移动或击打；进球慢动作期间物理继续按缩放时间运行。开球流程全程不判定得分。
-- 重置内容：球清空速度；所有单位清空移动方向、速度与击打冷却，并恢复满血；左右球门恢复生命值（在开球倒计时结束时执行）。
+- 冻结：开场倒计时、慢动作结束后的复位阶段与开球倒计时期间球和所有单位停止物理处理，玩家输入不生效，角色不能移动、击打或释放技能；进球慢动作期间物理继续按缩放时间运行。开球流程全程不判定得分。
+- 重置内容：球清空速度；所有单位清空移动方向、速度与击打冷却，并恢复满血；左右球门恢复生命值（在开球倒计时结束时执行）。飞弹与屏障被清理，重拳前摇、击退与跳跃状态被取消，加速效果结束并按规则开始冷却；技能冷却不重置（D-046、D-047）。
 - 重生点：球由 `BallSpawn` 生成，重生位置为 `BallSpawn`（球场正中心）；所有单位使用各自绑定的球队重生点（见 3.3.2），进球演出结束后的复位阶段全部回到原位。
 - 结束例外：比分达到 `Pitch.score_to_win` 时不再开球，改为结束比赛并发出 `match_finished`。
 - 当前没有显式的 `KICKOFF/PLAYING/GOAL` 状态机；开球流程由球场内部的“开球/进球演出中”与“已结束”标记控制。
@@ -312,6 +376,8 @@
 | --- | --- | --- |
 | WASD / 方向键 | 玩家移动 | 八方向；当前没有活动范围限制 |
 | 鼠标左键 | 击打 | 方向指向鼠标；受攻击范围与击打冷却约束 |
+| 鼠标右键 | 第一技能（Alex 当前为飞弹） | 方向指向鼠标；受该栏位技能冷却约束；空栏位不生效 |
+| Shift | 第二技能（Alex 当前为重拳） | 方向指向鼠标；受该栏位技能冷却约束；空栏位不生效 |
 | 冲刺/扑救 | 短距离快速位移 | 【基线提案】冷却、方向锁定、有失位风险 |
 | 返回 | 不直接在比赛中返回 | 结果面板待实现 |
 
@@ -320,8 +386,9 @@
 - 输入只在 `PLAYING` 生效；状态机尚未实现，当前开场倒计时、慢动作结束后的复位阶段与开球倒计时期间单位物理处理暂停，玩家输入不生效；进球慢动作期间物理继续按缩放时间运行，其余时间正常响应输入。
 - 冲刺不能无限连按；冷却期间输入无效（未实现）。
 - 击打方向由鼠标决定，球只需要在攻击范围内。
+- 技能没有使用次数限制，冷却中按键无效；开球或进球不重置技能冷却（D-046）。
 - 守门员活动范围是未决项，当前玩家可自由移动。
-- 移动不依赖鼠标；鼠标只用于击打方向。
+- 移动不依赖鼠标；鼠标只用于击打与技能方向。
 
 ### 5.3 手感目标
 
@@ -470,7 +537,7 @@
 - 门将出球线路：门将的空当候选除了向前通道，还包含与球同深的上下侧向、向前斜向、深斜向和回撤斜向出口；评分时线路与落点安全度权重按 `ai_keeper_route_safety_weight` 放大，因此前方线路被挡住或对手贴近时，会优先选择上下或斜向的安全出球方向，而不是继续直向前。门将仍不选择射门候选、不直指本方球门，传球候选与线路过滤共用同一套规则。
 - 避让：单位之间按 `ai_separation_distance` 做软避让；移动目标被约束在 `field_bounds` 内。
 - 接口：`Unit.try_strike(direction, power_scale)` 可指定击打方向（零向量沿用默认）与击球力量倍率（默认不改变玩家手感）；`Unit.struck(striker, hit_ball)` 供 `Pitch` 记录球事件；`WorldView` 提供 `ball_event_id`、`ball_path_stability`；新增 `has_ball_in_attack_range()`、`get_attack_radius()`；`Ball.get_radius()`。
-- 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示每个 AI 的职责、状态、主追球者标记与目标点；状态包含追球/前插/抢二点/回收/守位/出击/接球/退防/反应中/冷却/等球/等击球点以及踢球决策类型（射门/传球/强突/解围/推进），出脚时附带触球质量百分比；默认关闭，运行中按 O 键切换（`Pitch._unhandled_input()`，不新增输入映射），见 `Pitch._setup_ai_debug()`。
+- 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示玩家当前两个技能，以及每个 AI 的职责、状态、主追球者标记与目标点；状态包含追球/前插/抢二点/回收/守位/出击/接球/退防/反应中/冷却/等球/等击球点以及踢球决策类型（射门/传球/强突/解围/推进），出脚时附带触球质量百分比；默认关闭，运行中按 O 键切换（`Pitch._unhandled_input()`，不新增输入映射）。调试显示开启时 Alt+滚轮循环切换玩家第一技能栏，规则见 3.5.2；见 `Pitch._setup_ai_debug()`。
 - 难度与调参（P3，仅敌方）：`Pitch.ai_enemy_reaction_time` 控制敌方 AI 决策刷新间隔，间隔内沿用已有移动/击打意图；`ai_enemy_prediction_error` 按比例低估球速；`ai_enemy_aim_error_radians` 给射击方向叠加随时间确定性摆动的误差；`ai_enemy_stat_scale` 在生成敌方时缩放移动速度与攻击力。默认中性，不改变基础行为；不使用随机数，相同参数下可复现；我方 AI 队友不随这组参数变弱。
 - 可调参数（挂在 `Pitch`）：`ai_enabled`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_keeper_depth_ratio`、`ai_keeper_threat_depth_scale`、`ai_keeper_target_hold_time`、`ai_keeper_challenge_range`、`ai_keeper_challenge_depth`、`ai_keeper_route_safety_weight`、`ai_support_advance`、`ai_support_depth_fraction`、`ai_support_width_fraction`、`ai_support_cover_fraction`、`ai_support_rebound_depth_fraction`、`ai_support_hold_time`、`ai_shot_range`、`ai_shot_proximity_bonus`、`ai_pass_range`、`ai_kick_lane_clearance`、`ai_contact_min_time`、`ai_contact_max_time`、`ai_contact_core_ratio`、`ai_contact_stability_threshold`、`ai_contact_quality_error_radians`、`ai_contact_quality_power_min`、`ai_ball_speed_reference`、`ai_reaction_time`、`ai_reaction_spread`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`、`ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`。
 - 当前限制：P4 战术接入、难度曲线（与 Run 场次挂钩）与自动对战评估未实现；球路预测按网格近似内部墙/屏障反弹，忽略球门开口与击破；实际手感需试玩调参。

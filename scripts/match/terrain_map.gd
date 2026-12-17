@@ -8,6 +8,8 @@ extends RefCounted
 ## 球路线检查同时考虑整格墙、斜面墙与屏障。
 ## AStarGrid2D 只用于球员寻路；含斜面的地图使用细分导航网格。
 const NAV_SUBDIVISIONS := 4
+## 跳跃落点卡墙时，沿跳跃方向向前/向后搜索可站立位置的步长（像素）。
+const JUMP_LANDING_SEARCH_STEP := 1.0
 
 var field_bounds := Rect2(-240, -144, 480, 288)
 var cell_size := MapPreset.CELL_SIZE
@@ -74,6 +76,62 @@ func is_walkable_cell(cell: Vector2i) -> bool:
 ## 该格是否被整格墙或屏障阻挡；斜面格是否阻挡需用三角形几何判断。
 func is_ball_blocked_cell(cell: Vector2i) -> bool:
 	return walls.has(cell) or barriers.has(cell)
+
+
+## 半径为 radius 的球员圆是否完全位于场地内，且不与整格墙或斜面墙相交；屏障与球不参与判断。
+func is_standable_circle(position: Vector2, radius: float) -> bool:
+	var safe_radius := maxf(radius, 0.0)
+	if (
+		position.x - safe_radius < field_bounds.position.x
+		or position.x + safe_radius > field_bounds.end.x
+		or position.y - safe_radius < field_bounds.position.y
+		or position.y + safe_radius > field_bounds.end.y
+	):
+		return false
+
+	var min_cell := _point_to_cell(position - Vector2(safe_radius, safe_radius))
+	var max_cell := _point_to_cell(position + Vector2(safe_radius, safe_radius))
+	for y in range(min_cell.y, max_cell.y + 1):
+		for x in range(min_cell.x, max_cell.x + 1):
+			var cell := Vector2i(x, y)
+			if walls.has(cell):
+				if _circle_intersects_rect(position, safe_radius, _cell_rect_world(cell)):
+					return false
+			if slopes.has(cell) and _circle_intersects_slope(position, safe_radius, cell, int(slopes[cell])):
+				return false
+	return true
+
+
+## 计算跳跃落点：目标可站立时直接使用；否则沿跳跃方向向前或向后搜索最近的可站立位置。
+## 向前最多搜索一个场地对角线，向后最多搜索本次跳跃距离；找不到时退回起点。
+func find_jump_landing(start: Vector2, direction: Vector2, distance: float, radius: float) -> Vector2:
+	if direction.is_zero_approx():
+		return start
+
+	var jump_direction := direction.normalized()
+	var safe_distance := maxf(distance, 0.0)
+	var target := start + jump_direction * safe_distance
+	if is_standable_circle(target, radius):
+		return target
+
+	var max_forward := field_bounds.size.length()
+	var max_backward := safe_distance
+	var max_search := maxf(max_forward, max_backward)
+	var offset := JUMP_LANDING_SEARCH_STEP
+	while offset <= max_search:
+		if offset <= max_forward:
+			var forward := target + jump_direction * offset
+			if is_standable_circle(forward, radius):
+				return forward
+		if offset <= max_backward:
+			var backward := target - jump_direction * offset
+			if is_standable_circle(backward, radius):
+				return backward
+		offset += JUMP_LANDING_SEARCH_STEP
+
+	if is_standable_circle(start, radius):
+		return start
+	return target
 
 
 ## 从起点到终点是否存在直线通路；for_ball 为真时同时检查屏障。
@@ -200,6 +258,40 @@ func find_slope_collision(from: Vector2, to: Vector2) -> Dictionary:
 	if best_distance == INF:
 		return {}
 	return {"point": best_point, "normal": best_normal}
+
+
+## 圆是否与矩形相交（含相切）；用于跳跃落点的整格墙校验。
+func _circle_intersects_rect(position: Vector2, radius: float, rect: Rect2) -> bool:
+	var closest := Vector2(
+		clampf(position.x, rect.position.x, rect.end.x),
+		clampf(position.y, rect.position.y, rect.end.y)
+	)
+	return position.distance_squared_to(closest) <= radius * radius
+
+
+## 圆是否与斜面三角形相交（含相切）；用于跳跃落点校验。
+func _circle_intersects_slope(position: Vector2, radius: float, cell: Vector2i, orientation: int) -> bool:
+	var cell_rect := _cell_rect_world(cell)
+	if MapPreset.point_in_slope_triangle(position, cell_rect, orientation):
+		return true
+
+	var points := MapPreset.slope_triangle_points(cell_rect, orientation)
+	for index in range(points.size()):
+		var edge_start: Vector2 = points[index]
+		var edge_end: Vector2 = points[(index + 1) % points.size()]
+		if _distance_point_to_segment(position, edge_start, edge_end) <= radius:
+			return true
+	return false
+
+
+## 点到线段的最短距离。
+func _distance_point_to_segment(point: Vector2, segment_start: Vector2, segment_end: Vector2) -> float:
+	var segment := segment_end - segment_start
+	var length_squared := segment.length_squared()
+	if length_squared <= 0.000001:
+		return point.distance_to(segment_start)
+	var t := clampf((point - segment_start).dot(segment) / length_squared, 0.0, 1.0)
+	return point.distance_to(segment_start + segment * t)
 
 
 func _point_to_cell(point: Vector2) -> Vector2i:
