@@ -44,6 +44,21 @@ var target_position := Vector2.ZERO
 ## 当前决策状态的中文描述；供调试显示使用。
 var debug_state := "待机"
 
+## 当前技能栏位的可用性描述（就绪或不可用原因）；供调试显示使用。
+var debug_skill_state := "待机"
+
+## 最近一次技能决策的描述；不随每帧刷新，重新开球时清空，供调试显示使用。
+var debug_skill_action := ""
+
+## 当前帧技能决策的文本摘要；供观察面板与调试显示使用。
+var debug_skill_decision := ""
+
+## 最近一次技能决策的分类键；只在结果或原因变化时追加事件。
+var _last_skill_decision_key := ""
+
+## 待 Pitch 取走的技能决策事件。
+var _pending_skill_events: Array[Dictionary] = []
+
 ## AI 调参；由 Pitch 的 AI 分组参数注入。
 var separation_distance := 36.0
 var keeper_lane_limit := 72.0
@@ -79,6 +94,10 @@ var aim_error_radians := 0.0
 var shot_range := 220.0
 ## 射门评分中，越靠近对方球门越增加的比例权重。
 var shot_proximity_bonus := 1.4
+## 飞弹击球所需的最低球路评分；低于该值不发射。
+var missile_min_ball_score := 1.0
+## 飞弹攻击敌方角色时，目标与球的最大距离；0 表示不主动攻击角色。
+var missile_enemy_ball_range := 96.0
 ## 传球判定的最大球到队友距离，单位：像素。
 var pass_range := 260.0
 ## 判定踢球线路通畅所需的最小对手间距，单位：像素。
@@ -107,6 +126,8 @@ var reaction_spread := 0.08
 const AIM_ERROR_FREQUENCY := 2.3
 ## 触球质量误差的确定性摆动频率；与敌方难度误差错开。
 const CONTACT_ERROR_FREQUENCY := 3.7
+## 飞弹瞄准固定点迭代次数；少量迭代即可覆盖常见球速与目标移动。
+const MISSILE_AIM_ITERATIONS := 6
 
 ## 本段连续控球时间；球离开攻击范围后清零。
 var _contact_elapsed := 0.0
@@ -132,6 +153,11 @@ func reset() -> void:
 	intent.reset()
 	is_primary_chaser = false
 	debug_state = "待机"
+	debug_skill_state = "待机"
+	debug_skill_action = ""
+	debug_skill_decision = ""
+	_last_skill_decision_key = ""
+	_pending_skill_events.clear()
 	_contact_elapsed = 0.0
 	_support_mode = SupportMode.RUN
 	_support_hold_left = 0.0
@@ -163,10 +189,13 @@ func update(world: WorldView, delta: float) -> void:
 		debug_state = "无快照"
 		return
 
+	_refresh_skill_debug(self_state)
 	_update_reaction(world, delta)
 	if _reaction_left > 0.0:
 		intent.move_direction = _last_move_direction
 		debug_state = "反应中"
+		if _has_missile_skill(self_state):
+			_report_skill_decision(world, false, "", 0.0, 0.0, "reaction", "反应中")
 		return
 
 	target_position = self_state.position
@@ -179,7 +208,39 @@ func update(world: WorldView, delta: float) -> void:
 		_update_support(world, self_state, delta)
 
 	_strike_if_possible(world, self_state, delta)
+	_try_use_missile(world, self_state)
 	_last_move_direction = intent.move_direction
+
+
+## 刷新技能栏位的调试描述：列出每个已装备栏位是否就绪，或当前不可用的原因。
+## 只用于观测，不写入技能意图。
+func _refresh_skill_debug(self_state: WorldView.UnitSnapshot) -> void:
+	var parts := PackedStringArray()
+	for slot in range(self_state.skill_ids.size()):
+		if self_state.skill_ids[slot] == &"":
+			continue
+		var skill_name := String(self_state.skill_ids[slot])
+		if slot < self_state.skill_names.size() and not self_state.skill_names[slot].is_empty():
+			skill_name = self_state.skill_names[slot]
+		var reason := _skill_block_reason(self_state, slot)
+		parts.append("%s:%s" % [skill_name, "就绪" if reason.is_empty() else reason])
+	debug_skill_state = "无技能" if parts.is_empty() else " / ".join(parts)
+
+
+## 技能栏位的硬门槛：返回空字符串表示当前可用，否则返回不可用原因。
+## 只检查单位自身状态；目标、方向、地形与队伍机会由各技能的具体策略继续检查。
+func _skill_block_reason(self_state: WorldView.UnitSnapshot, slot: int) -> String:
+	if slot < 0 or slot >= self_state.skill_ids.size() or slot >= self_state.skill_active.size() or slot >= self_state.skill_cooldown_left.size():
+		return "无栏位"
+	if self_state.action_locked:
+		return "跳跃中" if self_state.invulnerable else "行动锁定"
+	if self_state.skill_ids[slot] == &"":
+		return "空栏位"
+	if self_state.skill_active[slot]:
+		return "生效中"
+	if self_state.skill_cooldown_left[slot] > 0.0:
+		return "冷却%.1fs" % self_state.skill_cooldown_left[slot]
+	return ""
 
 
 ## 更新个人反应：球被踢出后，各 AI 按自己的延迟响应新球路；踢球者与其他单位走同一套反应延迟。
@@ -542,6 +603,304 @@ func _contact_quality(world: WorldView, self_state: WorldView.UnitSnapshot) -> f
 	return clampf(stability * speed_factor * position_factor, 0.0, 1.0)
 
 
+## 尝试用飞弹技能：本机没有可直接击打的球、且队友没有在击球范围内时，
+## 优先评估“飞弹命中球”的球路价值，其次评估能否击中贴近球的敌方角色。
+## 只在快照硬门槛通过、预测线路畅通且收益达到阈值时写入技能意图。
+## 每次评估都会更新当前决策摘要，并在结果或原因变化时追加一条事件。
+func _try_use_missile(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	if not _has_missile_skill(self_state):
+		debug_skill_decision = ""
+		_last_skill_decision_key = ""
+		return
+
+	if self_state.ball_in_range:
+		_report_skill_decision(world, false, "", 0.0, 0.0, "ball_in_range", "球在攻击范围")
+		return
+	if _teammate_has_ball_in_range(world):
+		_report_skill_decision(world, false, "", 0.0, 0.0, "teammate_in_range", "队友在击球范围")
+		return
+
+	var threshold := maxf(missile_min_ball_score, 0.0)
+	var ball_option := _choose_missile_ball_option(world, self_state)
+	if ball_option.has("slot"):
+		_emit_missile_intent(world, ball_option)
+		var ball_score: float = ball_option["score"]
+		debug_skill_action = "飞弹·球(%.2f)" % ball_score
+		debug_state = debug_skill_action
+		_report_skill_decision(world, true, "球", ball_score, threshold, "", "")
+		return
+
+	var enemy_option := _choose_missile_enemy_option(world, self_state)
+	if enemy_option.has("slot"):
+		_emit_missile_intent(world, enemy_option)
+		var enemy_score: float = enemy_option["score"]
+		var target_name := String(enemy_option.get("target_name", ""))
+		var target_label := "敌" if target_name.is_empty() else "敌·%s" % target_name
+		debug_skill_action = "飞弹·敌(%.2f)" % enemy_score
+		debug_state = debug_skill_action
+		_report_skill_decision(world, true, target_label, enemy_score, 0.0, "", "")
+		return
+
+	var ball_reason_code := String(ball_option.get("reason_code", "unknown"))
+	var ball_reason_text := String(ball_option.get("reason_text", "未知原因"))
+	var enemy_reason_code := String(enemy_option.get("reason_code", "unknown"))
+	var enemy_reason_text := String(enemy_option.get("reason_text", "未知原因"))
+	_report_skill_decision(
+		world, false, "", 0.0, threshold,
+		"%s;%s" % [ball_reason_code, enemy_reason_code],
+		"球:%s / 敌:%s" % [ball_reason_text, enemy_reason_text])
+
+
+## 当前单位是否装备了至少一个飞弹栏位。
+func _has_missile_skill(self_state: WorldView.UnitSnapshot) -> bool:
+	for skill in self_state.skills:
+		if skill is MissileSkill:
+			return true
+	return false
+
+
+## 记录一次技能决策：更新实时摘要；结果/原因分类变化或成功发射时追加事件。
+func _report_skill_decision(
+	world: WorldView, fired: bool, target: String, score: float, threshold: float,
+	reason_code: String, reason_text: String
+) -> void:
+	var key := ""
+	if fired:
+		key = "fired|%s" % target
+		debug_skill_decision = "已发:%s(%.2f)" % [target, score]
+	else:
+		key = "skip|%s" % reason_code
+		debug_skill_decision = "未发(%s)" % reason_text
+
+	if not fired and key == _last_skill_decision_key:
+		return
+	_last_skill_decision_key = key
+
+	var event := {
+		"time": world.elapsed_time,
+		"unit": unit.display_name if unit != null else "",
+		"team": team,
+		"role": role,
+		"skill": "飞弹",
+		"fired": fired,
+		"target": target,
+		"score": score,
+		"threshold": threshold,
+		"reason_code": reason_code,
+		"reason_text": reason_text,
+	}
+	_pending_skill_events.append(event)
+
+
+## 取走并清空本控制器累积的技能决策事件；由 Pitch 每帧收集并保留最近若干条。
+func take_skill_events() -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	events.assign(_pending_skill_events)
+	_pending_skill_events.clear()
+	return events
+
+
+## 本队有单位（含玩家）在当前帧可以击打这个球时，不抢先用飞弹处理。
+func _teammate_has_ball_in_range(world: WorldView) -> bool:
+	for other in world.units:
+		if other.team != team or other.unit == unit:
+			continue
+		if other.ball_in_range:
+			return true
+	return false
+
+
+## 在可用飞弹栏位中选择球路评分最高且达到阈值的球目标；失败时返回原因。
+func _choose_missile_ball_option(world: WorldView, self_state: WorldView.UnitSnapshot) -> Dictionary:
+	var reason_code := "no_slot"
+	var reason_text := "无飞弹栏位"
+	var threshold := maxf(missile_min_ball_score, 0.0)
+	for slot in range(self_state.skills.size()):
+		var missile := self_state.skills[slot] as MissileSkill
+		if missile == null:
+			continue
+		var block_reason := _skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var aim := _find_missile_ball_aim(world, self_state.position, missile)
+		if aim.is_empty():
+			reason_code = "no_ball_intercept"
+			reason_text = "无法预判球路落点"
+			continue
+		var hit_point: Vector2 = aim["position"]
+		var direction: Vector2 = aim["direction"]
+		if _missile_path_blocked(world, self_state.position, hit_point, null, true):
+			reason_code = "blocked"
+			reason_text = "线路被敌方角色挡住"
+			continue
+		if _direction_aims_at_goal(hit_point, direction, _own_goal_position(world)):
+			reason_code = "own_goal"
+			reason_text = "回球方向指向本方球门"
+			continue
+		var score := _score_missile_ball_aim(world, hit_point, direction)
+		if score < threshold:
+			reason_code = "low_ball_score"
+			reason_text = "评分%.2f<阈值%.2f" % [score, threshold]
+			continue
+		return {"slot": slot, "direction": direction, "score": score}
+	return {"reason_code": reason_code, "reason_text": reason_text}
+
+
+## 在可用飞弹栏位中选择位置最合适的敌方目标；失败时返回原因。
+func _choose_missile_enemy_option(world: WorldView, self_state: WorldView.UnitSnapshot) -> Dictionary:
+	var reason_code := "no_slot"
+	var reason_text := "无飞弹栏位"
+	for slot in range(self_state.skills.size()):
+		var missile := self_state.skills[slot] as MissileSkill
+		if missile == null:
+			continue
+		var block_reason := _skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		if missile_enemy_ball_range <= 0.0:
+			reason_code = "enemy_disabled"
+			reason_text = "未启用敌方目标"
+			continue
+		var aim := _find_missile_enemy_aim(world, self_state.position, missile)
+		if not aim.has("direction"):
+			reason_code = String(aim.get("reason_code", "no_enemy_target"))
+			reason_text = String(aim.get("reason_text", "球附近没有可命中的敌方目标"))
+			continue
+		return {
+			"slot": slot,
+			"direction": aim["direction"],
+			"score": aim["score"],
+			"target_name": aim.get("target_name", ""),
+		}
+	return {"reason_code": reason_code, "reason_text": reason_text}
+
+
+## 写入飞弹意图，并按敌方难度参数给发射方向叠加确定性瞄准误差。
+func _emit_missile_intent(world: WorldView, option: Dictionary) -> void:
+	intent.skill_slot = int(option["slot"])
+	intent.skill_direction = _apply_aim_error(world, option["direction"], 1.0)
+
+
+## 求飞弹命中球的最早相遇点与方向；用固定点迭代预判球的减速与反弹，找不到返回空字典。
+func _find_missile_ball_aim(world: WorldView, origin: Vector2, missile: MissileSkill) -> Dictionary:
+	var speed := maxf(missile.projectile_speed, 0.001)
+	var max_distance := maxf(missile.max_distance, 0.0)
+	if max_distance <= 0.0:
+		return {}
+	var max_time := minf(world.prediction_horizon, max_distance / speed)
+	if max_time <= 0.0:
+		return {}
+	var velocity_scale := clampf(1.0 - prediction_error, 0.0, 1.0)
+	var time := clampf(origin.distance_to(world.ball_position) / speed, 0.0, max_time)
+	for _iteration in range(MISSILE_AIM_ITERATIONS):
+		var predicted := world.predict_ball_position(time, velocity_scale)
+		time = clampf(origin.distance_to(predicted) / speed, 0.0, max_time)
+	var hit_point := world.predict_ball_position(time, velocity_scale)
+	var distance := origin.distance_to(hit_point)
+	if distance > max_distance or distance <= 0.001:
+		return {}
+	if absf(distance - speed * time) > world.ball_radius + SkillMissile.RADIUS:
+		return {}
+	if not world.has_ball_line(origin, hit_point):
+		return {}
+	return {"position": hit_point, "direction": (hit_point - origin) / distance, "time": time}
+
+
+## 预判敌方移动并寻找线路可通、位于球附近的可命中目标；评分越高表示越接近球。
+## 失败时返回原因码与原因文本。
+func _find_missile_enemy_aim(world: WorldView, origin: Vector2, missile: MissileSkill) -> Dictionary:
+	var speed := maxf(missile.projectile_speed, 0.001)
+	var max_distance := maxf(missile.max_distance, 0.0)
+	var range_limit := maxf(missile_enemy_ball_range, 0.0)
+	if max_distance <= 0.0 or range_limit <= 0.0:
+		return {"reason_code": "enemy_disabled", "reason_text": "未启用敌方目标"}
+	var max_time := minf(world.prediction_horizon, max_distance / speed)
+	if max_time <= 0.0:
+		return {"reason_code": "no_enemy_target", "reason_text": "球附近没有敌方目标"}
+	var velocity_scale := clampf(1.0 - prediction_error, 0.0, 1.0)
+	var best := {}
+	var best_score := -INF
+	var reason_code := "no_enemy_target"
+	var reason_text := "球附近没有敌方目标"
+	for other in world.units:
+		if other.team == team or other.unit == unit:
+			continue
+		var ball_distance := other.position.distance_to(world.ball_position)
+		if ball_distance > range_limit:
+			continue
+		if other.invulnerable:
+			reason_code = "target_invulnerable"
+			reason_text = "目标处于跳跃空中"
+			continue
+		var target_velocity := other.velocity * velocity_scale
+		var time := clampf(origin.distance_to(other.position) / speed, 0.0, max_time)
+		for _iteration in range(MISSILE_AIM_ITERATIONS):
+			var predicted_target := other.position + target_velocity * time
+			time = clampf(origin.distance_to(predicted_target) / speed, 0.0, max_time)
+		var hit_point := other.position + target_velocity * time
+		var distance := origin.distance_to(hit_point)
+		if distance > max_distance or distance <= 0.001:
+			reason_code = "no_target_intercept"
+			reason_text = "无法预判敌方移动"
+			continue
+		if absf(distance - speed * time) > other.body_radius + SkillMissile.RADIUS:
+			reason_code = "no_target_intercept"
+			reason_text = "无法预判敌方移动"
+			continue
+		if not world.has_ball_line(origin, hit_point):
+			reason_code = "blocked"
+			reason_text = "线路被地形挡住"
+			continue
+		if _missile_path_blocked(world, origin, hit_point, other.unit, false):
+			reason_code = "blocked"
+			reason_text = "线路被其他角色或球挡住"
+			continue
+		var score := 1.0 - clampf(ball_distance / range_limit, 0.0, 1.0)
+		if score <= best_score:
+			continue
+		best = {
+			"direction": (hit_point - origin) / distance,
+			"score": score,
+			"target_name": other.unit.display_name if other.unit != null else "",
+		}
+		best_score = score
+	if not best.is_empty():
+		return best
+	return {"reason_code": reason_code, "reason_text": reason_text}
+
+
+## 飞弹从 from 到 to 的直线是否会被其他敌方角色或（未忽略时）球挡住。
+func _missile_path_blocked(world: WorldView, from: Vector2, to: Vector2, ignore_unit: Unit, ignore_ball: bool) -> bool:
+	for other in world.units:
+		if other.team == team or other.unit == unit or other.unit == ignore_unit:
+			continue
+		if _segment_hits_circle(from, to, other.position, other.body_radius + SkillMissile.RADIUS):
+			return true
+	if not ignore_ball and _segment_hits_circle(from, to, world.ball_position, world.ball_radius + SkillMissile.RADIUS):
+		return true
+	return false
+
+
+## 线段与圆是否相交；用于飞弹线路上的角色与球遮挡判断。
+func _segment_hits_circle(from: Vector2, to: Vector2, center: Vector2, radius: float) -> bool:
+	var segment := to - from
+	var length_sq := segment.length_squared()
+	if length_sq <= 0.000001:
+		return from.distance_to(center) <= radius
+	var t := clampf((center - from).dot(segment) / length_sq, 0.0, 1.0)
+	return (from + segment * t).distance_to(center) <= radius
+
+
+## 飞弹命中球后的球路评分：把命中点与飞弹方向当作一次远程击球，按基础路线评分比较。
+func _score_missile_ball_aim(world: WorldView, hit_point: Vector2, direction: Vector2) -> float:
+	var target := world.clamp_to_field(hit_point + direction * maxf(world.field_bounds.size.x, 1.0) * 0.5, EDGE_MARGIN)
+	return _score_ball_route(world, hit_point, target)
+
+
 ## 生成候选踢球目标并评分：射门、传球、边路空当与强突；守门员不选择射门候选。
 func _choose_kick_option(world: WorldView) -> Dictionary:
 	var options: Array[Dictionary] = []
@@ -604,22 +963,11 @@ func _can_kick_toward(world: WorldView, target: Vector2) -> bool:
 
 ## 候选方向评分：前进收益、远离本方球门、线路与落点周围对手密度，再按踢球类型加分。
 func _score_kick_option(world: WorldView, target: Vector2, kind: int) -> float:
-	var ball := world.ball_position
-	var field_width := maxf(world.field_bounds.size.x, 1.0)
-	var progress := clampf((target.x - ball.x) * _attack_sign() / field_width, -1.0, 1.0)
-	var own_goal_safety := clampf(target.distance_to(_own_goal_position(world)) / field_width, 0.0, 1.0)
-	var lane := _lane_clearance_ratio(world, ball, target)
-	var target_open := _point_clearance_ratio(world, target)
-	var lane_weight := 0.55
-	var open_weight := 0.4
-	if role == Role.GOALKEEPER:
-		lane_weight *= maxf(keeper_route_safety_weight, 0.0)
-		open_weight *= maxf(keeper_route_safety_weight, 0.0)
-	var score := progress * 1.0 + own_goal_safety * 0.4 + lane * lane_weight + target_open * open_weight
+	var score := _score_ball_route(world, world.ball_position, target)
 
 	match kind:
 		KickKind.SHOT:
-			var goal_distance := ball.distance_to(_attack_goal_position(world))
+			var goal_distance := world.ball_position.distance_to(_attack_goal_position(world))
 			var proximity := 1.0 - clampf(goal_distance / maxf(shot_range, 0.001), 0.0, 1.0)
 			score += 1.2 + proximity * maxf(shot_proximity_bonus, 0.0)
 		KickKind.PASS:
@@ -631,6 +979,22 @@ func _score_kick_option(world: WorldView, target: Vector2, kind: int) -> float:
 			# 强突仍受线路与落点安全度惩罚，只在没有更好角度时作为有风险的向前选择。
 			score += 0.15
 	return score
+
+
+## 从 from 把球送往 target 的基础路线评分：前进收益、远离本方球门、线路与落点周围对手密度。
+## 普通踢球与飞弹击球共用同一套权重，飞弹不叠加踢球类型加成。
+func _score_ball_route(world: WorldView, from: Vector2, target: Vector2) -> float:
+	var field_width := maxf(world.field_bounds.size.x, 1.0)
+	var progress := clampf((target.x - from.x) * _attack_sign() / field_width, -1.0, 1.0)
+	var own_goal_safety := clampf(target.distance_to(_own_goal_position(world)) / field_width, 0.0, 1.0)
+	var lane := _lane_clearance_ratio(world, from, target)
+	var target_open := _point_clearance_ratio(world, target)
+	var lane_weight := 0.55
+	var open_weight := 0.4
+	if role == Role.GOALKEEPER:
+		lane_weight *= maxf(keeper_route_safety_weight, 0.0)
+		open_weight *= maxf(keeper_route_safety_weight, 0.0)
+	return progress + own_goal_safety * 0.4 + lane * lane_weight + target_open * open_weight
 
 
 ## 边路空当目标：前后两档、上下两侧；供没有合适传球时推进或解围。
@@ -696,14 +1060,18 @@ func _fallback_space_target(world: WorldView) -> Vector2:
 
 ## 判断从球出发、朝目标延伸的射线是否会穿过指定球门开口。
 func _aims_at_goal(world: WorldView, target: Vector2, goal_position: Vector2) -> bool:
-	var direction := target - world.ball_position
+	return _direction_aims_at_goal(world.ball_position, target - world.ball_position, goal_position)
+
+
+## 判断从 origin 沿 direction 的射线是否会穿过指定球门开口。
+func _direction_aims_at_goal(origin: Vector2, direction: Vector2, goal_position: Vector2) -> bool:
 	if absf(direction.x) <= 0.001:
 		return false
-	var scale := (goal_position.x - world.ball_position.x) / direction.x
+	var scale := (goal_position.x - origin.x) / direction.x
 	if scale <= 0.0:
 		return false
 	var mouth_half_height := MapPreset.CELL_SIZE * MapPreset.GOAL_OPENING_CELLS * 0.5
-	var y_at_goal := world.ball_position.y + direction.y * scale
+	var y_at_goal := origin.y + direction.y * scale
 	return absf(y_at_goal) <= mouth_half_height
 
 

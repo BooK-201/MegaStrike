@@ -64,7 +64,7 @@ var terrain_map: TerrainMap
 @export var attack_range_scale: float = 1.6
 
 ## 击打冷却，单位：秒。
-@export var strike_cooldown: float = 0.7
+@export var strike_cooldown: float = 0.6
 
 ## 攻击力等于基准值时的击球初速；实际初速 = base_kick_speed × attack_power / base_attack_power。
 @export var base_kick_speed: float = 200.0

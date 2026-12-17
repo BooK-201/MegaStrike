@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TeamTable" format=3]
+
+[ext_resource type="Script" path="res://scripts/match/team_table.gd" id="1_table"]
+[ext_resource type="Resource" path="res://scenes/match/teams/team_iron_wall.tres" id="2_iron_wall"]
+[ext_resource type="Resource" path="res://scenes/match/teams/team_gale.tres" id="3_gale"]
+[ext_resource type="Resource" path="res://scenes/match/teams/team_blaze.tres" id="4_blaze"]
+[ext_resource type="Resource" path="res://scenes/match/teams/team_allround.tres" id="5_allround"]
+
+[resource]
+script = ExtResource("1_table")
+teams = Array[ExtResource("2_iron_wall")]([ExtResource("2_iron_wall"), ExtResource("3_gale"), ExtResource("4_blaze"), ExtResource("5_allround")])

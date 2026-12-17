@@ -19,6 +19,9 @@ const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_ta
 ## 地图预设表；每场准备前按 Run 种子随机选一张。
 const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
 
+## 预设队伍表；每场准备前按 Run 种子随机选一支作为对手。
+const TEAM_TABLE: TeamTable = preload("res://scenes/match/team_table.tres")
+
 ## 由本流程在运行时实例化的框架外壳。
 var _main
 
@@ -33,6 +36,9 @@ var _run: RunState
 
 ## 当前场地图；每次进入准备阶段重新随机选定。
 var _current_map: MapPreset
+
+## 当前场对手队伍；每次进入准备阶段重新随机选定。
+var _current_enemy_team: TeamPreset
 
 
 func _ready() -> void:
@@ -52,10 +58,12 @@ func _show_character_select() -> void:
 
 func _show_match_prepare() -> void:
 	_current_map = _roll_next_match_map()
+	_current_enemy_team = _roll_next_opponent_team()
 	_show_screen(MATCH_PREPARE_SCENE, _start_match)
 	if _run != null:
 		var map_name := _current_map.display_name if _current_map != null else "—"
-		_screen.call("show_run", _run, map_name)
+		var enemy_text := _describe_opponent_team(_current_enemy_team)
+		_screen.call("show_run", _run, map_name, enemy_text)
 
 
 ## 用 Run 的独立地图随机流抽取下一场地图；不消耗队伍生成流。
@@ -67,6 +75,29 @@ func _roll_next_match_map() -> MapPreset:
 	if index < 0 or index >= MAP_TABLE.maps.size():
 		return null
 	return MAP_TABLE.maps[index]
+
+
+## 用 Run 的独立对手队伍随机流抽取下一场对手；不消耗地图或队伍生成流。
+func _roll_next_opponent_team() -> TeamPreset:
+	if _run == null or TEAM_TABLE == null or TEAM_TABLE.teams.is_empty():
+		push_error("无法选择对手队伍：Run 未创建或队伍表为空。")
+		return null
+	var index := _run.roll_next_opponent_index(TEAM_TABLE.teams.size())
+	if index < 0 or index >= TEAM_TABLE.teams.size():
+		return null
+	return TEAM_TABLE.teams[index]
+
+
+## 准备界面显示的对手摘要：队伍名 + 按槽位顺序的成员角色名。
+func _describe_opponent_team(team: TeamPreset) -> String:
+	if team == null:
+		return "—"
+
+	var names := PackedStringArray()
+	for character_id in team.character_ids:
+		var template := CHARACTER_TABLE.get_by_id(character_id)
+		names.append(template.name if template != null else String(character_id))
+	return "%s（%s）" % [team.display_name, "、".join(names)]
 
 
 func _show_match_result() -> void:
@@ -89,6 +120,7 @@ func _start_match() -> void:
 	# 挂载前把本轮 Run 与当前场地图交给球场，让重生点与地形按配置生成。
 	_pitch.configure_run(_run)
 	_pitch.configure_map(_current_map)
+	_pitch.configure_opponent_team(_current_enemy_team)
 	_main.mount_world(_pitch)
 	_pitch.connect("match_finished", _on_match_finished)
 

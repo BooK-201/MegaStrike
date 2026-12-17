@@ -1,8 +1,8 @@
 # match — 比赛（草案 v0.1-draft）
 
-> **状态**：设计态为主。已实现部分见 3.1.1～3.9、3.10、7.11、7.12 与 9.1（基础球场、球与重生点、双方重生点生成、球员模板与生命值、玩家、技能（飞弹、重拳、加速、跳跃、屏障）、球门、计分板与左侧成员列表、开球回位与倒计时、进球演出与镜头反馈、基础 AI、敌方难度参数、地图预设与地形、AI 地形寻路、先到 3 分结束、角色模板库）；完整比赛状态、AI 战术接入、难度曲线与结算仍未实现。
+> **状态**：设计态为主。已实现部分见 3.1.1～3.9、3.10、7.11、7.12、7.13、7.14、7.15、7.16 与 9.1（基础球场、球与重生点、双方重生点生成、球员模板与生命值、玩家、技能（飞弹、重拳、加速、跳跃、屏障）、球门、计分板与左侧成员列表、开球回位与倒计时、进球演出与镜头反馈、基础 AI、AI 技能接口 S0、AI 飞弹 S1、AI 技能决策日志、AI 观察场（作者工具）、敌方难度参数、地图预设与地形、AI 地形寻路、先到 3 分结束、角色模板库、预设队伍表）；完整比赛状态、AI 战术接入、难度曲线与结算仍未实现。
 > **效力**：本文是草案；机制以 [docs/design_decisions.md](design_decisions.md) 的 `CONFIRMED` 决策为准，冲突时正式版优先。
-> 本文描述比赛行为、物理与 AI 规则；3.1.1～3.9、3.10、7.11、7.12 与 9.1 之外仍是设计态，实现需用户明确授权。
+> 本文描述比赛行为、物理与 AI 规则；3.1.1～3.9、3.10、7.11、7.12、7.13、7.14、7.15、7.16 与 9.1 之外仍是设计态，实现需用户明确授权。
 > 上位文档：[docs/game_framework.md](game_framework.md)；数据接口见 [docs/run.md](run.md)。
 
 ## 目录
@@ -101,7 +101,7 @@
 ### 3.3 生成
 
 - 球员数量、角色、属性来自 `run` 与比赛配置。
-- 客队当前从角色模板表随机生成（见 3.3.2）；难度系数与“按 Run 种子派生”仍是提案。
+- 客队当前按本场抽中的预设队伍生成（见 3.3.2、3.3.3）；AI 难度系数与难度曲线仍是提案。
 - 开球前所有实体回到合法站位；不能在上一次进球的位置继续。
 - 缺少球员时按规则补默认球员或阻止开赛；不能生成空引用。
 
@@ -126,13 +126,22 @@
 - 我方在左半场，己方球门为左门；敌方在右半场。
 - 玩家本人：`OwnGoalSpawn` 生成 `player.tscn`，数值取自 `run.roster[0]`（准备阶段生成的玩家个体）。
 - 队友：上/下前场重生点按顺序生成 `run.roster[1..]`，使用 `unit.tscn`；人数与角色由准备阶段决定，最多两名。
-- 敌方：3 个重生点各从 `Pitch.enemy_table`（指向 `character_table.tres`）随机抽 1 行生成 `unit.tscn`，数值拷自模板；随机走全局随机，不消耗种子流（D-020、D-021）。
+- 敌方：3 个重生点按本场预设队伍（`Pitch.configure_opponent_team` 传入）的 `character_ids` 顺序各生成 1 名 `unit.tscn`，数值拷自 `Pitch.enemy_table` 查到的角色模板（D-053）。未传入预设队伍（直接打开球场调试）时，退回从 `enemy_table` 逐个随机抽 1 行，随机走全局随机（D-020、D-021）。
 - 生成顺序：先写 `@export` 数值再 `add_child`，保证 `_ready()` 同步攻击范围时读到模板值（同 3.3.1）。
 - 颜色：我方沿用场景颜色（玩家绿色、队友默认蓝）；敌方用 `Pitch.enemy_color` 占位色区分，身体与头顶血条一起改色。
 - 显示名：`Unit.display_name` 在生成时写入（我方取个体快照，敌方取角色模板），供左侧成员列表使用。
-- 数据入口：`Pitch.configure_run(run)` 由 `flow` 在挂载前调用；未调用时按调试模式只生成玩家本人，敌方仍按 `enemy_table` 生成，供直接打开球场测试。
+- 数据入口：`Pitch.configure_run(run)`、`configure_map(map_preset)`、`configure_opponent_team(team)` 由 `flow` 在挂载前调用；未调用时按调试模式只生成玩家本人，敌方仍按 `enemy_table` 逐个随机生成，供直接打开球场测试。
 - 进球演出与开球时所有单位回到各自重生点，见 3.8、3.9。
 - AI 已接入（见 7.11）；当前仍缺：难度系数、双方人数配置与战术接入。
+
+### 3.3.3 预设队伍（已实现）
+
+- 预设队伍 `TeamPreset`（`scripts/match/team_preset.gd`）：`id`、`display_name`、`character_ids`（`Array[StringName]`，按敌方重生点槽位顺序：第 1 个给门将，其余给前场）；只记录角色 id，不复制数值。
+- 预设队伍表 `TeamTable`（`scripts/match/team_table.gd`）：`teams`（`Array[TeamPreset]`）；共享 `scenes/match/team_table.tres`，每支队伍是 `scenes/match/teams/` 下的独立 `.tres`（铁壁队、疾风队、烈焰队、全能队）。
+- 选择：每场进入准备阶段前，`flow` 用 `RunState.roll_next_opponent_index()` 的独立对手随机流抽取一支；同一 Run 种子与比赛顺序可复现（D-053）。
+- 生成：`Pitch._spawn_enemies()` 按 `character_ids` 顺序用 `enemy_table.get_by_id()` 解析角色模板，逐个槽位生成；缺失角色或槽位不足时报错并跳过该槽位，不回退随机。
+- 准备显示：`match_prepare` 的 `%EnemyLabel` 由 `flow` 传入“队伍名（成员角色名）”。
+- 调试回退：未传入预设队伍时（直接打开 `pitch.tscn`），仍按角色模板表逐个随机生成。
 
 ### 3.4 球与球重生点（已实现）
 
@@ -236,7 +245,7 @@
 - 重置范围：开球/进球时飞弹与屏障被清理，重拳前摇、击退与跳跃状态被取消，加速效果结束并按规则开始冷却；技能冷却不被清空，新一场比赛生成新单位时从零开始。击打冷却仍按原规则在重新开球时清空。
 - 玩家输入：鼠标右键为第一技能（`player_skill_1`，当前 Alex 为飞弹），Shift 为第二技能（`player_skill_2`，当前 Alex 为重拳）；与击打一样，技能释放方向取玩家指向鼠标的方向。
 - 调试切换：按 O 打开调试显示后，Alt+鼠标滚轮只循环第一技能栏（右键），顺序按技能表（飞弹→重拳→加速→跳跃→屏障），滚轮下为后、上为前；切换后新技能立即就绪，该栏位旧冷却清零，加速、跳跃、重拳前摇以及该栏位已放出的飞弹/屏障被取消；第二栏位不变。关闭调试显示后滚轮不生效。调试文本显示玩家两个栏位的当前技能。
-- AI：当前不读取或释放技能。
+- AI：已接入飞弹（S1，见 7.14），其余技能仍不释放；S0 已接通技能意图、只读快照与统一施加链路（`AiIntent` 技能栏位/方向、`WorldView` 技能栏位与行动锁定快照、`Pitch` 经 `Unit.try_use_skill()` 施加），调试显示列出各 AI 技能栏位的就绪/不可用原因；详见 7.13、7.14。
 - 表现：飞弹、屏障与重拳范围使用纯色占位图形；玩家技能图标与冷却数字见 3.7.1；其他技能当前没有额外的视觉反馈。
 
 技能可调参数（均在对应技能资源上，不在文档记录取值）：
@@ -537,9 +546,9 @@
 - 门将出球线路：门将的空当候选除了向前通道，还包含与球同深的上下侧向、向前斜向、深斜向和回撤斜向出口；评分时线路与落点安全度权重按 `ai_keeper_route_safety_weight` 放大，因此前方线路被挡住或对手贴近时，会优先选择上下或斜向的安全出球方向，而不是继续直向前。门将仍不选择射门候选、不直指本方球门，传球候选与线路过滤共用同一套规则。
 - 避让：单位之间按 `ai_separation_distance` 做软避让；移动目标被约束在 `field_bounds` 内。
 - 接口：`Unit.try_strike(direction, power_scale)` 可指定击打方向（零向量沿用默认）与击球力量倍率（默认不改变玩家手感）；`Unit.struck(striker, hit_ball)` 供 `Pitch` 记录球事件；`WorldView` 提供 `ball_event_id`、`ball_path_stability`；新增 `has_ball_in_attack_range()`、`get_attack_radius()`；`Ball.get_radius()`。
-- 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示玩家当前两个技能，以及每个 AI 的职责、状态、主追球者标记与目标点；状态包含追球/前插/抢二点/回收/守位/出击/接球/退防/反应中/冷却/等球/等击球点以及踢球决策类型（射门/传球/强突/解围/推进），出脚时附带触球质量百分比；默认关闭，运行中按 O 键切换（`Pitch._unhandled_input()`，不新增输入映射）。调试显示开启时 Alt+滚轮循环切换玩家第一技能栏，规则见 3.5.2；见 `Pitch._setup_ai_debug()`。
+- 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示玩家当前两个技能，以及每个 AI 的职责、状态、主追球者标记、目标点与技能栏位可用性；状态包含追球/前插/抢二点/回收/守位/出击/接球/退防/反应中/冷却/等球/等击球点以及踢球决策类型（射门/传球/强突/解围/推进），出脚时附带触球质量百分比；装备飞弹的 AI 行下方显示当前技能判断（未发原因或已发评分），并在技能栏位文本中保留最近一次技能决策；默认关闭，运行中按 O 键切换（`Pitch._unhandled_input()`，不新增输入映射）。调试显示开启时 Alt+滚轮循环切换玩家第一技能栏，规则见 3.5.2；见 `Pitch._setup_ai_debug()`。
 - 难度与调参（P3，仅敌方）：`Pitch.ai_enemy_reaction_time` 控制敌方 AI 决策刷新间隔，间隔内沿用已有移动/击打意图；`ai_enemy_prediction_error` 按比例低估球速；`ai_enemy_aim_error_radians` 给射击方向叠加随时间确定性摆动的误差；`ai_enemy_stat_scale` 在生成敌方时缩放移动速度与攻击力。默认中性，不改变基础行为；不使用随机数，相同参数下可复现；我方 AI 队友不随这组参数变弱。
-- 可调参数（挂在 `Pitch`）：`ai_enabled`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_keeper_depth_ratio`、`ai_keeper_threat_depth_scale`、`ai_keeper_target_hold_time`、`ai_keeper_challenge_range`、`ai_keeper_challenge_depth`、`ai_keeper_route_safety_weight`、`ai_support_advance`、`ai_support_depth_fraction`、`ai_support_width_fraction`、`ai_support_cover_fraction`、`ai_support_rebound_depth_fraction`、`ai_support_hold_time`、`ai_shot_range`、`ai_shot_proximity_bonus`、`ai_pass_range`、`ai_kick_lane_clearance`、`ai_contact_min_time`、`ai_contact_max_time`、`ai_contact_core_ratio`、`ai_contact_stability_threshold`、`ai_contact_quality_error_radians`、`ai_contact_quality_power_min`、`ai_ball_speed_reference`、`ai_reaction_time`、`ai_reaction_spread`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`、`ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`。
+- 可调参数（挂在 `Pitch`）：`ai_enabled`、`ai_control_player`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_keeper_depth_ratio`、`ai_keeper_threat_depth_scale`、`ai_keeper_target_hold_time`、`ai_keeper_challenge_range`、`ai_keeper_challenge_depth`、`ai_keeper_route_safety_weight`、`ai_support_advance`、`ai_support_depth_fraction`、`ai_support_width_fraction`、`ai_support_cover_fraction`、`ai_support_rebound_depth_fraction`、`ai_support_hold_time`、`ai_shot_range`、`ai_shot_proximity_bonus`、`ai_missile_min_ball_score`、`ai_missile_enemy_ball_range`、`ai_pass_range`、`ai_kick_lane_clearance`、`ai_contact_min_time`、`ai_contact_max_time`、`ai_contact_core_ratio`、`ai_contact_stability_threshold`、`ai_contact_quality_error_radians`、`ai_contact_quality_power_min`、`ai_ball_speed_reference`、`ai_reaction_time`、`ai_reaction_spread`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`、`ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`。
 - 当前限制：P4 战术接入、难度曲线（与 Run 场次挂钩）与自动对战评估未实现；球路预测按网格近似内部墙/屏障反弹，忽略球门开口与击破；实际手感需试玩调参。
 
 ### 7.12 地形下的移动与踢球（已实现，基础版）
@@ -551,6 +560,46 @@
 - **拦截预测**：`WorldView.find_intercept_position()` 在矩形边界反弹之外，按格近似处理内部墙/屏障反弹，斜面墙按三角形边的法线反弹；仍忽略球门击破与球门开口，也不按球的真实半径做精确碰撞。
 - **查询成本**：当前每次 AI 决策按需计算格线检查与 A*，未做路径缓存；当前地图规模较小，先采用简单实现，后续有需要再优化。
 - **当前限制**：准备阶段只显示地图名称；预设不能改变球门/重生点；当前地形只提供阻挡，没有泥地、冰面等速度或代价修正；AI 尚不做利用地形的战术规划；斜面寻路按细分网格子格中心近似，不等同于精确的单位碰撞通行性。
+
+### 7.13 AI 技能接口（S0，已实现）
+
+- 定位：这是“AI 使用技能”的接口与观测切片，只打通意图、快照与施加链路；S0 本身不含技能策略，AI 仍不释放技能。飞弹策略由 7.14（S1）接入，其余技能仍不释放（D-051、D-052）。
+- 意图：`AiIntent` 新增 `skill_slot`（技能栏位，-1 表示不使用）与 `skill_direction`（零向量沿用 `Unit` 默认朝向），随 `reset()` 清空。
+- 快照：`WorldView.UnitSnapshot` 新增 `skill_ids`、`skill_names`、`skill_cooldown_left`、`skill_active`（与 `Unit` 技能栏位同索引）及 `action_locked`、`invulnerable`；由 `Pitch._build_world_view()` 从 `Unit` 的公开只读接口填充，AI 不直接访问节点内部状态。
+- 施加：`Pitch._apply_ai_intents()` 在移动与击打之后读取技能意图，调用 `Unit.try_use_skill(slot, direction)`；与击打相同，无论成功与否本帧只尝试一次并清空技能意图。冷却、行动锁定、冻结与重置规则仍由 `Unit` 与现有生命周期统一处理。
+- 调试：`AiController` 以快照的栏位数据计算每个已装备技能的可用性，`debug_skill_state` 列出“就绪”或不可用原因（跳跃中、行动锁定、生效中、冷却秒数）；`Pitch` 的 AI 调试行在职责、状态、目标点后追加该文本，空栏位不显示，两个栏位都为空时显示“无技能”。
+- 当前限制：S0 本身没有技能价值评分、目标与方向选择、地形/线路检查、队伍技能机会分配、敌方难度参数接入与反应延迟约束；飞弹的评分、目标与线路/预测已由 7.14 接入，其余技能与策略尚未确认。
+
+### 7.14 AI 飞弹（S1，已实现）
+
+- 定位：在 7.13 接口上接入第一个会实际释放的技能——飞弹；其他技能仍不释放。AI 与玩家共用 `Unit.try_use_skill()`，不改动技能资源数值与判定（D-052）。
+- 接口：`WorldView.UnitSnapshot` 新增 `velocity`、`body_radius`、`skills`（与栏位同索引的只读技能定义引用）；`WorldView.predict_ball_position(time, velocity_scale)` 返回球经过指定时间后的预测位置，与既有拦截预测共用球路模拟。
+- 触发前提：AI 处于可决策阶段且不在个人反应时间内；本机当前没有可击打的球，且本队没有其他单位（含玩家）在击球范围内；飞弹栏位通过 7.13 的硬门槛。
+- 目标顺序：先评估“命中球”的球路价值，没有达到阈值的球路时再评估“命中贴近球的敌方角色”；本帧已产生普通击打意图时不评估飞弹，每帧最多写入一个技能意图。
+- 球路评估：在 `ai_prediction_horizon` 与飞弹最大射程内，用球的位置预测做固定点迭代求最早相遇点，飞弹从施放者直线飞向该点；命中后球沿该方向按技能资源的击飞速度移动。评分把“命中点 → 飞弹方向”视为一次远程击球，复用普通踢球的基础路线评分（前进收益、远离本方球门、线路与落点安全度）；守门员沿用出球安全权重。评分低于 `ai_missile_min_ball_score`、方向直指本方球门、线路上被地形或敌方角色遮挡、或预测无法收敛时不发。
+- 敌方目标评估：仅考虑与球距离不超过 `ai_missile_enemy_ball_range` 的敌方角色；按目标当前速度预判移动并求提前量，跳跃空中目标不考虑；线路上被其他敌方角色或球遮挡时不发；多个候选中取离球最近者。
+- 预测与难度：球路与目标预判复用现有 AI 预测模型；敌方难度参数 `ai_enemy_prediction_error` 用于缩放球速与目标速度的预判，`ai_enemy_aim_error_radians` 叠加在发射方向上；个人反应延迟与队伍决策间隔与现有踢球决策共用，不使用随机数。
+- 调试：AI 调试行在技能栏位可用性之后保留最近一次技能决策 `飞弹·球(评分)` 或 `飞弹·敌(评分)`，重新开球时清空；7.13 的技能栏位可用性文本继续显示就绪/冷却/行动锁定。
+- 当前限制：仅飞弹；重拳、加速、跳跃、屏障仍不释放；未实现队伍级技能机会分配、冷却保留策略与技能决策的独立难度参数；球路、反弹与移动目标的预测仍是近似模型，实际命中受物理碰撞与对手移动影响。
+- 观测：每个飞弹 AI 的当前技能判断与最近决策事件记录在 7.15，作者观察场见 7.16。
+
+### 7.15 AI 技能决策日志（已实现）
+
+- 定位：补齐“AI 为什么用或不用技能”的观测，不改飞弹策略与数值（D-054）。只对装备了飞弹栏位的 AI 产生技能决策记录；未装备技能的 AI 不写判断与事件。
+- 当前判断：`AiController.debug_skill_decision` 在每次决策时刷新。已发时显示 `已发:球(评分)` 或 `已发:敌·名字(评分)`；未发时显示 `未发(原因)`，例如球在攻击范围、队友在击球范围、反应中、冷却/行动锁定等栏位不可用、无法预判球路或敌方移动、线路被敌方角色/地形/球挡住、回球方向指向本方球门、球路评分低于阈值、未启用敌方目标、球附近没有敌方目标、目标处于跳跃空中。
+- 事件：AI 成功发射或“未发原因分类”变化时追加一条事件；相同原因逐帧不重复记录。事件包含 AI 活动时间、单位名、队伍、职责、技能名、是否发射、目标、球路评分、阈值、原因码与原因文本。`Pitch._collect_ai_skill_events()` 每帧收集各控制器的事件，内存中最多保留 `AI_SKILL_EVENT_LIMIT` 条；`Pitch.get_ai_skill_events()` 返回副本。重新开球时清空控制器的待发事件与上次原因键，但保留 Pitch 已收集的历史；重开观察场时随新 Pitch 一起清空。
+- 接入：`Pitch.get_ai_skill_observation_lines()` 返回带技能栏位的 AI 的状态、目标、技能栏位可用性、上次技能与当前判断，供观察场面板读取；`ai_debug_enabled` 的调试文本也会在对应 AI 行下方追加“判断 …”。
+- 限制：日志只在内存，不导出、不做统计；时间戳为 AI 活动时间（不含倒计时、慢动作与暂停）；只记录飞弹决策；原因分类不变而具体评分变化时，日志不追加新事件，实时判断仍显示最新评分。
+
+### 7.16 AI 观察场（作者工具，已实现）
+
+- 定位：`scenes/match/ai_observation.tscn`（`scripts/match/ai_observation.gd`）是独立运行的作者工具，用于稳定观察 AI 技能决策；不参与 `flow`、`run` 或结算，不改正式 HUD、输入映射与数值（D-054、D-055）。
+- 配置：标准球场固定；我方与对手各 3 个槽位（门将/玩家位、前锋1、前锋2）都可从角色模板表换人，允许重复角色；对手还可用下拉套用预设队伍，手动改任一对手槽位后回到“自定义”。点“阵容配置”打开浮层，选择后“应用并重开”按新阵容重建；打开浮层时自动暂停，关闭或应用后还原此前暂停状态。
+- 规则复用：直接实例化同一个 `pitch.tscn` 与 `AiController`，比赛、技能、AI 规则与正式比赛一致；观察场只替换输入来源与界面。观察场不使用 RunState，而是用内存中的 `TeamPreset` 配置双方：我方经 `Pitch.configure_observation_own_team(team)` 按槽位生成，对手经 `Pitch.configure_opponent_team(team)` 生成；不写回正式数据。重开时移除旧 Pitch 并创建新 Pitch，保留当前阵容、暂停状态与速度。
+- 全 AI 接入：`Pitch.ai_control_player`（默认关闭）开启后玩家单位不读取键鼠输入并挂 AI 控制器；`Player.input_enabled`（默认开启）控制玩家单位是否读取键鼠输入。正式流程保持默认值。
+- 控制：右上角按钮暂停/继续、单步、速度循环与重开，不使用新增输入映射。暂停使用场景树暂停，观察界面与按钮在暂停时仍处理；单步在暂停时只推进一步物理帧；速度通过 `Pitch.set_observation_time_scale()` 设置并与进球慢动作相乘；重开保留当前暂停状态与速度选择。
+- 面板：右侧显示带技能 AI 的实时判断（状态、目标、技能栏位、上次技能、当前判断）；底部显示最近若干条技能决策事件（时间、队伍/职责、单位、技能、结果或原因），标题栏带“阵容配置”按钮。对局先到目标分数结束后冻结并提示重开，不自动开始下一场。
+- 限制：地图仍固定为标准球场，暂不提供地图选择界面；不做自动批量对战、统计、录像或日志导出；headless 只能验证加载与无脚本错误，面板排版与按钮操作仍需窗口运行确认。
 
 ## 8. 得分与重置
 

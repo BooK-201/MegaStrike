@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="TeamPreset" format=3]
+
+[ext_resource type="Script" path="res://scripts/match/team_preset.gd" id="1_preset"]
+
+[resource]
+script = ExtResource("1_preset")
+id = &"blaze"
+display_name = "烈焰队"
+character_ids = Array[StringName]([&"ben", &"frank", &"jack"])

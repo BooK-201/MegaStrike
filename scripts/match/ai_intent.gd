@@ -16,6 +16,12 @@ var strike_direction := Vector2.ZERO
 ## 击球力量倍率；1 表示按攻击力正常出球，AI 触球质量差时会降低。
 var power_scale := 1.0
 
+## 本帧要释放的技能栏位（从 0 起）；-1 表示不使用技能，由 AI 策略按需写入。
+var skill_slot := -1
+
+## 技能释放方向；零向量时使用 Unit 的默认方向。
+var skill_direction := Vector2.ZERO
+
 
 ## 清空意图，准备接收下一帧决策。
 func reset() -> void:
@@ -23,3 +29,5 @@ func reset() -> void:
 	strike = false
 	strike_direction = Vector2.ZERO
 	power_scale = 1.0
+	skill_slot = -1
+	skill_direction = Vector2.ZERO

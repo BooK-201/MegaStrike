@@ -11,10 +11,27 @@ class UnitSnapshot extends RefCounted:
 	var team: int
 	var role: int
 	var position: Vector2
+	## 单位当前速度；用于预判移动目标的落点。
+	var velocity: Vector2
 	var move_speed: float
+	## 碰撞体半径；用于判断飞弹线路是否被角色挡住。
+	var body_radius: float
 	var attack_radius: float
 	var strike_ready: bool
 	var ball_in_range: bool
+
+	## 技能栏位快照：每个栏位一项，索引与 Unit 的技能栏位一致；空栏位的 id 为空字符串。
+	var skill_ids: Array[StringName] = []
+	var skill_names: Array[String] = []
+	var skill_cooldown_left: Array[float] = []
+	var skill_active: Array[bool] = []
+	## 技能定义引用（与栏位同索引，空栏位为 null）；只读共享资源，供 AI 读取技能参数。
+	var skills: Array[Skill] = []
+
+	## 当前是否因前摇、击退或跳跃而无法行动；跳跃空中同时为 true。
+	var action_locked: bool = false
+	## 当前是否为跳跃空中免伤状态。
+	var invulnerable: bool = false
 
 var ball_position := Vector2.ZERO
 var ball_velocity := Vector2.ZERO
@@ -124,45 +141,9 @@ func find_intercept_position(unit_position: Vector2, move_speed: float, reach: f
 	while elapsed < prediction_horizon and prediction_step > 0.0:
 		var step := minf(prediction_step, prediction_horizon - elapsed)
 		elapsed += step
-
-		var speed := maxf(velocity.length() - ball_deceleration * step, 0.0)
-		if speed <= 0.0:
-			velocity = Vector2.ZERO
-		else:
-			velocity = velocity.normalized() * speed
-			var previous_position := position
-			position += velocity * step
-
-			if bounds.size.x > 0.0 and bounds.size.y > 0.0:
-				if position.x < bounds.position.x:
-					position.x = bounds.position.x * 2.0 - position.x
-					velocity.x = absf(velocity.x)
-				elif position.x > bounds.end.x:
-					position.x = bounds.end.x * 2.0 - position.x
-					velocity.x = -absf(velocity.x)
-
-				if position.y < bounds.position.y:
-					position.y = bounds.position.y * 2.0 - position.y
-					velocity.y = absf(velocity.y)
-				elif position.y > bounds.end.y:
-					position.y = bounds.end.y * 2.0 - position.y
-					velocity.y = -absf(velocity.y)
-
-			if terrain != null:
-				var slope_hit := terrain.find_slope_collision(previous_position, position)
-				if not slope_hit.is_empty():
-					var slope_normal: Vector2 = slope_hit["normal"]
-					velocity = velocity.bounce(slope_normal)
-					position = previous_position
-				else:
-					var from_cell := terrain.world_to_cell(previous_position)
-					var to_cell := terrain.world_to_cell(position)
-					if to_cell != from_cell and terrain.is_ball_blocked_cell(to_cell):
-						if absf(velocity.x) >= absf(velocity.y):
-							velocity.x = -velocity.x
-						else:
-							velocity.y = -velocity.y
-						position = previous_position
+		var state := _advance_ball(position, velocity, step, bounds)
+		position = state["position"]
+		velocity = state["velocity"]
 
 		if position.distance_to(unit_position) <= reach + move_speed * elapsed:
 			return position
@@ -170,3 +151,67 @@ func find_intercept_position(unit_position: Vector2, move_speed: float, reach: f
 			break
 
 	return position
+
+
+## 估算球在当前速度与固定减速下经过 time 秒后的位置；反弹与地形近似与 find_intercept_position 相同。
+## 只用于 AI 预测，实际运动仍由物理决定；time 应限制在 prediction_horizon 内。
+func predict_ball_position(time: float, velocity_scale: float = 1.0) -> Vector2:
+	var position := ball_position
+	var velocity := ball_velocity * velocity_scale
+	var bounds := field_bounds.grow(-ball_radius)
+	var remaining := maxf(time, 0.0)
+
+	while remaining > 0.0 and prediction_step > 0.0:
+		var step := minf(prediction_step, remaining)
+		remaining -= step
+		var state := _advance_ball(position, velocity, step, bounds)
+		position = state["position"]
+		velocity = state["velocity"]
+		if velocity.is_zero_approx():
+			break
+
+	return position
+
+
+## 推进一段球路模拟并返回新的位置与速度；供单位拦截预测与飞弹球路预测共用。
+func _advance_ball(position: Vector2, velocity: Vector2, step: float, bounds: Rect2) -> Dictionary:
+	var speed := maxf(velocity.length() - ball_deceleration * step, 0.0)
+	if speed <= 0.0:
+		velocity = Vector2.ZERO
+	else:
+		velocity = velocity.normalized() * speed
+		var previous_position := position
+		position += velocity * step
+
+		if bounds.size.x > 0.0 and bounds.size.y > 0.0:
+			if position.x < bounds.position.x:
+				position.x = bounds.position.x * 2.0 - position.x
+				velocity.x = absf(velocity.x)
+			elif position.x > bounds.end.x:
+				position.x = bounds.end.x * 2.0 - position.x
+				velocity.x = -absf(velocity.x)
+
+			if position.y < bounds.position.y:
+				position.y = bounds.position.y * 2.0 - position.y
+				velocity.y = absf(velocity.y)
+			elif position.y > bounds.end.y:
+				position.y = bounds.end.y * 2.0 - position.y
+				velocity.y = -absf(velocity.y)
+
+		if terrain != null:
+			var slope_hit := terrain.find_slope_collision(previous_position, position)
+			if not slope_hit.is_empty():
+				var slope_normal: Vector2 = slope_hit["normal"]
+				velocity = velocity.bounce(slope_normal)
+				position = previous_position
+			else:
+				var from_cell := terrain.world_to_cell(previous_position)
+				var to_cell := terrain.world_to_cell(position)
+				if to_cell != from_cell and terrain.is_ball_blocked_cell(to_cell):
+					if absf(velocity.x) >= absf(velocity.y):
+						velocity.x = -velocity.x
+					else:
+						velocity.y = -velocity.y
+					position = previous_position
+
+	return {"position": position, "velocity": velocity}

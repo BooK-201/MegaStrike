@@ -1,29 +1,28 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene format=3 uid="uid://cinak7dsu42nq"]
 
-[ext_resource type="Script" path="res://scripts/match/unit.gd" id="1_unit"]
+[ext_resource type="Script" uid="uid://c0d70fjq44ykn" path="res://scripts/match/unit.gd" id="1_unit"]
 [ext_resource type="PackedScene" path="res://scenes/match/unit_visual.tscn" id="2_visual"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_body"]
-radius = 10.0
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_attack"]
 radius = 12.5
 
-[node name="Unit" type="CharacterBody2D"]
+[node name="Unit" type="CharacterBody2D" unique_id=2130610096]
 collision_layer = 4
-collision_mask = 1
 motion_mode = 1
 script = ExtResource("1_unit")
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1707387372]
 shape = SubResource("CircleShape2D_body")
 
-[node name="Visual" parent="." instance=ExtResource("2_visual")]
+[node name="Visual" parent="." unique_id=131279358 instance=ExtResource("2_visual")]
+polygon = PackedVector2Array(10, 0, 9.951847, 0.98017144, 9.807853, 1.9509032, 9.569404, 2.9028466, 9.238795, 3.8268342, 8.819213, 4.7139673, 8.314696, 5.555702, 7.7301044, 6.3439326, 7.071068, 7.071068, 6.3439326, 7.7301044, 5.555702, 8.314696, 4.7139673, 8.819213, 3.8268342, 9.238795, 2.9028466, 9.569404, 1.9509032, 9.807853, 0.98017144, 9.951847, 6.123032e-16, 10, -0.98017144, 9.951847, -1.9509032, 9.807853, -2.9028466, 9.569404, -3.8268342, 9.238795, -4.7139673, 8.819213, -5.555702, 8.314696, -6.3439326, 7.7301044, -7.071068, 7.071068, -7.7301044, 6.3439326, -8.314696, 5.555702, -8.819213, 4.7139673, -9.238795, 3.8268342, -9.569404, 2.9028466, -9.807853, 1.9509032, -9.951847, 0.98017144, -10, 1.2246064e-15, -9.951847, -0.98017144, -9.807853, -1.9509032, -9.569404, -2.9028466, -9.238795, -3.8268342, -8.819213, -4.7139673, -8.314696, -5.555702, -7.7301044, -6.3439326, -7.071068, -7.071068, -6.3439326, -7.7301044, -5.555702, -8.314696, -4.7139673, -8.819213, -3.8268342, -9.238795, -2.9028466, -9.569404, -1.9509032, -9.807853, -0.98017144, -9.951847, -1.8369095e-15, -10, 0.98017144, -9.951847, 1.9509032, -9.807853, 2.9028466, -9.569404, 3.8268342, -9.238795, 4.7139673, -8.819213, 5.555702, -8.314696, 6.3439326, -7.7301044, 7.071068, -7.071068, 7.7301044, -6.3439326, 8.314696, -5.555702, 8.819213, -4.7139673, 9.238795, -3.8268342, 9.569404, -2.9028466, 9.807853, -1.9509032, 9.951847, -0.98017144)
 
-[node name="AttackRange" type="Area2D" parent="."]
+[node name="AttackRange" type="Area2D" parent="." unique_id=881059445]
 collision_layer = 0
 collision_mask = 2
 monitorable = false
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="AttackRange"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="AttackRange" unique_id=14130288]
 shape = SubResource("CircleShape2D_attack")

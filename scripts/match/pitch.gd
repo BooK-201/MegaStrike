@@ -34,7 +34,7 @@ extends Node2D
 ## 每场开场倒计时期间镜头缩放的起始值；结束值固定为正常取景。
 @export var intro_zoom_start: float = 0.8
 
-## 敌方随机生成使用的角色模板表；为空时不生成敌方单位。
+## 敌方生成使用的角色模板表；预设队伍的角色 id 由它解析；为空时不生成敌方单位。
 @export var enemy_table: CharacterTable
 
 ## 敌方单位的占位颜色，用于和队友区分。
@@ -46,6 +46,8 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 @export_group("AI")
 ## 是否启用 AI；关闭后 AI 单位保持静止。
 @export var ai_enabled: bool = true
+## 作者观察用：开启后玩家单位不读取键鼠输入，并像其他单位一样挂 AI 控制器；默认关闭。
+@export var ai_control_player: bool = false
 ## 主追球者的最短保持时间，单位：秒。
 @export var ai_chaser_hold_time: float = 0.8
 ## 更换主追球者所需的最小评分优势，单位：像素。
@@ -84,6 +86,10 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 @export var ai_shot_range: float = 220.0
 ## 射门评分中，越靠近对方球门越增加的比例权重。
 @export var ai_shot_proximity_bonus: float = 1.4
+## AI 用飞弹击球所需的最低球路评分；低于该值不发射。
+@export var ai_missile_min_ball_score: float = 1.0
+## AI 用飞弹攻击敌方角色时，目标与球的最大距离，单位：像素；0 表示不主动攻击角色。
+@export var ai_missile_enemy_ball_range: float = 96.0
 ## 传球判定的最大球到队友距离，单位：像素。
 @export var ai_pass_range: float = 260.0
 ## 判定踢球线路通畅所需的最小对手间距，单位：像素。
@@ -147,6 +153,8 @@ const FORWARD_SPAWN_Y_FRACTION := 2.0 / 3.0
 const COUNTDOWN_START := 3
 ## 球突然变向（反弹/被踢）后，球路稳定度恢复到满值所需的时间。
 const BALL_STABILITY_RECOVERY_TIME := 0.2
+## AI 技能决策事件在内存中保留的最大条数；供 AI 观察场与调试查看。
+const AI_SKILL_EVENT_LIMIT := 32
 
 @onready var left_goal: Goal = $LeftGoal
 @onready var right_goal: Goal = $RightGoal
@@ -174,6 +182,12 @@ var _run: RunState
 ## 本场地图预设；由流程层在挂载前传入，未传入时使用调试默认地图。
 var _map_preset: MapPreset
 
+## 本场对手预设队伍；由流程层在挂载前传入，未传入时敌方退回逐个随机抽取。
+var _opponent_team: TeamPreset
+
+## 作者观察用我方队伍；由观察场在挂载前传入，非空时覆盖 Run  roster 生成我方三人。
+var _observation_own_team: TeamPreset
+
 ## 当前地形的只读查询层 / 运行时可见与碰撞节点。
 var _terrain_map: TerrainMap
 var _map_terrain: MapTerrain
@@ -198,9 +212,15 @@ var _intro_zoom_tween: Tween
 var _camera_return_tween: Tween
 var _shake_tween: Tween
 var _is_slow_motion := false
+## 进球慢动作当前倍率；正常阶段为 1.0，与观察倍率相乘得到全局时间倍率。
+var _slow_motion_time_scale := 1.0
+## 作者观察用的整体时间倍率；1.0 为正常速度，默认不影响正式流程。
+var _observation_time_scale := 1.0
 
 ## 所有 AI 单位的控制器；玩家与门将以外的单位按重生点槽位挂接职责。
 var _ai_controllers: Array[AiController] = []
+## 最近收集的 AI 技能决策事件；只保留最近若干条，供观察面板显示。
+var _ai_skill_events: Array[Dictionary] = []
 
 ## 双方队伍级 AI；只管理各自队伍的 AI 控制器，不接管玩家。
 var _own_team_ai: TeamAI
@@ -234,11 +254,12 @@ func _ready() -> void:
 	_start_initial_kickoff()
 
 
-## 离开场景树时恢复全局时间倍率，避免慢动作状态泄漏到下一场。
+## 离开场景树时恢复全局时间倍率，避免慢动作或观察倍率泄漏到下一场。
 func _exit_tree() -> void:
-	if _is_slow_motion:
-		Engine.time_scale = 1.0
-		_is_slow_motion = false
+	_slow_motion_time_scale = 1.0
+	_observation_time_scale = 1.0
+	_is_slow_motion = false
+	Engine.time_scale = 1.0
 
 
 ## 每物理帧驱动 AI：仅在正常比赛阶段构建世界视图、更新双方队伍并施加意图；
@@ -261,6 +282,7 @@ func _physics_process(delta: float) -> void:
 	if _enemy_team_ai != null:
 		_enemy_team_ai.update(view, delta)
 	_apply_ai_intents()
+	_collect_ai_skill_events()
 	_update_ai_debug()
 
 
@@ -313,6 +335,8 @@ func _setup_ai_teams() -> void:
 		controller.support_hold_time = maxf(ai_support_hold_time, 0.0)
 		controller.shot_range = maxf(ai_shot_range, 0.0)
 		controller.shot_proximity_bonus = maxf(ai_shot_proximity_bonus, 0.0)
+		controller.missile_min_ball_score = maxf(ai_missile_min_ball_score, 0.0)
+		controller.missile_enemy_ball_range = maxf(ai_missile_enemy_ball_range, 0.0)
 		controller.pass_range = maxf(ai_pass_range, 0.0)
 		controller.kick_lane_clearance = maxf(ai_kick_lane_clearance, 0.001)
 		controller.contact_min_time = maxf(ai_contact_min_time, 0.0)
@@ -353,16 +377,27 @@ func _build_world_view() -> WorldView:
 		var spawn: Marker2D = _unit_spawns[unit]
 		snapshot.role = AiController.Role.GOALKEEPER if spawn == own_goal_spawn or spawn == enemy_goal_spawn else AiController.Role.FORWARD
 		snapshot.position = unit.global_position
+		snapshot.velocity = unit.velocity
 		snapshot.move_speed = unit.move_speed
+		snapshot.body_radius = unit.get_body_radius()
 		snapshot.attack_radius = unit.get_attack_radius()
 		snapshot.strike_ready = unit.get_strike_cooldown_left() <= 0.0
 		snapshot.ball_in_range = unit.has_ball_in_attack_range()
+		snapshot.action_locked = unit.is_action_locked()
+		snapshot.invulnerable = unit.is_invulnerable()
+		for slot in range(unit.get_skill_slot_count()):
+			var skill := unit.get_skill(slot)
+			snapshot.skill_ids.append(skill.id if skill != null else &"")
+			snapshot.skill_names.append(skill.name if skill != null else "")
+			snapshot.skill_cooldown_left.append(unit.get_skill_cooldown_left(slot))
+			snapshot.skill_active.append(unit.is_skill_active(slot))
+			snapshot.skills.append(skill)
 		view.units.append(snapshot)
 
 	return view
 
 
-## 把本帧 AI 意图施加到对应单位：移动与可选击打。
+## 把本帧 AI 意图施加到对应单位：移动、可选击打与可选技能。
 func _apply_ai_intents() -> void:
 	for controller in _ai_controllers:
 		controller.unit.move_in_direction(controller.intent.move_direction)
@@ -370,6 +405,11 @@ func _apply_ai_intents() -> void:
 			controller.unit.try_strike(controller.intent.strike_direction, controller.intent.power_scale)
 			# 反应间隔内重复使用同一意图时，不重复尝试击打。
 			controller.intent.strike = false
+		if controller.intent.skill_slot >= 0:
+			controller.unit.try_use_skill(controller.intent.skill_slot, controller.intent.skill_direction)
+			# 与击打相同：无论是否成功释放，本帧意图只尝试一次。
+			controller.intent.skill_slot = -1
+			controller.intent.skill_direction = Vector2.ZERO
 
 
 ## 冻结或重新开球时清空 AI 控制器与队伍选择状态。
@@ -482,8 +522,8 @@ func _setup_ai_debug() -> void:
 		_ai_debug_label.anchor_top = 1.0
 		_ai_debug_label.anchor_bottom = 1.0
 		_ai_debug_label.offset_left = 16.0
-		_ai_debug_label.offset_top = -170.0
-		_ai_debug_label.offset_right = 560.0
+		_ai_debug_label.offset_top = -230.0
+		_ai_debug_label.offset_right = 900.0
 		_ai_debug_label.offset_bottom = -16.0
 		_ai_debug_label.add_theme_font_size_override("font_size", 12)
 		_ai_debug_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 1.0))
@@ -497,7 +537,7 @@ func _setup_ai_debug() -> void:
 	_ai_debug_label.visible = ai_debug_enabled
 
 
-## 刷新调试文本：先列出玩家当前两个技能，再列出每个 AI 单位的职责、状态、主追球者与目标点。
+## 刷新调试文本：先列出玩家当前两个技能，再列出每个 AI 单位的职责、状态、主追球者、目标点与技能可用性。
 func _update_ai_debug() -> void:
 	if _ai_debug_label == null or not _ai_debug_label.visible:
 		return
@@ -512,9 +552,15 @@ func _update_ai_debug() -> void:
 		var role_text := "门将" if controller.role == AiController.Role.GOALKEEPER else "前锋"
 		var primary_text := " · 主追" if controller.is_primary_chaser else ""
 		var target := controller.target_position
-		lines.append("[%s]%s %s · %s%s · 目标(%.0f, %.0f)" % [
+		var action_text := ""
+		if not controller.debug_skill_action.is_empty():
+			action_text = " · 上次技能 %s" % controller.debug_skill_action
+		lines.append("[%s]%s %s · %s%s · 目标(%.0f, %.0f) · 技能 %s%s" % [
 			team_text, role_text, controller.unit.display_name,
-			controller.debug_state, primary_text, target.x, target.y])
+			controller.debug_state, primary_text, target.x, target.y,
+			controller.debug_skill_state, action_text])
+		if not controller.debug_skill_decision.is_empty():
+			lines.append("    判断 %s" % controller.debug_skill_decision)
 	_ai_debug_label.text = "\n".join(lines)
 
 
@@ -523,6 +569,69 @@ func _debug_skill_name(skill: Skill) -> String:
 	if skill == null:
 		return "空"
 	return skill.name if not skill.name.is_empty() else String(skill.id)
+
+
+## 作者观察用：设置整体时间倍率，与进球慢动作相乘；1.0 为正常速度。
+func set_observation_time_scale(scale: float) -> void:
+	_observation_time_scale = maxf(scale, 0.0)
+	_apply_time_scale()
+
+
+## 按“观察倍率 × 进球慢动作倍率”更新全局时间倍率。
+func _apply_time_scale() -> void:
+	Engine.time_scale = _slow_motion_time_scale * _observation_time_scale
+
+
+## 作者观察用：返回带技能栏位的 AI 当前决策文本（只读）；没有时返回提示行。
+func get_ai_skill_observation_lines() -> PackedStringArray:
+	var lines := PackedStringArray()
+	for controller in _ai_controllers:
+		if not _controller_has_skill(controller):
+			continue
+		var team_text := "我" if controller.team == AiController.Team.OWN else "敌"
+		var role_text := "门将" if controller.role == AiController.Role.GOALKEEPER else "前锋"
+		var primary_text := " · 主追" if controller.is_primary_chaser else ""
+		var target := controller.target_position
+		lines.append("[%s]%s %s · %s%s · 目标(%.0f, %.0f)" % [
+			team_text, role_text, controller.unit.display_name,
+			controller.debug_state, primary_text, target.x, target.y])
+		var action_text := ""
+		if not controller.debug_skill_action.is_empty():
+			action_text = " · 上次 %s" % controller.debug_skill_action
+		lines.append("    技能 %s%s" % [controller.debug_skill_state, action_text])
+		var decision_text := controller.debug_skill_decision
+		if decision_text.is_empty():
+			decision_text = "—"
+		lines.append("    判断 %s" % decision_text)
+	if lines.is_empty():
+		lines.append("当前没有带技能的 AI。")
+	return lines
+
+
+## 作者观察用：返回最近的 AI 技能决策事件副本。
+func get_ai_skill_events() -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	events.assign(_ai_skill_events)
+	return events
+
+
+## 该 AI 是否装备了至少一个技能栏位。
+func _controller_has_skill(controller: AiController) -> bool:
+	if controller.unit == null:
+		return false
+	for slot in range(controller.unit.get_skill_slot_count()):
+		if controller.unit.get_skill(slot) != null:
+			return true
+	return false
+
+
+## 收集本帧各 AI 控制器产生的技能决策事件，并只保留最近若干条。
+func _collect_ai_skill_events() -> void:
+	for controller in _ai_controllers:
+		for event in controller.take_skill_events():
+			_ai_skill_events.append(event)
+	while _ai_skill_events.size() > AI_SKILL_EVENT_LIMIT:
+		_ai_skill_events.pop_front()
 
 
 ## 每场比赛开场：球与角色已生成在各自重生点，冻结后直接进入开球倒计时，同时镜头由远拉近。
@@ -574,6 +683,17 @@ func configure_run(run: RunState) -> void:
 ## 由流程层在挂载球场前调用，传入当前场地图预设。
 func configure_map(map_preset: MapPreset) -> void:
 	_map_preset = map_preset
+
+
+## 由流程层在挂载球场前调用，传入当前场对手预设队伍；未调用时按调试方式逐个随机抽取。
+func configure_opponent_team(team: TeamPreset) -> void:
+	_opponent_team = team
+
+
+## 作者观察用：传入观察场我方预设队伍；非空时按槽位顺序生成玩家位与前场队友，不使用 Run。
+## 正式流程不调用；玩家位仍生成 Player 场景，只是由 ai_control_player 关闭键鼠输入。
+func configure_observation_own_team(team: TeamPreset) -> void:
+	_observation_own_team = team
 
 
 ## 根据当前地图预设构建外围墙/内部墙/屏障、场地尺寸、球门与重生点。
@@ -629,7 +749,7 @@ func _apply_map_geometry() -> void:
 	enemy_forward_bottom_spawn.position = Vector2(forward_x, forward_y)
 
 
-## 按重生点生成双方：中间重生点生成玩家本人，上/下前场生成准备阶段的队友，敌方镜像且随机。
+## 按重生点生成双方：中间重生点生成玩家本人，上/下前场生成准备阶段的队友，敌方镜像且按预设队伍生成。
 func _spawn_units() -> void:
 	var own_spawns: Array[Marker2D] = [own_goal_spawn, own_forward_top_spawn, own_forward_bottom_spawn]
 	var enemy_spawns: Array[Marker2D] = [enemy_goal_spawn, enemy_forward_top_spawn, enemy_forward_bottom_spawn]
@@ -638,14 +758,16 @@ func _spawn_units() -> void:
 	if player == null:
 		return
 
-	if _run != null:
+	if _observation_own_team != null:
+		_spawn_observation_own_team(own_spawns)
+	elif _run != null:
 		for index in range(1, mini(_run.roster.size(), own_spawns.size())):
 			_spawn_teammate(own_spawns[index], _run.roster[index])
 
 	_spawn_enemies(enemy_spawns)
 
 
-## 玩家本人生成在己方球门前的重生点；有 Run 时套用 roster 中的玩家个体。
+## 玩家本人生成在己方球门前的重生点；优先使用观察用我方队伍，其次套用 Run roster。
 func _spawn_player(spawn: Marker2D) -> Player:
 	var instance := PLAYER_SCENE.instantiate()
 	var unit := instance as Player
@@ -654,11 +776,41 @@ func _spawn_player(spawn: Marker2D) -> Player:
 		push_error("Pitch：player_scene 根节点不是 Player。")
 		return null
 
-	if _run != null and not _run.roster.is_empty():
+	if _observation_own_team != null:
+		var template := _observation_own_template_for_slot(0)
+		if template != null:
+			_apply_profile(unit, UnitProfile.from_template(template, true))
+	elif _run != null and not _run.roster.is_empty():
 		_apply_profile(unit, _run.roster[0])
 
+	unit.input_enabled = not ai_control_player
 	_register_unit(unit, spawn, true)
 	return unit
+
+
+## 作者观察用：按我方预设队伍的槽位顺序生成玩家位以外的队友。
+func _spawn_observation_own_team(own_spawns: Array[Marker2D]) -> void:
+	if _observation_own_team == null:
+		return
+	for index in range(1, mini(_observation_own_team.character_ids.size(), own_spawns.size())):
+		var template := _observation_own_template_for_slot(index)
+		if template == null:
+			continue
+		_spawn_teammate(own_spawns[index], UnitProfile.from_template(template, false))
+
+
+## 取观察用我方队伍某个槽位的角色模板；角色 id 从角色模板表解析。
+func _observation_own_template_for_slot(slot_index: int) -> CharacterTemplate:
+	if _observation_own_team == null or enemy_table == null:
+		return null
+	if slot_index < 0 or slot_index >= _observation_own_team.character_ids.size():
+		push_error("Pitch：观察用我方队伍缺少第 %d 个槽位的角色。" % (slot_index + 1))
+		return null
+	var character_id := _observation_own_team.character_ids[slot_index]
+	var template := enemy_table.get_by_id(character_id)
+	if template == null:
+		push_error("Pitch：观察用我方队伍引用了不存在的角色 %s。" % String(character_id))
+	return template
 
 
 ## 队友生成在前场重生点，角色与数值由准备阶段的 roster 决定。
@@ -674,13 +826,14 @@ func _spawn_teammate(spawn: Marker2D, profile: UnitProfile) -> void:
 	_register_unit(unit, spawn, true)
 
 
-## 敌方 3 个重生点各随机生成 1 名单位；随机走全局随机（不属于种子流，见 D-020、D-021）。
+## 敌方 3 个重生点按当前场预设队伍的角色顺序生成单位；未传入预设队伍时逐个随机抽取。
 func _spawn_enemies(spawns: Array[Marker2D]) -> void:
 	if enemy_table == null or enemy_table.characters.is_empty():
 		return
 
-	for spawn in spawns:
-		var template := enemy_table.characters[randi_range(0, enemy_table.characters.size() - 1)]
+	for index in range(spawns.size()):
+		var spawn := spawns[index]
+		var template := _enemy_template_for_slot(index)
 		if template == null:
 			continue
 
@@ -699,6 +852,23 @@ func _spawn_enemies(spawns: Array[Marker2D]) -> void:
 		_apply_profile(unit, profile)
 		_register_unit(unit, spawn)
 		_tint(unit, enemy_color)
+
+
+## 取某个敌方重生点槽位使用的角色模板：预设队伍按槽位顺序取角色；
+## 调试模式未传入预设队伍时才按角色模板表逐个随机抽取。
+func _enemy_template_for_slot(slot_index: int) -> CharacterTemplate:
+	if _opponent_team == null:
+		return enemy_table.characters[randi_range(0, enemy_table.characters.size() - 1)]
+
+	if slot_index < 0 or slot_index >= _opponent_team.character_ids.size():
+		push_error("Pitch：对手队伍 %s 缺少第 %d 个槽位的角色。" % [String(_opponent_team.id), slot_index + 1])
+		return null
+
+	var character_id := _opponent_team.character_ids[slot_index]
+	var template := enemy_table.get_by_id(character_id)
+	if template == null:
+		push_error("Pitch：对手队伍 %s 引用了不存在的角色 %s。" % [String(_opponent_team.id), String(character_id)])
+	return template
 
 
 ## 把个体快照的数值写到单位上；必须在 add_child 前调用，保证攻击范围按新值同步。
@@ -723,8 +893,8 @@ func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
 		_own_units.append(unit)
 	_unit_spawns[unit] = spawn
 
-	# 玩家由输入驱动，不挂 AI；其余单位按重生点槽位挂接职责。
-	if not (unit is Player):
+	# 玩家默认由输入驱动；作者观察模式开启 ai_control_player 时也挂 AI 控制器，其余单位按重生点槽位挂接职责。
+	if not (unit is Player) or ai_control_player:
 		var controller := AiController.new()
 		controller.unit = unit
 		controller.team = AiController.Team.OWN if is_own else AiController.Team.ENEMY
@@ -803,7 +973,8 @@ func _start_goal_reaction(goal: Goal) -> void:
 		_camera_return_tween.kill()
 
 	_is_slow_motion = true
-	Engine.time_scale = goal_slow_motion_scale_start
+	_slow_motion_time_scale = goal_slow_motion_scale_start
+	_apply_time_scale()
 
 	_kickoff_tween = create_tween()
 	_kickoff_tween.set_parallel(true)
@@ -816,13 +987,15 @@ func _start_goal_reaction(goal: Goal) -> void:
 
 ## 慢动作期间按真实时间推进地调整时间倍率；倍率越小，游戏时间越慢。
 func _apply_slow_motion_scale(time_scale: float) -> void:
-	Engine.time_scale = time_scale
+	_slow_motion_time_scale = time_scale
+	_apply_time_scale()
 
 
 ## 慢动作结束：恢复正常时间倍率与物理，冻结实体，并在镜头回位的同时把球与角色复位，随后进入开球倒计时。
 func _finish_goal_reaction() -> void:
 	if _is_slow_motion:
-		Engine.time_scale = 1.0
+		_slow_motion_time_scale = 1.0
+		_apply_time_scale()
 		_is_slow_motion = false
 
 	_freeze_entities()
@@ -845,7 +1018,8 @@ func _finish_match() -> void:
 	_is_finished = true
 
 	if _is_slow_motion:
-		Engine.time_scale = 1.0
+		_slow_motion_time_scale = 1.0
+		_apply_time_scale()
 		_is_slow_motion = false
 
 	_freeze_entities()

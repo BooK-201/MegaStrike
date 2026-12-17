@@ -428,6 +428,15 @@
 - 文档同步：`docs/match.md` 7.11、`docs/history.md`。
 - 只读验证：改动脚本 `--check-only` 退出码 0；`pitch.tscn` 300 帧 headless smoke 退出码 0；未做弹窗试玩。
 
+## 2026-12-17：对手改为从预设队伍中抽取
+
+- 用户要求：做一些预设队伍，每场对手从预设队伍中抽取，不再随机抽取个体。追加正式决策 D-053。
+- 新增 `TeamPreset`、`TeamTable`、共享 `scenes/match/team_table.tres` 与 4 支独立队伍资源（铁壁队、疾风队、烈焰队、全能队）；角色按 id 引用角色模板表，`character_ids` 顺序即门将/前锋槽位顺序。
+- `RunState` 新增从 `run_seed` 派生的独立对手队伍随机流与 `roll_next_opponent_index()`；`flow` 每场准备前抽队伍并显示队伍名与成员；`Pitch.configure_opponent_team()` 接收预设并按槽位生成敌方。
+- 直接打开球场调试、未传入预设队伍时仍按角色模板表逐个随机，作为调试回退。
+- 文档同步：`design_decisions.md`、`docs/run.md`、`docs/flow.md`、`docs/match.md`、`project_index.md`、`docs/history.md`。
+- 只读验证：`--import`、`pitch.tscn` 120 帧与 `game_flow.tscn` 60 帧 headless smoke、6 个改动/新增脚本 `--check-only` 退出码均为 0；仅有环境级证书库错误；未做弹窗试玩。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
