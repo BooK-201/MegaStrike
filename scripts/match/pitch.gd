@@ -251,6 +251,10 @@ var _ball_unstable_time_left := 0.0
 var _ball_event_id := 0
 ## 最近一次真正踢中球的单位；随球事件写入 WorldView，供 AI 区分踢球者与其他单位。
 var _ball_last_kicker: Unit
+## 最近一次攻击到球的单位；用于球门命中时结算 +10 经验（D-070）。
+var _ball_last_attacker: Unit
+## 我方单位到 Run 队员快照的映射；比赛内获得经验时写回对应个体（D-070）。
+var _unit_profiles := {}
 
 
 func _ready() -> void:
@@ -258,9 +262,12 @@ func _ready() -> void:
 	process_physics_priority = -10
 	_setup_map_terrain()
 	ball = ball_spawn.spawn_ball()
+	ball.attacked.connect(_on_ball_attacked)
 	_spawn_units()
 	_setup_ai_teams()
 	_setup_ai_debug()
+	left_goal.hit.connect(_on_goal_hit_experience)
+	right_goal.hit.connect(_on_goal_hit_experience)
 	left_goal.hit.connect(_on_goal_hit, CONNECT_DEFERRED)
 	right_goal.hit.connect(_on_goal_hit, CONNECT_DEFERRED)
 	left_goal.depleted.connect(_on_goal_depleted.bind(left_goal), CONNECT_DEFERRED)
@@ -450,6 +457,7 @@ func _reset_ai_state() -> void:
 	_ball_unstable_time_left = 0.0
 	_ball_event_id = 0
 	_ball_last_kicker = null
+	_ball_last_attacker = null
 	if _own_team_ai != null:
 		_own_team_ai.reset_selection()
 	if _enemy_team_ai != null:
@@ -921,6 +929,7 @@ func _spawn_player_profile(spawn: Marker2D, profile: UnitProfile) -> Player:
 		return null
 
 	_apply_profile(unit, profile)
+	_unit_profiles[unit] = profile
 	unit.input_enabled = not ai_control_player
 	_register_unit(unit, spawn, true)
 	return unit
@@ -941,6 +950,7 @@ func _spawn_player(spawn: Marker2D) -> Player:
 			_apply_profile(unit, UnitProfile.from_template(template, true))
 	elif _run != null and not _run.roster.is_empty():
 		_apply_profile(unit, _run.roster[0])
+		_unit_profiles[unit] = _run.roster[0]
 
 	unit.input_enabled = not ai_control_player
 	_register_unit(unit, spawn, true)
@@ -982,6 +992,7 @@ func _spawn_teammate(spawn: Marker2D, profile: UnitProfile) -> void:
 		return
 
 	_apply_profile(unit, profile)
+	_unit_profiles[unit] = profile
 	_register_unit(unit, spawn, true)
 
 
@@ -1038,6 +1049,7 @@ func _apply_profile(unit: Unit, profile: UnitProfile) -> void:
 	unit.body_scale = profile.body_scale
 	unit.strike_cooldown = profile.strike_cooldown
 	unit.configure_skill_slots(profile.skill_ids, SKILL_TABLE)
+	unit.set_level_progress(profile.level, profile.experience, profile.get_experience_to_next_level())
 
 
 ## 把单位挂到球场并记住它对应的重生点；位置用局部坐标，与重生点同属球场。
@@ -1070,6 +1082,44 @@ func _on_unit_struck(striker: Unit, hit_ball: bool) -> void:
 	_ball_last_kicker = striker
 
 
+## 任何攻击（击打或技能）命中球时调用：记录最后攻击者，并给我方攻击者 +1 经验（D-070）。
+func _on_ball_attacked(attacker: Node) -> void:
+	var unit := attacker as Unit
+	if unit == null:
+		return
+	_ball_last_attacker = unit
+	_award_unit_experience(unit, 1)
+
+
+## 给指定我方单位的 Run 个体增加经验；敌方、观察场与未映射单位不累积（D-070）。
+func _award_unit_experience(unit: Unit, amount: int) -> void:
+	if _run == null or unit == null or amount <= 0 or not is_instance_valid(unit):
+		return
+	var profile: UnitProfile = _unit_profiles.get(unit)
+	if profile == null or not _run.roster.has(profile):
+		return
+	_gain_profile_experience(profile, amount)
+
+
+## 我方进球时给 Run 队伍全体成员增加经验（D-070）。
+func _award_team_experience(amount: int) -> void:
+	if _run == null or amount <= 0:
+		return
+	for profile in _run.roster:
+		_gain_profile_experience(profile, amount)
+
+
+## 给 Run 个体增加经验，并把等级与经验进度同步到场上对应单位。
+func _gain_profile_experience(profile: UnitProfile, amount: int) -> void:
+	if profile == null or amount <= 0:
+		return
+	profile.gain_experience(amount)
+	for unit in _unit_profiles:
+		if _unit_profiles[unit] != profile or not is_instance_valid(unit):
+			continue
+		unit.set_level_progress(profile.level, profile.experience, profile.get_experience_to_next_level())
+
+
 ## 用占位颜色区分敌我：身体与头顶血条一起改色，并同步闪白恢复的目标色。
 func _tint(unit: Unit, color: Color) -> void:
 	unit.set_body_color(color)
@@ -1089,10 +1139,22 @@ func _on_goal_depleted(goal: Goal) -> void:
 
 	_update_scoreboard()
 
+	# 我方（左方）攻破右侧球门时，全队获得 +20 经验（D-070）。
+	if goal == right_goal:
+		_award_team_experience(20)
+
 	if _left_score >= score_to_win or _right_score >= score_to_win:
 		_finish_match()
 	else:
 		_start_goal_reaction(goal)
+
+
+## 球击中球门：立即给最后攻击球的我方单位 +10 经验（D-070）。
+## 同步连接，保证终局进球在比赛结束前也能结算这次命中。
+func _on_goal_hit_experience() -> void:
+	if _is_finished:
+		return
+	_award_unit_experience(_ball_last_attacker, 10)
 
 
 ## 球门每次被球击中（包括未击破的命中）：播放镜头震动。

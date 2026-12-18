@@ -244,12 +244,16 @@ func _show_preview() -> void:
 			identity,
 			position_text,
 		]
-		detail_stats.text = "\n".join(PackedStringArray([
+		var stat_lines := PackedStringArray([
 			"移动速度：%.0f" % profile.move_speed,
 			"攻击力：%.0f" % profile.attack_power,
 			"体型倍率：%.2f" % profile.body_scale,
 			"击打冷却：%.2f 秒" % profile.strike_cooldown,
-		]))
+		])
+		if _run != null and _run.roster.has(profile):
+			stat_lines.append("等级：%d" % profile.level)
+			stat_lines.append("经验：%d/%d" % [profile.experience, profile.get_experience_to_next_level()])
+		detail_stats.text = "\n".join(stat_lines)
 		detail_skills.text = "技能\n右键：%s\nShift：%s" % [
 			_skill_name(profile.skill_ids[0]),
 			_skill_name(profile.skill_ids[1]),

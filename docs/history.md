@@ -541,6 +541,16 @@
 - 文档同步：`docs/design_decisions.md`（D-069）、`docs/flow.md`（第 2～4、6～8 节）、`docs/match.md`（3.10）、`project_index.md`（第 1、2、5 节）、`docs/history.md`。
 - 只读验证：`--import` 成功；`map_preview.gd`、`match_prepare.gd` 的 `--check-only` 退出码 0；`match_prepare.tscn` headless smoke 退出码 0，仅环境级证书库错误；未做窗口试玩与点击交互验收。
 
+## 2026-12-18：经验值与升级系统
+
+- 用户要求：比赛中攻击到球加 1 经验，球打到球门加 10 经验，进球得分全队加 20 经验；玩家与队友初始 1 级、0 经验，1 级升 2 级需 100 经验，从 2 级开始每级所需经验比上一级多 50。追加正式决策 D-070，并将当前改动合并到 `main` 后从 `main` 新建 `feat/exp-level-system`。
+- `UnitProfile` 新增 `level`、`experience`、`get_experience_to_next_level()` 与 `gain_experience()`；经验与等级随 Run 跨比赛保留，升级不修改球员数值。
+- `Ball.redirect()` 增加可选攻击者并发出 `attacked` 信号；击打、飞踢、飞弹、范围爆炸与钩子命中球时传入攻击者，由 `Pitch` 统一给玩家队伍攻击者加 1 经验。
+- `Pitch` 记录最后攻击者与单位到 `UnitProfile` 的映射；球门每次命中时给最后攻击球的我方球员加 10 经验，我方进球时给 Run `roster` 全体成员加 20 经验。球门命中经验采用同步信号，终局进球也能在结束前结算。
+- 左侧成员列表在名字后显示等级；赛前准备右栏为我方队员显示等级与当前经验。
+- 文档同步：`docs/design_decisions.md`（D-070）、`docs/match.md`（3.4、3.5、3.5.3、3.7.1、8.3）、`docs/run.md`（第 0、2.2 节）、`docs/flow.md`（第 8 节）、`project_index.md`（第 1、2、5 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`unit_profile.gd`、`ball.gd`、`unit.gd`、`pitch.gd`、`team_member_row.gd`、`skill_missile.gd`、`skill_area.gd`、`skill_hook_projectile.gd`、`match_prepare.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn` 120 帧与 `match_prepare.tscn` 60 帧 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与实际得分经验结算验证。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

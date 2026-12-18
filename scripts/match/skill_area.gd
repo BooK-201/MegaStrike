@@ -41,7 +41,7 @@ static func apply_blast(
 	if ball != null:
 		var ball_offset := ball.global_position - center
 		var kick_direction := ball_offset.normalized() if not ball_offset.is_zero_approx() else fallback_direction
-		ball.redirect(maxf(ball_speed, 0.0), kick_direction)
+		ball.redirect(maxf(ball_speed, 0.0), kick_direction, caster)
 		hits += 1
 
 	return hits

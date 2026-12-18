@@ -9,6 +9,9 @@ extends CharacterBody2D
 ## 每物理帧最多处理的连续碰撞次数，避免墙角处死循环。
 const MAX_COLLISIONS_PER_FRAME := 4
 
+## 球被一次攻击重定向时发出；attacker 为攻击者，可能为空（调试或其他非攻击重定向）。
+signal attacked(attacker: Node)
+
 ## 固定减速度，单位：像素/秒²。
 @export var deceleration: float = 25.0
 
@@ -78,12 +81,15 @@ func _apply_bounce_wall_bonus() -> void:
 
 ## 重定向球：速度设为 speed，方向设为 direction。
 ## speed <= 0 或 direction 为零向量时停球。
-func redirect(speed: float, direction: Vector2) -> void:
+## 传入 attacker 时发出 attacked 信号，供球场结算攻击命中球的经验（D-070）。
+func redirect(speed: float, direction: Vector2, attacker: Node = null) -> void:
 	if speed <= 0.0 or direction.is_zero_approx():
 		velocity = Vector2.ZERO
-		return
+	else:
+		velocity = direction.normalized() * speed
 
-	velocity = direction.normalized() * speed
+	if attacker != null and is_instance_valid(attacker):
+		attacked.emit(attacker)
 
 
 ## 当前碰撞半径；供 AI 判断有效击打距离。
