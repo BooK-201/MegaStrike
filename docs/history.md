@@ -541,6 +541,21 @@
 - 文档同步：`docs/design_decisions.md`（D-069）、`docs/flow.md`（第 2～4、6～8 节）、`docs/match.md`（3.10）、`project_index.md`（第 1、2、5 节）、`docs/history.md`。
 - 只读验证：`--import` 成功；`map_preview.gd`、`match_prepare.gd` 的 `--check-only` 退出码 0；`match_prepare.tscn` headless smoke 退出码 0，仅环境级证书库错误；未做窗口试玩与点击交互验收。
 
+## 2026-12-18：AI 观察场支持选定地图
+
+- 用户要求：在主分支让 AI 观察工具可以选定地图。追加正式决策 D-074（编号顺延，避开 `feat/exp-level-system` 已用的 D-070～D-073）。
+- `ai_observation.gd` 把固定的 `OBSERVATION_MAP_ID` 改为可变的 `_map_id`（默认仍为标准球场），新增 `_maps` 从地图表读取全部非空地图；“对局配置”浮层（原“阵容配置”）新增地图下拉，打开时回显当前地图，点击“应用并重开”读取所选地图并重建 Pitch，取消不改动，重开按钮沿用当前地图；摘要继续显示当前地图名。
+- 地图仍经 `Pitch.configure_map()` 交给球场，不改 `Pitch`、地图数据、正式流程、规则、数值与输入映射。
+- 文档同步：`docs/design_decisions.md`（D-074）、`docs/match.md`（7.16）、`project_index.md`（第 1、2 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`ai_observation.gd` 的 `--check-only` 退出码 0；`scenes/tools/ai_observation.tscn` headless smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`；未做窗口试玩与视觉验收。
+
+## 2026-12-18：AI 观察场缩放保持宽高比
+
+- 用户要求：AI 观测视窗随窗口缩放时保持比例，不被压扁或拉长。追加正式决策 D-075。
+- `ai_observation.gd` 打开观察场期间把窗口的 `content_scale_aspect` 由 `CONTENT_SCALE_ASPECT_IGNORE` 改为 `CONTENT_SCALE_ASPECT_KEEP`；内容缩放模式与基准尺寸不变，窗口比例不同时多出的区域留空，离开场景仍还原原窗口设置。
+- 文档同步：`docs/design_decisions.md`（D-075）、`docs/match.md`（7.16）、`project_index.md`（第 1 节）、`docs/history.md`。
+- 只读验证：`ai_observation.gd` 的 `--check-only` 退出码 0；`scenes/tools/ai_observation.tscn` headless smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`；未做窗口拖拽视觉验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

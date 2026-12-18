@@ -1,16 +1,16 @@
 extends Node
 
-## 作者用 AI 观察场：全 AI 自动对局，可配置双方每个槽位的角色，用于稳定观察 AI 技能决策。
+## 作者用 AI 观察场：全 AI 自动对局，可配置地图与双方每个槽位的角色，用于稳定观察 AI 技能决策。
 ## 只用于开发观察，不参与正式流程；复用同一个 Pitch 及其规则，不写回 Run 或比赛数据。
-## 界面：右上角时间控制、右侧实时技能判断、底部最近决策日志与“阵容配置”浮层；可隐藏 UI，打开期间随窗口缩放。
+## 界面：右上角时间控制、右侧实时技能判断、底部最近决策日志与“对局配置”浮层；可隐藏 UI，打开期间随窗口缩放。
 
 const PITCH_SCENE: PackedScene = preload("res://scenes/match/pitch.tscn")
 const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
 const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
 const TEAM_TABLE: TeamTable = preload("res://scenes/match/team_table.tres")
 
-## 固定球场；默认我方阵容与默认对手预设队伍。
-const OBSERVATION_MAP_ID: StringName = &"standard"
+## 默认地图、默认我方阵容与默认对手预设队伍。
+const DEFAULT_MAP_ID: StringName = &"standard"
 const DEFAULT_OPPONENT_TEAM_ID: StringName = &"allround"
 const DEFAULT_OWN_IDS: Array[StringName] = [&"alex", &"ben", &"chris"]
 
@@ -39,6 +39,10 @@ var _saved_content_scale_factor := 1.0
 var _pitch: Pitch
 ## 角色模板列表；配置界面用它填充槽位选项。
 var _characters: Array[CharacterTemplate] = []
+## 可用于地图下拉的地图预设列表（非空项，顺序同地图表）。
+var _maps: Array[MapPreset] = []
+## 当前选定的地图 id；默认标准球场，应用配置或重开时使用。
+var _map_id: StringName = DEFAULT_MAP_ID
 ## 可用于对手预设下拉的队伍列表（非空项）。
 var _preset_teams: Array[TeamPreset] = []
 ## 当前我方三个槽位的角色 id；顺序为门将/玩家位、前锋1、前锋2。
@@ -53,7 +57,7 @@ var _speed_index := 0
 var _stepping := false
 ## 当前对局是否已结束。
 var _match_ended := false
-## 是否打开了阵容配置浮层。
+## 是否打开了对局配置浮层。
 var _config_open := false
 ## 打开配置前是否已暂停；关闭配置时还原。
 var _config_was_paused := false
@@ -71,6 +75,7 @@ var _hide_ui_button: Button
 var _live_label: Label
 var _event_label: Label
 var _config_overlay: Control
+var _map_option: OptionButton
 var _own_slot_buttons: Array[OptionButton] = []
 var _opponent_slot_buttons: Array[OptionButton] = []
 var _opponent_preset_option: OptionButton
@@ -82,6 +87,7 @@ func _ready() -> void:
 	get_tree().paused = false
 	_apply_content_scale()
 	_load_characters()
+	_load_maps()
 	_init_default_config()
 	_world = Node2D.new()
 	_world.name = "World"
@@ -101,8 +107,8 @@ func _apply_content_scale() -> void:
 	_saved_content_scale_size = _window.content_scale_size
 	_saved_content_scale_factor = _window.content_scale_factor
 	_window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
-	# 铺满窗口：单独拖宽或拖高边框时，界面与球场内容都会跟着放大/缩小。
-	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE
+	# 铺满窗口的可用区域并保持宽高比：窗口比例变化时内容等比缩放，多出的一边留空，不压扁或拉长。
+	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 	_window.content_scale_size = Vector2i(
 		int(ProjectSettings.get_setting("display/window/size/viewport_width")),
 		int(ProjectSettings.get_setting("display/window/size/viewport_height")))
@@ -144,6 +150,16 @@ func _load_characters() -> void:
 			_preset_teams.append(team)
 
 
+## 读取地图预设表，并保证当前地图 id 能在下拉中选中；默认地图缺失时退回第一张地图。
+func _load_maps() -> void:
+	_maps.clear()
+	for map in MAP_TABLE.maps:
+		if map != null:
+			_maps.append(map)
+	if _find_map_index(_map_id) < 0 and not _maps.is_empty():
+		_map_id = _maps[0].id
+
+
 ## 初始化默认阵容：我方固定角色组合，对手使用默认预设队伍。
 func _init_default_config() -> void:
 	_own_ids.clear()
@@ -168,7 +184,14 @@ func _find_preset_index(team_id: StringName) -> int:
 	return -1
 
 
-## 创建观察界面：右上角控制区、右侧实时判断面板、底部事件日志与阵容配置浮层。
+func _find_map_index(map_id: StringName) -> int:
+	for index in range(_maps.size()):
+		if _maps[index].id == map_id:
+			return index
+	return -1
+
+
+## 创建观察界面：右上角控制区、右侧实时判断面板、底部事件日志与对局配置浮层。
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.name = "ObservationUI"
@@ -248,7 +271,7 @@ func _build_ui() -> void:
 	_live_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	live_scroll.add_child(_live_label)
 
-	# 底部：最近技能决策事件与阵容配置入口。
+	# 底部：最近技能决策事件与对局配置入口。
 	var event_panel := PanelContainer.new()
 	event_panel.name = "EventPanel"
 	event_panel.anchor_right = 1.0
@@ -272,7 +295,7 @@ func _build_ui() -> void:
 	event_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	event_header.add_child(event_title)
 
-	_config_button = _make_button("阵容配置", _on_config_pressed)
+	_config_button = _make_button("对局配置", _on_config_pressed)
 	_config_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	event_header.add_child(_config_button)
 
@@ -301,7 +324,7 @@ func _build_ui() -> void:
 	layer.add_child(_show_ui_button)
 
 
-## 阵容配置浮层：双方各三个槽位的角色下拉，对手可套用预设队伍。
+## 对局配置浮层：地图下拉、双方各三个槽位的角色下拉，对手可套用预设队伍。
 func _build_config_overlay(parent: Control) -> void:
 	_config_overlay = Control.new()
 	_config_overlay.name = "ConfigOverlay"
@@ -323,23 +346,37 @@ func _build_config_overlay(parent: Control) -> void:
 	panel.anchor_bottom = 0.5
 	panel.offset_left = -270.0
 	panel.offset_right = 270.0
-	panel.offset_top = -160.0
-	panel.offset_bottom = 160.0
+	panel.offset_top = -178.0
+	panel.offset_bottom = 178.0
 	_config_overlay.add_child(panel)
 
 	var box := VBoxContainer.new()
 	panel.add_child(box)
 
 	var title := Label.new()
-	title.text = "阵容配置"
+	title.text = "对局配置"
 	title.add_theme_font_size_override("font_size", 14)
 	box.add_child(title)
 
 	var note := Label.new()
-	note.text = "槽位顺序：门将/玩家位、前锋1、前锋2。可重复选择角色；应用后按新阵容重开。"
+	note.text = "可选定地图与双方阵容；槽位顺序：门将/玩家位、前锋1、前锋2。可重复选择角色；应用后按新地图与新阵容重开。"
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_size_override("font_size", 10)
 	box.add_child(note)
+
+	var map_row := HBoxContainer.new()
+	box.add_child(map_row)
+	var map_label := Label.new()
+	map_label.text = "地图"
+	map_label.custom_minimum_size = Vector2(70.0, 0.0)
+	map_row.add_child(map_label)
+	_map_option = OptionButton.new()
+	_map_option.focus_mode = Control.FOCUS_NONE
+	_map_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for map in _maps:
+		var map_name := map.display_name if not map.display_name.is_empty() else String(map.id)
+		_map_option.add_item(map_name)
+	map_row.add_child(_map_option)
 
 	var own_row := HBoxContainer.new()
 	box.add_child(own_row)
@@ -416,16 +453,16 @@ func _make_button(text: String, callback: Callable) -> Button:
 	return button
 
 
-## 按当前阵容创建一张新的观察用球场；保留当前暂停状态与时间倍率选择。
+## 按当前地图与阵容创建一张新的观察用球场；保留当前暂停状态与时间倍率选择。
 func _create_pitch() -> void:
 	if _pitch != null and is_instance_valid(_pitch):
 		_world.remove_child(_pitch)
 		_pitch.queue_free()
 		_pitch = null
 
-	var map_preset := MAP_TABLE.get_by_id(OBSERVATION_MAP_ID)
+	var map_preset := MAP_TABLE.get_by_id(_map_id)
 	if map_preset == null:
-		push_error("AI 观察场：找不到地图 %s。" % String(OBSERVATION_MAP_ID))
+		push_error("AI 观察场：找不到地图 %s。" % String(_map_id))
 
 	var own_team := _make_team_preset(&"observation_own", "观察我方", _own_ids)
 	var opponent_team := _make_team_preset(&"observation_enemy", _opponent_label(), _opponent_ids)
@@ -554,9 +591,28 @@ func _selected_character_id(option: OptionButton) -> StringName:
 	return _characters[index].id
 
 
-## 用当前已保存的阵容刷新配置浮层控件。
+## 设置地图下拉的选中项；未知地图回退到第一项。
+func _select_map(map_id: StringName) -> void:
+	if _map_option == null or _map_option.item_count == 0:
+		return
+	var index := _find_map_index(map_id)
+	_map_option.select(index if index >= 0 else 0)
+
+
+## 读取地图下拉当前选中的地图 id。
+func _selected_map_id() -> StringName:
+	if _map_option == null:
+		return &""
+	var index := _map_option.selected
+	if index < 0 or index >= _maps.size():
+		return &""
+	return _maps[index].id
+
+
+## 用当前已保存的地图与阵容刷新配置浮层控件。
 func _sync_config_controls() -> void:
 	_syncing_config_controls = true
+	_select_map(_map_id)
 	for slot in range(_own_slot_buttons.size()):
 		var own_id: StringName = _own_ids[slot] if slot < _own_ids.size() else &""
 		_select_character(_own_slot_buttons[slot], own_id)
@@ -569,6 +625,9 @@ func _sync_config_controls() -> void:
 
 ## 把配置浮层的选择写回观察场状态。
 func _read_config_controls() -> void:
+	var selected_map_id := _selected_map_id()
+	if selected_map_id != &"":
+		_map_id = selected_map_id
 	_own_ids.clear()
 	for option in _own_slot_buttons:
 		_own_ids.append(_selected_character_id(option))
@@ -598,7 +657,7 @@ func _on_config_apply_pressed() -> void:
 	_close_config(true)
 
 
-## 关闭配置浮层；应用时按新阵容重开，并还原打开前的暂停状态。
+## 关闭配置浮层；应用时按新地图与新阵容重开，并还原打开前的暂停状态。
 func _close_config(apply: bool) -> void:
 	if not _config_open:
 		return
