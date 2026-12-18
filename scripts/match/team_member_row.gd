@@ -1,8 +1,8 @@
 class_name TeamMemberRow
 extends HBoxContainer
 
-## 我方成员列表的一行：左侧头像占位，右侧上方名字、下方血条与玩家技能图标。
-## 绑定一个 Unit 后跟随其生命值与技能冷却变化；颜色与头顶血条保持一致。
+## 我方成员列表的一行：左侧头像占位，右侧上方名字与等级、下方血条与玩家技能图标。
+## 绑定一个 Unit 后跟随其生命值、等级经验与技能冷却变化；颜色与头顶血条保持一致。
 ## 只有玩家行显示两个技能图标：左侧为右键技能，右侧为 Shift 技能。
 
 const EMPTY_SKILL_ICON_COLOR := Color(0.14, 0.17, 0.22, 0.95)
@@ -27,15 +27,19 @@ var _skill_texts: Array[String] = ["", ""]
 
 ## 绑定球员单位并立即刷新显示；重复绑定会先断开旧单位的信号。
 func bind_unit(unit: Unit) -> void:
-	if _unit != null and _unit.health_changed.is_connected(_on_unit_health_changed):
-		_unit.health_changed.disconnect(_on_unit_health_changed)
+	if _unit != null:
+		if _unit.health_changed.is_connected(_on_unit_health_changed):
+			_unit.health_changed.disconnect(_on_unit_health_changed)
+		if _unit.experience_changed.is_connected(_on_unit_experience_changed):
+			_unit.experience_changed.disconnect(_on_unit_experience_changed)
 
 	_unit = unit
-	name_label.text = unit.display_name if not unit.display_name.is_empty() else "球员"
 	avatar.color = unit.health_bar_color
 	_apply_health_bar_color(unit.health_bar_color)
 	_on_unit_health_changed(unit.get_health(), unit.max_health)
 	unit.health_changed.connect(_on_unit_health_changed)
+	_on_unit_experience_changed(unit.level, unit.experience, unit.experience_to_next_level)
+	unit.experience_changed.connect(_on_unit_experience_changed)
 
 	_show_skills = unit is Player
 	skills.visible = _show_skills
@@ -53,6 +57,14 @@ func _process(_delta: float) -> void:
 func _on_unit_health_changed(current_health: float, max_health: float) -> void:
 	health_bar.max_value = max_health
 	health_bar.value = current_health
+
+
+## 名字后显示当前等级；经验进度在赛前详情与升级时同步到 UnitProfile（D-070）。
+func _on_unit_experience_changed(current_level: int, _experience: int, _experience_to_next: int) -> void:
+	if _unit == null:
+		return
+	var display_name := _unit.display_name if not _unit.display_name.is_empty() else "球员"
+	name_label.text = "%s  Lv.%d" % [display_name, current_level]
 
 
 ## 刷新玩家两个技能图标：冷却中在中央显示向上取整的整数，否则显示技能名首字。

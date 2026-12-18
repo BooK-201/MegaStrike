@@ -1,6 +1,6 @@
 [gd_scene load_steps=2 format=3]
 
-[ext_resource type="Script" path="res://scripts/flow/flow_screen.gd" id="1_screen"]
+[ext_resource type="Script" path="res://scripts/flow/match_result.gd" id="1_result"]
 
 [node name="MatchResult" type="Control"]
 layout_mode = 3
@@ -9,7 +9,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-script = ExtResource("1_screen")
+script = ExtResource("1_result")
 
 [node name="Background" type="ColorRect" parent="."]
 layout_mode = 1
@@ -28,7 +28,29 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Button" type="Button" parent="Center"]
+[node name="Content" type="VBoxContainer" parent="Center"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Title" type="Label" parent="Center/Content"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.97, 1, 1)
+theme_override_font_sizes/font_size = 32
+text = "比赛结算"
+horizontal_alignment = 1
+
+[node name="SummaryLabel" type="Label" parent="Center/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(800, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.82, 0.88, 0.96, 1)
+theme_override_font_sizes/font_size = 18
+text = "正在结算…"
+horizontal_alignment = 1
+autowrap_mode = 1
+
+[node name="Button" type="Button" parent="Center/Content"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_horizontal = 4
 text = "下一场"

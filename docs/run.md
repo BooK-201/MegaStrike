@@ -23,7 +23,8 @@
 ## 0. 当前实现（部分）
 
 - `scripts/run/run_state.gd`：`RunState`（`RefCounted`）持有 `run_seed`、`map_pool_tag`、`roster`、`lineup`、队伍种子随机流、独立地图随机流与独立对手队伍随机流；`map_pool_tag` 由外部指定，为空时地图抽取退回全部地图；`start_new_run()` 生成玩家个体，再按种子抽取队友；`roll_next_map_index()` 供流程层每场准备前抽取地图索引；`roll_next_opponent_index()` 供流程层每场准备前抽取对手队伍索引。
-- `scripts/run/unit_profile.gd`：`UnitProfile`（`RefCounted`）保存个体快照，字段为 `id`、`display_name`、`preset_id`、`tag`、数值、两个技能 id（`skill_ids`）与 `is_user`。
+- `scripts/run/unit_profile.gd`：`UnitProfile`（`RefCounted`）保存个体快照，字段为 `id`、`display_name`、`preset_id`、`tag`、数值、两个技能 id（`skill_ids`）、`is_user`、等级 `level` 与当前等级经验 `experience`。
+- 等级与经验（D-070）：玩家与队友初始 `level = 1`、`experience = 0`；`get_experience_to_next_level()` 给出 1 级的 100 与之后每级多 50 的升级需求；`gain_experience()` 结算经验并处理连续升级，升级后保留多余经验。经验在比赛中写回，随 Run 跨比赛保留，新 Run 从 1 级重新开始；升级不改变个体数值。
 - 个体数值在生成时从 `CharacterTemplate` 拷贝；模板只读，调整模板不影响已生成个体（D-019）。
 - 队伍规模由 `RunState.TEAMMATE_COUNT` 控制；当前为玩家 + 两名队友（D-020）。
 - 队伍生成使用种子随机流；地图选择使用从 Run 种子派生的独立地图随机流（D-042），对手队伍选择使用另一个从 Run 种子派生的独立随机流（D-053），三者互不消耗；地图池由 `map_pool_tag` 指定并在抽取前过滤候选地图（D-065）；自动生成种子等随机走全局随机。
@@ -74,6 +75,8 @@
 | `preset_id` | 来源角色模板的 `id`；属性以生成时快照为准 |
 | `pace` / `attack_power` / `control` | 三项可训练属性 |
 | `is_user` | 玩家本人标记；固定门将，不可招募 |
+| `level` | 等级；玩家与队友初始 1 级，升级曲线见 D-070 |
+| `experience` | 当前等级内经验；升级后保留多余经验 |
 | `jersey_number` | 球衣号，纯表现 |
 | `overall` | 计算值，不单独训练 |
 
@@ -81,7 +84,7 @@
 
 - 属性有上下限；具体上下限属于可调参数，不在文档中记录。
 - 个体基础属性来自生成时拷贝的角色模板（D-019）；之后调整模板不回写已有球员。
-- 当前实现（D-020）只拷贝模板的 `id`/`name`/`tag` 与数值；`role`、可训练属性、球衣号、`overall` 等字段尚未实现。
+- 当前实现（D-020）只拷贝模板的 `id`/`name`/`tag` 与数值；`level`、`experience` 已由 D-070 实现，`role`、可训练属性、球衣号、`overall` 等字段尚未实现。
 - 玩家本人只允许有一个；`is_user` 为真时不得被移除、替换或重复生成。
 - 招募球员的 `id` 不得与现有球员重复；名字允许重复，UI 用 `id` 区分。
 - 首版无伤病、疲劳、年龄、合同、士气。

@@ -51,7 +51,7 @@
   → PLAYING（计时、碰撞、进球）【当前无计时的比赛进行】
   → GOAL（反馈、等待重置）→ KICKOFF  【当前破门后慢动作、镜头推近与复位，再倒计时】
   → 时间结束 / 胜负条件        【当前为任一方先到 3 分】
-  → ENDED（结果面板）          【当前由 flow 的结算界面占位】
+  → ENDED（结果面板）          【当前由 flow 的结算界面显示本场经验与升级；比分/胜负与金币仍未展示】
   → 提交结算                   【设计态；run 未实现】
   → 返回 Hub                   【当前返回下一场准备】
 ```
@@ -111,6 +111,7 @@
 - 角色模板表 `CharacterTable`（`scripts/match/character_table.gd`）：`characters`（`Array[CharacterTemplate]`）；整份表只有一个共享 `.tres`：`scenes/match/character_table.tres`。
 - 一行一个具体角色；位置（`role`）与队伍不属于模板，归个体与重生点槽位。
 - `base_kick_speed` 与 `base_attack_power` 是全局换算基准，留在 `Unit`，不逐行复制。
+- 所有角色的 `strike_cooldown` 统一为同一值，不按角色浮动（D-072）。
 - 生成球员时按 `id` 查表，把字段拷贝到 `Unit`；先写字段再 `add_child`，保证 `_ready()` 同步攻击范围时读到的是模板值。
 - `id` 为空：使用 `Unit` 场景默认值；`id` 非空但查不到：报错并拒绝生成，不得静默生成默认球员。
 - 模板在运行时只读；调整模板不影响已经生成的角色（个体是生成时的快照）。
@@ -162,11 +163,12 @@
 | --- | --- | --- |
 | `deceleration` | `@export float` | 固定减速度 |
 | `bounce_wall_speed_bonus` | `@export float` | 撞弹力墙反射后增加的固定球速 |
-| `redirect(speed, direction)` | 方法 | 把速度设为 `speed`，方向设为 `direction`；零方向或非正速度时停球 |
+| `redirect(speed, direction, attacker = null)` | 方法 | 把速度设为 `speed`，方向设为 `direction`；零方向或非正速度时停球；传入攻击者时发出 `attacked` 信号 |
 | `respawn()` | 方法 | 回到重生点并清空速度 |
 | `get_radius()` | 方法 | 返回当前碰撞半径；供 AI 计算有效击打距离 |
 | `set_spawn_point(point)` | 方法 | 由 `BallSpawn` 调用，绑定重生位置 |
 | `velocity` | 继承属性 | 当前速度向量 |
+| `attacked(attacker)` | 信号 | 球被一次攻击重定向时发出；攻击者为触发本次攻击的单位节点 |
 
 球重生点接口：`spawn_ball()` 生成球，`respawn_ball()` 让球回到重生点或重新生成；`ball_scene`（`@export PackedScene`）指向球场景。
 
@@ -182,7 +184,7 @@
 - 体型：`body_scale` 缩放角色的碰撞体与外观；基础体型半径取场景碰撞体半径，`_ready()` 时按倍率生成各自的碰撞形状，不改写共享资源。
 - 攻击范围：子节点 `AttackRange`（`Area2D`，掩码 2 检测球）；半径 = 基础体型半径 × `body_scale` × `attack_range_scale`，在 `_ready()` 里同步，不需要在场景里重复配置；`attack_range_scale` 是 `Unit` 上的全局倍率（见 D-035），角色模板不逐行配置，攻击范围完全由体型倍率决定。
 - 攻击范围显示：由 `Unit._draw()` 在角色周围绘制，半径取实际攻击范围；半透明填充加一圈描边，颜色沿用该单位的 `health_bar_color`。
-- 击打：`try_strike()` 任何时候都可尝试；冷却由 `strike_cooldown` 控制；命中攻击范围内所有球。
+- 击打：`try_strike()` 任何时候都可尝试；冷却由 `strike_cooldown` 控制，所有角色统一（D-072）；命中攻击范围内所有球。
 - 攻击表现：开始一次击打时角色外观闪白，并在 `strike_cooldown` 时长内渐变恢复为正常颜色；恢复时间与击打冷却一致；重置状态时立即恢复。
 - 踢球：初速 = `base_kick_speed` × `attack_power` / `base_attack_power`，由 `get_kick_speed()` 换算；方向由 `_get_kick_direction()` 决定，默认从自身指向球，子类可覆盖。
 - 生命值：`max_health` 控制上限，基础值由 `Unit` 脚本参数给出（见 D-022）；`_ready()` 与进球后角色开始回位时通过 `reset_health()` 回满。`health_changed(current_health, max_health)` 在变化时发出。
@@ -191,6 +193,7 @@
 - 生命自动恢复（D-066）：受击后经过 `health_regen_delay` 未再扣血，生命值按 `health_regen_per_second` 缓慢恢复；失衡期间不进行缓慢恢复。
 - 失衡状态（D-066）：生命值降到 0 时进入失衡，角色仍可正常移动、击打与释放技能；失衡状态下受到攻击时击退速度乘以 `imbalance_knockback_multiplier`（击退时长不变，击退距离随速度增大），使生命值归零的那次攻击同样适用。
 - 解除失衡（D-066）：失衡状态下经过 `imbalance_recovery_delay` 未再受到攻击，则退出失衡并按 `imbalance_recovery_per_second` 快速恢复生命值；快速恢复期间再次受击会停止快速恢复，之后按普通恢复规则处理。进球后角色开始回位时与 `reset_health()` 清除失衡与恢复计时（D-067）。
+- 经验与升级（D-070）：球员节点带有 `level`、`experience` 与 `experience_to_next_level`，用于 HUD 显示；实际经验保存在 Run 的 `UnitProfile`，由球场在比赛内写回。重新开球不清空等级与经验，升级不改变移动、攻击、体型等数值。
 - 当前仍缺：击打反馈与动画、现有重攻击之外的其他扣血来源。
 
 球员节点接口：
@@ -223,6 +226,9 @@
 | `is_imbalanced()` | 方法 | 当前是否处于生命值归零后的失衡状态 |
 | `reset_health()` | 方法 | 恢复满血并清除失衡与恢复计时；初始化与进球后角色开始回位时调用 |
 | `health_changed(current_health, max_health)` | 信号 | 生命值变化时发出，供血条与成员列表刷新 |
+| `level` / `experience` / `experience_to_next_level` | 属性 | 当前等级 / 当前等级内经验 / 升到下一级所需经验；用于 HUD 显示 |
+| `set_level_progress(level, experience, experience_to_next_level)` | 方法 | 由球场同步 Run 个体的等级与经验；变化时发出 `experience_changed` |
+| `experience_changed(level, experience, experience_to_next_level)` | 信号 | 等级或经验进度变化时发出，供成员列表刷新 |
 | `move_direction` / `facing` | 属性 | 当前移动方向 / 最近一次非零移动方向 |
 | `health` | 属性 | 当前生命值 |
 | `velocity` | 继承属性 | 当前移动速度向量 |
@@ -313,6 +319,16 @@
 | `TerrainMap.is_standable_circle(position, radius)` | 方法 | 判断球员圆是否完全位于场地内且不碰墙或斜面 |
 | `TerrainMap.find_jump_landing(start, direction, distance, radius)` | 方法 | 目标可站立则直接使用；否则沿方向向前/向后搜索最近的可站立落点 |
 
+### 3.5.3 经验与升级（已实现）
+
+- 数据（D-070）：经验与等级保存在 Run 的 `UnitProfile`（`level`、`experience`），玩家与队友在新 Run 中初始为 1 级、0 经验；比赛内获得经验会写回同一个个体，并随 Run 跨比赛保留。新 Run 重新开始；升级不修改移动、攻击、体型等数值。
+- 升级曲线：1 级升 2 级需要 100 经验；从 2 级开始，每级所需经验比上一级多 50（100、150、200…）。`UnitProfile.get_experience_to_next_level()` 给出当前等级需求，`gain_experience()` 扣除阈值并处理连续升级，升级后保留多余经验。
+- 攻击命中球：我方球员每次以普通击打命中球，该球员加 1 经验；飞踢、飞弹、范围爆炸与钩子等技能命中球不加经验。`Unit.struck` 负责 +1 结算；`Ball.redirect()` 仍记录攻击者并发出 `attacked` 信号，供球门命中时的最后攻击者判定使用（D-071）。敌方、观察场与调试模式不累计经验。
+- 球击中球门：每次球门命中时，最后攻击球的我方球员加 10 经验；若最后攻击者为敌方或没有攻击者，则我方不获得这次经验。该结算在命中信号上同步执行，终局进球也会在比赛结束前完成。
+- 进球得分：我方攻破右侧球门得分时，Run 队伍 `roster` 中全部成员各加 20 经验（含未上场队员）；敌方进球不给我方加经验，敌方单位不累计经验。
+- 写回与显示：`Pitch` 记录我方单位到 `UnitProfile` 的映射，获得经验后同步更新场上单位的等级与经验进度；左侧成员列表在名字后显示 `Lv.等级`，赛前准备右栏显示我方队员的等级与当前经验。升级只记录等级，不触发其他效果。
+- 本场结算摘要（D-071）：`Pitch` 记录本场开始时每名队员的等级与每名队员获得的经验总量；`get_match_experience_summary()` 返回按 Run 队伍顺序排列的条目，含名字、是否玩家、获得经验、升级前后等级、升级数与结算后的当前经验进度。`flow` 在比赛结束后、释放球场前读取，并交给结算界面显示。
+
 ### 3.6 球门（已实现）
 
 - 入口：`scenes/match/goal.tscn`；根节点 `Goal`（`StaticBody2D`），脚本 `scripts/match/goal.gd`。
@@ -333,13 +349,13 @@
 ### 3.7.1 我方成员列表（已实现）
 
 - 入口：`UILayer/TeamList`（`VBoxContainer`，脚本 `TeamHud`，`scripts/match/team_hud.gd`）；挂在已有比赛 UI 层左侧，自上而下排列。
-- 内容：只列我方实际生成的参赛成员，按位置槽位顺序排列（可能没有玩家本人，也可能为空列表）；每行左侧是纯色方形头像占位，右侧上方是名字，下方是血条（D-049）。
+- 内容：只列我方实际生成的参赛成员，按位置槽位顺序排列（可能没有玩家本人，也可能为空列表）；每行左侧是纯色方形头像占位，右侧上方是名字与当前等级（`Lv.等级`），下方是血条（D-049、D-070）。
 - 血条：三行血条的宽度都缩短为原来的一半；血条仍按单位生命值比例填充，颜色与头顶血条一致。
-- 行场景：`scenes/match/team_member_row.tscn`，脚本 `scripts/match/team_member_row.gd`；头像与血条颜色取单位的头顶血条颜色，名字取 `Unit.display_name`。
+- 行场景：`scenes/match/team_member_row.tscn`，脚本 `scripts/match/team_member_row.gd`；头像与血条颜色取单位的头顶血条颜色，名字取 `Unit.display_name`，等级取 `Unit.level`。
 - 技能图标：只有玩家行在血条右侧显示两个方形技能图标，从左到右对应右键技能与 Shift 技能；队友行不显示图标。当前没有图标素材，图标用技能资源上的 `icon_color` 作为底色，并显示技能名首字；空栏位显示暗色方块。
 - 冷却倒计时：玩家技能进入冷却后，图标底色不变，中央改为显示剩余冷却向上取整的整数；冷却归零后立即恢复显示技能名首字或空栏位符号。加速在效果生效期间尚未进入冷却，因此不显示倒计时；效果结束后开始显示。
 - 刷新：成员行绑定玩家后按帧读取 `Unit.get_skill()` 与 `Unit.get_skill_cooldown_left()`，因此技能冷却变化和调试切换技能都会同步到图标和倒计时。
-- 数据绑定：`TeamHud.show_members()` 接收我方单位列表，逐行绑定 `Unit.health_changed`；单位扣血或回血时成员行同步刷新。
+- 数据绑定：`TeamHud.show_members()` 接收我方单位列表，逐行绑定 `Unit.health_changed` 与 `Unit.experience_changed`；单位扣血、回血或升级时成员行同步刷新。
 - 构建：`Pitch` 在生成完我方单位后调用 `show_members(_own_units)`；成员行不拦截鼠标事件，不影响玩家的鼠标击打。
 
 ### 3.8 开球与倒计时（已实现）
@@ -677,7 +693,7 @@
 
 ### 8.3 重置规则
 
-- 重置不影响比分、计时、战术。
+- 重置不影响比分、计时、战术、等级与经验。
 - 重置必须清空球的残余速度与旋转。
 - 球员回到合法站位，不能卡在墙里/球门里。
 - 重置后开球保护窗口内不能得分。
@@ -699,7 +715,7 @@
 4. 玩家确认后返回 Hub；不自动重开。
 5. 若结算失败，显示错误并允许重试；不得静默返回导致奖励丢失。
 
-当前实现：`run` 尚未实现；`flow` 收到 `match_finished` 后只显示占位的结算界面，“下一场”回到比赛准备。比分、胜负与奖励都还没有展示或写回。
+当前实现：`run` 的完整结算尚未实现；`flow` 收到 `match_finished` 后先读取球场记录的本场经验摘要，再显示结算界面（D-071）；界面显示每名队员获得的经验、升级前后等级与当前经验进度，“下一场”回到比赛准备。比分、胜负与金币奖励都还没有展示或写回。
 
 ### 9.3 幂等
 

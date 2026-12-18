@@ -61,7 +61,7 @@ func _on_body_entered(body: Node) -> void:
 		return
 
 	if body is Ball:
-		(body as Ball).redirect(ball_kick_speed, direction)
+		(body as Ball).redirect(ball_kick_speed, direction, owner_unit)
 	_consume()
 
 

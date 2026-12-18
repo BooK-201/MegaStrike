@@ -18,7 +18,7 @@ const TEAMMATE_AVATAR_COLOR := Color(0.35, 0.65, 1.0, 1.0)
 @onready var member_list: VBoxContainer = %MemberList
 @onready var map_preview: MapPreview = %MapPreview
 @onready var detail_name: Label = %DetailName
-@onready var detail_tag: Label = %DetailTag
+@onready var detail_level: Label = %DetailLevel
 @onready var detail_stats: Label = %DetailStats
 @onready var detail_skills: Label = %DetailSkills
 @onready var target_label: Label = %TargetLabel
@@ -218,37 +218,31 @@ func _sync_member_buttons() -> void:
 ## 刷新右栏预览与“上场”按钮状态；预览对象可以是任意我方队员或对方槽位角色。
 func _show_preview() -> void:
 	var profile: UnitProfile
-	var identity := ""
-	var position_text := "—"
 
 	if _preview_is_enemy:
 		profile = _preview_enemy_profile()
-		identity = "对方"
-		if _preview_enemy_slot >= 0 and _preview_enemy_slot < RunState.POSITION_COUNT:
-			position_text = RunState.POSITION_NAMES[_preview_enemy_slot]
 	elif _preview_profile_id != &"" and _run != null:
 		profile = _run.get_profile_by_id(_preview_profile_id)
-		if profile != null:
-			identity = "玩家本人" if profile.is_user else "队友"
-			position_text = _lineup_position_text(profile.id)
 
 	if profile == null:
 		detail_name.text = "未选择队员"
-		detail_tag.text = ""
+		detail_level.text = ""
 		detail_stats.text = ""
 		detail_skills.text = ""
 	else:
 		detail_name.text = profile.display_name
-		detail_tag.text = "特质：%s    身份：%s    位置：%s" % [
-			String(profile.tag) if profile.tag != &"" else "—",
-			identity,
-			position_text,
-		]
+		detail_level.text = ""
+		if _run != null and _run.roster.has(profile):
+			detail_level.text = "Lv.%d  经验 %d/%d" % [
+				profile.level,
+				profile.experience,
+				profile.get_experience_to_next_level(),
+			]
 		detail_stats.text = "\n".join(PackedStringArray([
-			"移动速度：%.0f" % profile.move_speed,
-			"攻击力：%.0f" % profile.attack_power,
-			"体型倍率：%.2f" % profile.body_scale,
-			"击打冷却：%.2f 秒" % profile.strike_cooldown,
+			"血量：%.0f" % Unit.BASE_MAX_HEALTH,
+			"速度：%.0f" % profile.move_speed,
+			"力量：%.0f" % profile.attack_power,
+			"体型：%.2f" % profile.body_scale,
 		]))
 		detail_skills.text = "技能\n右键：%s\nShift：%s" % [
 			_skill_name(profile.skill_ids[0]),
@@ -292,14 +286,6 @@ func _enemy_template_for_slot(slot: int) -> CharacterTemplate:
 	if _enemy_team == null or slot < 0 or slot >= _enemy_team.character_ids.size():
 		return null
 	return CHARACTER_TABLE.get_by_id(_enemy_team.character_ids[slot])
-
-
-## 队员当前占用的位置名；未上场时返回“未上场”。
-func _lineup_position_text(profile_id: StringName) -> String:
-	for position in range(RunState.POSITION_COUNT):
-		if _run != null and _run.lineup[position] == profile_id:
-			return RunState.POSITION_NAMES[position]
-	return "未上场"
 
 
 func _skill_name(skill_id: StringName) -> String:

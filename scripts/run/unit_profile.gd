@@ -26,14 +26,29 @@ var attack_power: float = 0.0
 ## 体型倍率：缩放角色外观与碰撞体；攻击范围由体型决定。
 var body_scale: float = 1.0
 
-## 击打冷却，单位：秒。
-var strike_cooldown: float = 0.0
+## 击打冷却，单位：秒；所有角色统一为 0.7 秒（D-072）。
+var strike_cooldown: float = 0.7
 
 ## 两个技能栏位引用的技能 id 快照；空字符串表示空栏位。
 var skill_ids: Array[StringName] = [&"", &""]
 
 ## 是否玩家本人；玩家本人在一轮 Run 内只有一个。
 var is_user: bool = false
+
+## 初始等级；玩家与队友从 1 级开始。
+const INITIAL_LEVEL: int = 1
+
+## 1 级升到 2 级所需经验（D-070）。
+const BASE_EXPERIENCE_TO_LEVEL: int = 100
+
+## 从 2 级开始，每升一级所需经验比上一级额外增加的量（D-070）。
+const EXPERIENCE_STEP_PER_LEVEL: int = 50
+
+## 当前等级；升级后保留多余经验，等级只增不减。
+var level: int = INITIAL_LEVEL
+
+## 当前等级内已累积的经验；达到升级所需经验后扣除并提升等级。
+var experience: int = 0
 
 
 ## 从角色模板生成一个个体快照；模板为空时返回空个体。
@@ -52,3 +67,23 @@ static func from_template(template: CharacterTemplate, user_owned: bool) -> Unit
 	profile.skill_ids = template.skill_ids.duplicate()
 	profile.is_user = user_owned
 	return profile
+
+
+## 当前等级升级到下一级所需经验：1 级为 100，从 2 级开始每级比上一级多 50（D-070）。
+func get_experience_to_next_level() -> int:
+	return BASE_EXPERIENCE_TO_LEVEL + EXPERIENCE_STEP_PER_LEVEL * maxi(level - 1, 0)
+
+
+## 增加经验并处理连续升级；返回本次提升的等级数。
+## 负数或零不生效；升级后保留超过阈值的经验，不修改球员数值。
+func gain_experience(amount: int) -> int:
+	if amount <= 0:
+		return 0
+
+	experience += amount
+	var levels_gained := 0
+	while experience >= get_experience_to_next_level():
+		experience -= get_experience_to_next_level()
+		level += 1
+		levels_gained += 1
+	return levels_gained

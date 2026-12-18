@@ -92,7 +92,7 @@ func _on_trigger_body_entered(body: Node) -> void:
 		var pull_direction := owner_unit.global_position - (body as Ball).global_position
 		if pull_direction.is_zero_approx():
 			pull_direction = direction
-		(body as Ball).redirect(maxf(ball_pull_speed, 0.0), pull_direction)
+		(body as Ball).redirect(maxf(ball_pull_speed, 0.0), pull_direction, owner_unit)
 		_consume()
 
 

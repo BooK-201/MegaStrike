@@ -11,6 +11,9 @@ signal health_changed(current_health: float, max_health: float)
 ## 单位尝试击打后发出；hit_ball 表示本次是否真正击中了球。
 signal struck(striker: Unit, hit_ball: bool)
 
+## 等级或经验进度变化时发出；供我方成员列表刷新。
+signal experience_changed(level: int, experience: int, experience_to_next_level: int)
+
 ## 每个角色的技能栏位数：第一技能与第二技能。
 const SKILL_SLOT_COUNT: int = 2
 
@@ -35,6 +38,9 @@ const SKILL_EFFECT_GROUP: StringName = &"skill_effects"
 const TEAM_OWN: int = 0
 const TEAM_ENEMY: int = 1
 
+## 基础最大生命值；当前角色模板不覆盖该值，赛前详情也读取此常量（D-022）。
+const BASE_MAX_HEALTH: float = 100.0
+
 ## 当前队伍；默认我方，Pitch 生成敌方单位时会改为 TEAM_ENEMY。
 var team: int = TEAM_OWN
 
@@ -45,7 +51,7 @@ var terrain_map: TerrainMap
 @export var display_name: String = ""
 
 ## 最大生命值。
-@export var max_health: float = 100.0
+@export var max_health: float = BASE_MAX_HEALTH
 
 ## 未失衡时，受击后经过多长时间没有再次扣血才开始缓慢恢复。
 @export var health_regen_delay: float = 3.0
@@ -89,8 +95,8 @@ var terrain_map: TerrainMap
 ## 攻击范围 = 体型（碰撞半径） × 该倍率。
 @export var attack_range_scale: float = 1.6
 
-## 击打冷却，单位：秒。
-@export var strike_cooldown: float = 0.6
+## 击打冷却，单位：秒；所有角色统一为 0.7 秒，不随角色浮动（D-072）。
+@export var strike_cooldown: float = 0.7
 
 ## 攻击力等于基准值时的击球初速；实际初速 = base_kick_speed × attack_power / base_attack_power。
 @export var base_kick_speed: float = 200.0
@@ -100,6 +106,11 @@ var move_direction := Vector2.ZERO
 
 ## 最近一次非零移动方向；球与自身中心重合时用作击球方向。
 var facing := Vector2.RIGHT
+
+## 当前等级与当前等级内的经验；正式流程由 Run 的 UnitProfile 同步，用于 HUD 显示（D-070）。
+var level: int = 1
+var experience: int = 0
+var experience_to_next_level: int = 100
 
 var _strike_cooldown_left := 0.0
 
@@ -355,7 +366,7 @@ func _apply_fly_kick_hits() -> void:
 
 		if body is Ball:
 			_fly_kick_hit_ids[target_id] = true
-			(body as Ball).redirect(_fly_kick_ball_kick_speed, _fly_kick_direction)
+			(body as Ball).redirect(_fly_kick_ball_kick_speed, _fly_kick_direction, self)
 			continue
 
 		var target := body as Unit
@@ -858,6 +869,20 @@ func set_body_color(color: Color) -> void:
 	_stop_strike_flash()
 
 
+## 同步等级与经验进度；数值未变化时不重复发信号。重新开球不会清空这些数据。
+func set_level_progress(new_level: int, new_experience: int, new_experience_to_next_level: int) -> void:
+	var clamped_level := maxi(new_level, 1)
+	var clamped_next := maxi(new_experience_to_next_level, 1)
+	var clamped_experience := clampi(new_experience, 0, clamped_next - 1)
+	if level == clamped_level and experience == clamped_experience and experience_to_next_level == clamped_next:
+		return
+
+	level = clamped_level
+	experience = clamped_experience
+	experience_to_next_level = clamped_next
+	experience_changed.emit(level, experience, experience_to_next_level)
+
+
 ## 攻击范围内当前是否有球；供外部控制器判断是否击打，避免空挥进入冷却。
 func has_ball_in_attack_range() -> bool:
 	for body in attack_range.get_overlapping_bodies():
@@ -1006,7 +1031,7 @@ func _kick(ball: Ball, direction: Vector2 = Vector2.ZERO, power_scale: float = 1
 		kick_direction = _get_kick_direction(ball)
 	if kick_direction.is_zero_approx():
 		kick_direction = facing
-	ball.redirect(get_kick_speed() * maxf(power_scale, 0.0), kick_direction)
+	ball.redirect(get_kick_speed() * maxf(power_scale, 0.0), kick_direction, self)
 
 
 ## 按攻击力换算击球初速：攻击力越大球速越快；基准值非正时不产生球速。

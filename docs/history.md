@@ -565,6 +565,33 @@
 - 文档同步：`docs/flow.md` 第 8 节、`docs/history.md`。
 - 只读验证：`match_prepare.tscn` 无头 smoke load 退出码 0、无 `ERROR` / `SCRIPT ERROR`；未做窗口试玩与视觉验收。
 
+## 2026-12-18：经验值与升级系统
+
+- 用户要求：比赛中攻击到球加 1 经验，球打到球门加 10 经验，进球得分全队加 20 经验；玩家与队友初始 1 级、0 经验，1 级升 2 级需 100 经验，从 2 级开始每级所需经验比上一级多 50。追加正式决策 D-070，并将当前改动合并到 `main` 后从 `main` 新建 `feat/exp-level-system`。
+- `UnitProfile` 新增 `level`、`experience`、`get_experience_to_next_level()` 与 `gain_experience()`；经验与等级随 Run 跨比赛保留，升级不修改球员数值。
+- `Ball.redirect()` 增加可选攻击者并发出 `attacked` 信号；击打、飞踢、飞弹、范围爆炸与钩子命中球时传入攻击者，由 `Pitch` 统一给玩家队伍攻击者加 1 经验。
+- `Pitch` 记录最后攻击者与单位到 `UnitProfile` 的映射；球门每次命中时给最后攻击球的我方球员加 10 经验，我方进球时给 Run `roster` 全体成员加 20 经验。球门命中经验采用同步信号，终局进球也能在结束前结算。
+- 左侧成员列表在名字后显示等级；赛前准备右栏为我方队员显示等级与当前经验。
+- 文档同步：`docs/design_decisions.md`（D-070）、`docs/match.md`（3.4、3.5、3.5.3、3.7.1、8.3）、`docs/run.md`（第 0、2.2 节）、`docs/flow.md`（第 8 节）、`project_index.md`（第 1、2、5 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`unit_profile.gd`、`ball.gd`、`unit.gd`、`pitch.gd`、`team_member_row.gd`、`skill_missile.gd`、`skill_area.gd`、`skill_hook_projectile.gd`、`match_prepare.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn` 120 帧与 `match_prepare.tscn` 60 帧 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与实际得分经验结算验证。
+
+## 2026-12-18：技能命中不加经验与结算界面显示经验升级
+
+- 用户要求：技能命中球不加经验；比赛结束后结算界面显示获得经验和升级。追加正式决策 D-071，局部修订 D-070 中“攻击到球按击打与技能统一结算 +1”的说明。
+- +1 经验改由 `Unit.struck`（普通击打命中球）触发；`Ball.attacked` 与 `Pitch._on_ball_attacked()` 只记录最后攻击者，供球门命中时结算 +10；飞踢、飞弹、范围爆炸与钩子等技能命中球不再增加经验。
+- `Pitch` 新增本场起始等级与经验获取累计，`get_match_experience_summary()` 返回每名队员的获得经验、升级前后等级、升级数与当前经验进度；`flow` 在释放球场前读取并传给结算界面。
+- 新增 `scripts/flow/match_result.gd`，`match_result.tscn` 改为结算专用界面，显示每名队员经验与升级、本场总经验与升级人数，保留“下一场”按钮。
+- 文档同步：`docs/design_decisions.md`（D-071）、`docs/match.md`（2.1、3.5.3、9.2）、`docs/flow.md`（第 0、2、3、4、5 节）、`project_index.md`（第 1、2 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`pitch.gd`、`game_flow.gd`、`match_result.gd` 的 `--check-only` 退出码均为 0；`match_result.tscn` 30 帧、`pitch.tscn` 120 帧与主场景 60 帧 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与实际经验/升级结算验证。
+
+## 2026-12-18：击打冷却统一与赛前详情字段调整
+
+- 用户要求：所有球员击打冷却统一为 0.7 秒，不要有浮动；赛前准备球员详情不显示特质、身份、位置，改为显示血量、速度、力量、体型；等级与经验移到名字右边显示。追加正式决策 D-072、D-073。
+- 角色模板表 10 名角色的 `strike_cooldown` 全部改为 0.7；`Unit` 与 `UnitProfile` 的击打冷却默认值同步为 0.7，击打闪白恢复时长继续取该值。
+- `match_prepare` 右栏移除 `DetailTag`，将 `DetailName` 与新增的 `DetailLevel` 放入 `NameRow` 同行显示名字、等级与当前经验；等级与经验仅我方队员显示。`DetailStats` 改为血量、速度、力量、体型，不再显示击打冷却；血量读取新增的 `Unit.BASE_MAX_HEALTH`。
+- 文档同步：`docs/design_decisions.md`（D-072、D-073）、`docs/flow.md`（第 3、8 节）、`docs/match.md`（3.3.1、3.5）、`project_index.md`（第 1 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`unit.gd`、`unit_profile.gd`、`match_prepare.gd` 的 `--check-only` 退出码均为 0；`match_prepare.tscn`、`pitch.tscn` 与主场景 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与视觉验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
