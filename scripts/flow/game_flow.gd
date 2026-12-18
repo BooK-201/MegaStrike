@@ -109,8 +109,9 @@ func _describe_opponent_team(team: TeamPreset) -> String:
 	return "%s（%s）" % [team.display_name, "、".join(names)]
 
 
-func _show_match_result() -> void:
+func _show_match_result(experience_entries: Array[Dictionary]) -> void:
 	_show_screen(MATCH_RESULT_SCENE, _show_match_prepare)
+	_screen.call("show_summary", experience_entries)
 
 
 ## 换屏：清掉上一屏，把新界面挂到 Main.UILayer，并连接它的推进信号。
@@ -135,8 +136,12 @@ func _start_match() -> void:
 
 
 func _on_match_finished() -> void:
+	# 先读取本场经验摘要，再释放球场；经验与等级已写回 Run，结算界面只展示本场结果。
+	var experience_entries: Array[Dictionary] = []
+	if _pitch != null and is_instance_valid(_pitch):
+		experience_entries = _pitch.get_match_experience_summary()
 	_clear_pitch()
-	_show_match_result()
+	_show_match_result(experience_entries)
 
 
 func _on_main_menu_advanced() -> void:

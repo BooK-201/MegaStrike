@@ -551,6 +551,15 @@
 - 文档同步：`docs/design_decisions.md`（D-070）、`docs/match.md`（3.4、3.5、3.5.3、3.7.1、8.3）、`docs/run.md`（第 0、2.2 节）、`docs/flow.md`（第 8 节）、`project_index.md`（第 1、2、5 节）、`docs/history.md`。
 - 只读验证：`--import` 成功；`unit_profile.gd`、`ball.gd`、`unit.gd`、`pitch.gd`、`team_member_row.gd`、`skill_missile.gd`、`skill_area.gd`、`skill_hook_projectile.gd`、`match_prepare.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn` 120 帧与 `match_prepare.tscn` 60 帧 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与实际得分经验结算验证。
 
+## 2026-12-18：技能命中不加经验与结算界面显示经验升级
+
+- 用户要求：技能命中球不加经验；比赛结束后结算界面显示获得经验和升级。追加正式决策 D-071，局部修订 D-070 中“攻击到球按击打与技能统一结算 +1”的说明。
+- +1 经验改由 `Unit.struck`（普通击打命中球）触发；`Ball.attacked` 与 `Pitch._on_ball_attacked()` 只记录最后攻击者，供球门命中时结算 +10；飞踢、飞弹、范围爆炸与钩子等技能命中球不再增加经验。
+- `Pitch` 新增本场起始等级与经验获取累计，`get_match_experience_summary()` 返回每名队员的获得经验、升级前后等级、升级数与当前经验进度；`flow` 在释放球场前读取并传给结算界面。
+- 新增 `scripts/flow/match_result.gd`，`match_result.tscn` 改为结算专用界面，显示每名队员经验与升级、本场总经验与升级人数，保留“下一场”按钮。
+- 文档同步：`docs/design_decisions.md`（D-071）、`docs/match.md`（2.1、3.5.3、9.2）、`docs/flow.md`（第 0、2、3、4、5 节）、`project_index.md`（第 1、2 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`pitch.gd`、`game_flow.gd`、`match_result.gd` 的 `--check-only` 退出码均为 0；`match_result.tscn` 30 帧、`pitch.tscn` 120 帧与主场景 60 帧 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与实际经验/升级结算验证。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
