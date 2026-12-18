@@ -21,6 +21,8 @@ const SUPPORT_REBOUND_PROGRESS := 0.5
 const SUPPORT_REBOUND_DEEP_PROGRESS := 0.7
 ## 球速达到参考球速的该比例时，视为快速运动中的二点球。
 const SUPPORT_REBOUND_SPEED_RATIO := 0.3
+## 门将接近目标点时的减速半径：越接近目标移动越慢，避免在慢速目标附近反复起步与停步。
+const KEEPER_ARRIVE_RADIUS := 8.0
 
 ## 所属单位；由 Pitch 在生成单位时注入。
 var unit: Unit
@@ -68,10 +70,8 @@ var keeper_lane_limit := 72.0
 var keeper_advance_limit := 48.0
 ## 门将站位纵深占“球到本方球门线距离”的比例。
 var keeper_depth_ratio := 0.55
-## 球朝本方球门运动时，门将纵深向门线回收的比例。
+## 球朝本方球门运动时，门将纵深向门线回收的比例；只在球未到最大前压边界时生效。
 var keeper_threat_depth_scale := 0.7
-## 门将目标保持时间，单位：秒；球到身后或朝球门运动时立即重新判断。
-var keeper_target_hold_time := 0.2
 ## 门将主动接球时，最多从当前位置移动的距离，单位：像素。
 var keeper_challenge_range := 96.0
 ## 门将主动接球时允许离开本方球门线的最大纵深，单位：像素。
@@ -148,9 +148,8 @@ var _contact_elapsed := 0.0
 var _support_mode := SupportMode.RUN
 var _support_target := Vector2.ZERO
 var _support_hold_left := 0.0
-## 门将当前目标、保持计时与调试状态。
+## 门将当前目标与调试状态；目标每帧按球位重算，不额外保持。
 var _keeper_target := Vector2.ZERO
-var _keeper_hold_left := 0.0
 var _keeper_debug := "守位"
 ## 球被踢出后的个人反应计时。
 var _reaction_left := 0.0
@@ -175,7 +174,6 @@ func reset() -> void:
 	_contact_elapsed = 0.0
 	_support_mode = SupportMode.RUN
 	_support_hold_left = 0.0
-	_keeper_hold_left = 0.0
 	_keeper_debug = "守位"
 	_reaction_left = 0.0
 	_last_ball_event_id = 0
@@ -215,7 +213,7 @@ func update(world: WorldView, delta: float) -> void:
 	target_position = self_state.position
 
 	if role == Role.GOALKEEPER:
-		_update_goalkeeper(world, self_state, delta)
+		_update_goalkeeper(world, self_state)
 	elif is_primary_chaser:
 		_update_chaser(world, self_state)
 	else:
@@ -259,7 +257,8 @@ func _skill_block_reason(self_state: WorldView.UnitSnapshot, slot: int) -> Strin
 	return ""
 
 
-## 更新个人反应：球被踢出后，各 AI 按自己的延迟响应新球路；踢球者与其他单位走同一套反应延迟。
+## 更新个人反应：球被踢出后，其他 AI 按自己的延迟响应新球路；
+## 踢球者本人知道自己的出球方向，不进入反应延迟，下一帧即可继续按新球路行动。
 func _update_reaction(world: WorldView, delta: float) -> void:
 	var step := maxf(delta, 0.0)
 	_reaction_left = maxf(_reaction_left - step, 0.0)
@@ -267,25 +266,28 @@ func _update_reaction(world: WorldView, delta: float) -> void:
 	if world.ball_event_id == _last_ball_event_id:
 		return
 	_last_ball_event_id = world.ball_event_id
+	if world.ball_last_kicker == unit:
+		_reaction_left = 0.0
+		return
 	_reaction_left = maxf(_reaction_left, maxf(reaction_time, 0.0) + _reaction_offset)
 
 
 ## 门将：按球距本方球门的距离选择纵深，站在球门到球的连线上；球到身后或朝球门飞来时回收封门。
-func _update_goalkeeper(world: WorldView, self_state: WorldView.UnitSnapshot, delta: float) -> void:
+## 目标每帧重算并平滑接近，避免球离得远时在最大前压边界附近反复起步、停步。
+func _update_goalkeeper(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var attack_sign := _attack_sign()
 	var goal_x := _own_goal_line_x(world, attack_sign)
-	var ball_behind := (self_state.position.x - world.ball_position.x) * attack_sign > 0.0
-	var ball_toward_goal := -world.ball_velocity.x * attack_sign > 0.0
-	_keeper_hold_left = maxf(_keeper_hold_left - maxf(delta, 0.0), 0.0)
-	if _keeper_hold_left <= 0.0 or ball_behind or ball_toward_goal:
-		_keeper_target = _choose_keeper_target(world, self_state, goal_x)
-		_keeper_hold_left = maxf(keeper_target_hold_time, 0.0)
+	_keeper_target = _choose_keeper_target(world, self_state, goal_x)
 
 	debug_state = _keeper_debug
-	_set_move_target(world, self_state, _keeper_target, 0.7)
+	# 只在常规站位时平滑接近；接球与退到门线拦截点时要保持全速。
+	var arrival_radius := KEEPER_ARRIVE_RADIUS if _keeper_debug == "出击" or _keeper_debug == "守位" else 0.0
+	_set_move_target(world, self_state, _keeper_target, 0.7, arrival_radius)
 
 
 ## 门将选点：纵深由球到门线的距离决定；横向取球门到球连线在当前纵深的交点。
+## 球已远离球门、纵深被限制在最大前压边界时，不按球速向门线回收，避免在边界来回抽动。
+## 能提前接到球时优先去接球，而不是先退到门线沿球路后退。
 func _choose_keeper_target(world: WorldView, self_state: WorldView.UnitSnapshot, goal_x: float) -> Vector2:
 	var attack_sign := _attack_sign()
 	var goal := _own_goal_position(world)
@@ -293,14 +295,22 @@ func _choose_keeper_target(world: WorldView, self_state: WorldView.UnitSnapshot,
 	var home_depth := maxf((home_position.x - goal_x) * attack_sign, min_depth)
 	var max_depth := home_depth + maxf(keeper_advance_limit, 0.0)
 	var ball_from_goal := maxf((world.ball_position.x - goal_x) * attack_sign, 0.0)
-	var depth := clampf(ball_from_goal * clampf(keeper_depth_ratio, 0.0, 1.0), min_depth, max_depth)
+	var base_depth := ball_from_goal * clampf(keeper_depth_ratio, 0.0, 1.0)
+	var depth := clampf(base_depth, min_depth, max_depth)
 
-	var toward_goal_speed := -world.ball_velocity.x * attack_sign
-	var threat := clampf(toward_goal_speed / maxf(ball_speed_reference, 0.001), 0.0, 1.0)
-	depth = clampf(depth * lerpf(1.0, clampf(keeper_threat_depth_scale, 0.0, 1.0), threat), min_depth, max_depth)
+	if base_depth < max_depth:
+		var toward_goal_speed := -world.ball_velocity.x * attack_sign
+		var threat := clampf(toward_goal_speed / maxf(ball_speed_reference, 0.001), 0.0, 1.0)
+		depth = clampf(depth * lerpf(1.0, clampf(keeper_threat_depth_scale, 0.0, 1.0), threat), min_depth, max_depth)
 
 	var ball_behind := (self_state.position.x - world.ball_position.x) * attack_sign > 0.0
 	_keeper_debug = "出击" if depth > home_depth + 1.0 else "守位"
+
+	var challenge_target := _keeper_challenge_target(world, self_state, goal_x)
+	if challenge_target != Vector2.INF:
+		_keeper_debug = "接球"
+		return world.clamp_to_field(challenge_target, EDGE_MARGIN)
+
 	if ball_behind:
 		depth = min_depth
 		_keeper_debug = "退防"
@@ -312,11 +322,6 @@ func _choose_keeper_target(world: WorldView, self_state: WorldView.UnitSnapshot,
 		target_y = shot_y
 		_keeper_debug = "退防"
 	else:
-		# 球在身后时同样先判断能否短距离接到；接不到才退回门线封堵。
-		var challenge_target := _keeper_challenge_target(world, self_state, goal_x)
-		if challenge_target != Vector2.INF:
-			_keeper_debug = "接球"
-			return world.clamp_to_field(challenge_target, EDGE_MARGIN)
 		target_y = _keeper_line_y(world, goal_x + attack_sign * depth, goal)
 
 	target_y = clampf(target_y, goal.y - keeper_lane_limit, goal.y + keeper_lane_limit)
@@ -324,14 +329,20 @@ func _choose_keeper_target(world: WorldView, self_state: WorldView.UnitSnapshot,
 
 
 ## 门将短距离可接的球：预测能赶到、且不会离开球门太远时，直接去接球位置。
+## 球朝本方球门运动时，接球点必须比当前位置更远离球门；接不到就交给门线退防，不沿球路倒追。
 func _keeper_challenge_target(world: WorldView, self_state: WorldView.UnitSnapshot, goal_x: float) -> Vector2:
 	var reach := self_state.attack_radius + world.ball_radius
 	var velocity_scale := clampf(1.0 - prediction_error, 0.0, 1.0)
 	var intercept := world.find_intercept_position(self_state.position, self_state.move_speed, reach, velocity_scale)
 	if intercept.distance_to(self_state.position) > maxf(keeper_challenge_range, 0.0):
 		return Vector2.INF
-	var depth := (intercept.x - goal_x) * _attack_sign()
+	var attack_sign := _attack_sign()
+	var depth := (intercept.x - goal_x) * attack_sign
 	if depth < 0.0 or depth > maxf(keeper_challenge_depth, 0.0):
+		return Vector2.INF
+	var toward_goal_speed := -world.ball_velocity.x * attack_sign
+	var keeper_depth := (self_state.position.x - goal_x) * attack_sign
+	if toward_goal_speed > 0.0 and depth < keeper_depth:
 		return Vector2.INF
 	return intercept
 
@@ -540,19 +551,33 @@ func _attack_sign() -> float:
 
 
 ## 设置移动目标：把目标约束到场地内，叠加队友/对手避让后输出意图。
-func _set_move_target(world: WorldView, self_state: WorldView.UnitSnapshot, target: Vector2, separation_weight: float) -> void:
+## arrival_radius 大于 0 时按距离比例降低移动速度，用于门将平滑接近会缓慢移动的目标。
+func _set_move_target(
+	world: WorldView,
+	self_state: WorldView.UnitSnapshot,
+	target: Vector2,
+	separation_weight: float,
+	arrival_radius: float = 0.0
+) -> void:
 	var clamped := world.clamp_to_field(target, EDGE_MARGIN)
 	target_position = clamped
 
 	var move_target := world.find_next_move_target(self_state.position, clamped)
 	var to_target := move_target - self_state.position
+	var distance := to_target.length()
 	var desired := Vector2.ZERO
-	if to_target.length() > STOP_DISTANCE:
-		desired = to_target.normalized()
+	if arrival_radius > 0.0:
+		if distance > 0.01:
+			desired = to_target / distance * clampf(distance / arrival_radius, 0.0, 1.0)
+	elif distance > STOP_DISTANCE:
+		desired = to_target / distance
 
 	var steering := desired + _separation(world, self_state) * separation_weight
 	if steering.length() > 0.01:
-		intent.move_direction = steering.normalized()
+		if arrival_radius > 0.0:
+			intent.move_direction = steering.limit_length(1.0)
+		else:
+			intent.move_direction = steering.normalized()
 	else:
 		intent.move_direction = Vector2.ZERO
 

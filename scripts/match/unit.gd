@@ -47,6 +47,21 @@ var terrain_map: TerrainMap
 ## 最大生命值。
 @export var max_health: float = 100.0
 
+## 未失衡时，受击后经过多长时间没有再次扣血才开始缓慢恢复。
+@export var health_regen_delay: float = 3.0
+
+## 未失衡时的缓慢恢复速率，单位：生命值/秒。
+@export var health_regen_per_second: float = 5.0
+
+## 失衡状态下受击时的击退速度倍率；击退时长不变，因此击退距离同比例增加。
+@export var imbalance_knockback_multiplier: float = 2.0
+
+## 失衡状态下经过多长时间没有再次受击才退出失衡。
+@export var imbalance_recovery_delay: float = 5.0
+
+## 退出失衡后的快速恢复速率，单位：生命值/秒。
+@export var imbalance_recovery_per_second: float = 25.0
+
 ## 头顶血条颜色；默认蓝色，玩家场景与敌方生成处会覆盖。
 @export var health_bar_color: Color = Color(0.2, 0.7, 1, 1):
 	set(value):
@@ -100,8 +115,10 @@ var _skill_active: Array[bool] = [false, false]
 ## 正在生效的移动速度增益；每项包含倍率、剩余时长、栏位与结束后开始的冷却。
 var _speed_boosts: Array[Dictionary] = []
 
-## 重攻击造成的击退位移。
+## 重攻击造成的击退位移；速度在持续时间内从初始值线性降到零。
 var _knockback_velocity := Vector2.ZERO
+var _knockback_start_velocity := Vector2.ZERO
+var _knockback_duration := 0.0
 var _knockback_remaining := 0.0
 
 ## 跳跃产生的快速位移；期间不会被攻击命中，并可越过墙体。
@@ -152,6 +169,15 @@ var _flash_tween: Tween
 
 ## 当前生命值；初始与重新开球后的值由 reset_health() 设为 max_health。
 var health: float = 0.0
+
+## 距离上一次受击的累计时间；用于缓慢恢复与解除失衡。
+var _time_since_last_hit := 0.0
+
+## 生命值归零后进入的失衡状态；期间受击击退增强，且不进行缓慢恢复。
+var _imbalanced := false
+
+## 退出失衡后的快速恢复阶段；回满或再次受击时结束。
+var _fast_recovering := false
 
 @onready var body_shape: CollisionShape2D = $CollisionShape2D
 @onready var visual: Polygon2D = $Visual
@@ -230,6 +256,7 @@ func _physics_process(delta: float) -> void:
 	_tick_speed_boosts(delta)
 	_tick_knockback_state(delta)
 	_tick_skill_charge(delta)
+	_tick_health_recovery(delta)
 
 	if _jump_remaining > 0.0:
 		_update_jump(delta)
@@ -256,12 +283,14 @@ func _tick_skill_cooldowns(delta: float) -> void:
 		_skill_cooldown_left[index] = maxf(_skill_cooldown_left[index] - delta, 0.0)
 
 
-## 推进击退的剩余时间；到点后由普通移动接管。
+## 推进击退的剩余时间；速度随剩余时间线性衰减到零，到点后由普通移动接管。
 func _tick_knockback_state(delta: float) -> void:
 	if _knockback_remaining > 0.0:
 		_knockback_remaining = maxf(_knockback_remaining - delta, 0.0)
 		if _knockback_remaining <= 0.0:
 			_knockback_velocity = Vector2.ZERO
+		elif _knockback_duration > 0.0:
+			_knockback_velocity = _knockback_start_velocity * (_knockback_remaining / _knockback_duration)
 
 
 ## 推进跳跃位移；期间碰撞掩码为 0，可直接越过墙体，到点后精确落到已校验的落点。
@@ -366,7 +395,9 @@ func start_fly_kick(
 	_finish_jump()
 	_finish_fly_kick()
 	_cancel_skill_action()
+	_knockback_start_velocity = Vector2.ZERO
 	_knockback_velocity = Vector2.ZERO
+	_knockback_duration = 0.0
 	_knockback_remaining = 0.0
 
 	var kick_direction := direction.normalized()
@@ -414,7 +445,8 @@ func _finish_all_speed_boosts() -> void:
 		_finish_speed_boost(boost)
 
 
-## 设置移动方向；非零方向归一化，保证斜向移动不加速。
+## 设置移动方向；方向长度不超过 1 时保留长度作为速度倍率（AI 可在接近目标时减速），
+## 超过 1 时截断，保证斜向移动不加速。玩家键盘输入与原先一样为满速。
 ## 击退、跳跃与站定前摇期间无视移动输入。
 func move_in_direction(direction: Vector2) -> void:
 	if is_action_locked():
@@ -422,8 +454,8 @@ func move_in_direction(direction: Vector2) -> void:
 	if direction.is_zero_approx():
 		move_direction = Vector2.ZERO
 		return
-	move_direction = direction.normalized()
-	facing = move_direction
+	move_direction = direction.limit_length(1.0)
+	facing = move_direction.normalized()
 
 
 ## 按角色快照配置两个技能栏位；必须在 add_child 前调用。
@@ -625,7 +657,9 @@ func start_jump(direction: Vector2, speed: float, duration: float, slot: int = -
 		target = terrain_map.find_jump_landing(global_position, jump_direction, jump_distance, get_body_radius())
 
 	_cancel_skill_action()
+	_knockback_start_velocity = Vector2.ZERO
 	_knockback_velocity = Vector2.ZERO
+	_knockback_duration = 0.0
 	_knockback_remaining = 0.0
 	_jump_target = target
 	_jump_start_position = global_position
@@ -654,17 +688,32 @@ func take_heavy_hit(
 
 	if damage > 0.0:
 		take_damage(damage)
+	# 即使伤害为 0，这次重攻击仍算“受到攻击”，会打断恢复与解除失衡的等待。
+	_register_hit()
 
 	_cancel_skill_action()
 	_finish_jump()
 	_finish_fly_kick()
 	move_direction = Vector2.ZERO
 
-	if not direction.is_zero_approx() and knockback_speed > 0.0 and knockback_duration > 0.0:
-		_knockback_velocity = direction.normalized() * knockback_speed
+	# 使生命值归零的那次攻击已经在上面结算过，因此这里能同时覆盖“进入失衡的那一下”。
+	var effective_knockback_speed := knockback_speed
+	if _imbalanced:
+		effective_knockback_speed *= maxf(imbalance_knockback_multiplier, 1.0)
+
+	if (
+		not direction.is_zero_approx()
+		and effective_knockback_speed > 0.0
+		and knockback_duration > 0.0
+	):
+		_knockback_start_velocity = direction.normalized() * effective_knockback_speed
+		_knockback_velocity = _knockback_start_velocity
+		_knockback_duration = knockback_duration
 		_knockback_remaining = knockback_duration
 	else:
+		_knockback_start_velocity = Vector2.ZERO
 		_knockback_velocity = Vector2.ZERO
+		_knockback_duration = 0.0
 		_knockback_remaining = 0.0
 	return true
 
@@ -833,6 +882,40 @@ func get_health() -> float:
 	return health
 
 
+## 当前是否处于生命值归零后的失衡状态。
+func is_imbalanced() -> bool:
+	return _imbalanced
+
+
+## 推进生命自动恢复：未失衡时延迟后缓慢恢复；失衡时先等待解除，再快速恢复。
+func _tick_health_recovery(delta: float) -> void:
+	_time_since_last_hit += delta
+
+	if _imbalanced:
+		if _time_since_last_hit < maxf(imbalance_recovery_delay, 0.0):
+			return
+		_imbalanced = false
+		_fast_recovering = true
+
+	if _fast_recovering:
+		if health >= max_health:
+			_fast_recovering = false
+			return
+		heal(maxf(imbalance_recovery_per_second, 0.0) * delta)
+		if health >= max_health:
+			_fast_recovering = false
+		return
+
+	if _time_since_last_hit >= maxf(health_regen_delay, 0.0):
+		heal(maxf(health_regen_per_second, 0.0) * delta)
+
+
+## 记录一次受击：重置恢复等待，并结束可能正在进行的快速恢复。
+func _register_hit() -> void:
+	_time_since_last_hit = 0.0
+	_fast_recovering = false
+
+
 ## 设置生命值并夹在 0 与 max_health 之间；值变化时通知 UI 并重绘血条。
 func set_health(value: float) -> void:
 	var clamped := clampf(value, 0.0, max_health)
@@ -843,11 +926,14 @@ func set_health(value: float) -> void:
 	queue_redraw()
 
 
-## 扣除生命值；负数或零不生效，生命值不会低于 0。
+## 扣除生命值；负数或零不生效，生命值不会低于 0；归零时进入失衡。
 func take_damage(amount: float) -> void:
 	if amount <= 0.0:
 		return
+	_register_hit()
 	set_health(health - amount)
+	if health <= 0.0:
+		_imbalanced = true
 
 
 ## 恢复生命值；负数或零不生效，生命值不会超过 max_health。
@@ -857,9 +943,12 @@ func heal(amount: float) -> void:
 	set_health(health + amount)
 
 
-## 恢复满血；初始化与重新开球时调用。
+## 恢复满血并清除失衡与恢复进度；初始化与重新开球时调用。
 func reset_health() -> void:
 	health = max_health
+	_imbalanced = false
+	_fast_recovering = false
+	_time_since_last_hit = 0.0
 	health_changed.emit(health, max_health)
 	queue_redraw()
 
@@ -871,7 +960,9 @@ func reset_state() -> void:
 	velocity = Vector2.ZERO
 	_strike_cooldown_left = 0.0
 	_cancel_skill_action()
+	_knockback_start_velocity = Vector2.ZERO
 	_knockback_velocity = Vector2.ZERO
+	_knockback_duration = 0.0
 	_knockback_remaining = 0.0
 	_finish_jump()
 	_finish_fly_kick()

@@ -22,12 +22,13 @@
 
 ## 0. 当前实现（部分）
 
-- `scripts/run/run_state.gd`：`RunState`（`RefCounted`）持有 `run_seed`、`map_pool_tag`、`roster`、队伍种子随机流、独立地图随机流与独立对手队伍随机流；`map_pool_tag` 由外部指定，为空时地图抽取退回全部地图；`start_new_run()` 生成玩家个体，再按种子抽取队友；`roll_next_map_index()` 供流程层每场准备前抽取地图索引；`roll_next_opponent_index()` 供流程层每场准备前抽取对手队伍索引。
+- `scripts/run/run_state.gd`：`RunState`（`RefCounted`）持有 `run_seed`、`map_pool_tag`、`roster`、`lineup`、队伍种子随机流、独立地图随机流与独立对手队伍随机流；`map_pool_tag` 由外部指定，为空时地图抽取退回全部地图；`start_new_run()` 生成玩家个体，再按种子抽取队友；`roll_next_map_index()` 供流程层每场准备前抽取地图索引；`roll_next_opponent_index()` 供流程层每场准备前抽取对手队伍索引。
 - `scripts/run/unit_profile.gd`：`UnitProfile`（`RefCounted`）保存个体快照，字段为 `id`、`display_name`、`preset_id`、`tag`、数值、两个技能 id（`skill_ids`）与 `is_user`。
 - 个体数值在生成时从 `CharacterTemplate` 拷贝；模板只读，调整模板不影响已生成个体（D-019）。
 - 队伍规模由 `RunState.TEAMMATE_COUNT` 控制；当前为玩家 + 两名队友（D-020）。
 - 队伍生成使用种子随机流；地图选择使用从 Run 种子派生的独立地图随机流（D-042），对手队伍选择使用另一个从 Run 种子派生的独立随机流（D-053），三者互不消耗；地图池由 `map_pool_tag` 指定并在抽取前过滤候选地图（D-065）；自动生成种子等随机走全局随机。
-- 队伍已通过球场重生点进入比赛（玩家与两名队友）；未实现：金币、战术、战绩、招募、训练、结算、通知与 `meta` 接入。
+- `lineup`（D-068）：3 个上场位置的 profile id 数组，空字符串表示该位置留空；位置顺序与 `POSITION_NAMES`（门将、前锋上、前锋下）一致，`set_lineup_slot()` 校验位置与队员并保证一人只占一个位置；`lineup` 随 Run 保留，下一场准备阶段自动沿用上一场选人，新 Run 开始时清空。
+- 队伍已通过球场重生点进入比赛：球场按 `lineup` 逐位置生成我方单位，空位置不生成；未实现：金币、战术、战绩、招募、训练、结算、通知与 `meta` 接入。
 - `scenes/run/` 尚不存在；本模块目前只有数据脚本。
 
 ## 1. 职责

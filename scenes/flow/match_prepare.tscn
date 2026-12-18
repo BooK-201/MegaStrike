@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/flow/match_prepare.gd" id="1_screen"]
+[ext_resource type="Script" path="res://scripts/flow/map_preview.gd" id="2_map_preview"]
 
 [node name="MatchPrepare" type="Control"]
 layout_mode = 3
@@ -20,49 +21,198 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0.047, 0.055, 0.078, 1)
 
-[node name="Center" type="CenterContainer" parent="."]
+[node name="Margin" type="MarginContainer" parent="."]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+theme_override_constants/margin_left = 28
+theme_override_constants/margin_top = 22
+theme_override_constants/margin_right = 28
+theme_override_constants/margin_bottom = 22
 
-[node name="Content" type="VBoxContainer" parent="Center"]
+[node name="Root" type="VBoxContainer" parent="Margin"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 14
 
-[node name="Title" type="Label" parent="Center/Content"]
+[node name="Title" type="Label" parent="Margin/Root"]
 layout_mode = 2
+theme_override_font_sizes/font_size = 30
 text = "比赛准备"
 horizontal_alignment = 1
 
-[node name="SeedLabel" type="Label" parent="Center/Content"]
+[node name="InfoRow" type="HBoxContainer" parent="Margin/Root"]
+layout_mode = 2
+theme_override_constants/separation = 32
+alignment = 1
+
+[node name="SeedLabel" type="Label" parent="Margin/Root/InfoRow"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "随机种子：—"
-horizontal_alignment = 1
 
-[node name="MapLabel" type="Label" parent="Center/Content"]
+[node name="MapLabel" type="Label" parent="Margin/Root/InfoRow"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "地图：—"
-horizontal_alignment = 1
 
-[node name="EnemyLabel" type="Label" parent="Center/Content"]
+[node name="EnemyLabel" type="Label" parent="Margin/Root/InfoRow"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "对手：—"
-horizontal_alignment = 1
 
-[node name="RosterLabel" type="Label" parent="Center/Content"]
+[node name="Columns" type="HBoxContainer" parent="Margin/Root"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 18
+
+[node name="LeftPanel" type="PanelContainer" parent="Margin/Root/Columns"]
+layout_mode = 2
+custom_minimum_size = Vector2(240, 0)
+
+[node name="LeftMargin" type="MarginContainer" parent="Margin/Root/Columns/LeftPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 14
+
+[node name="LeftContent" type="VBoxContainer" parent="Margin/Root/Columns/LeftPanel/LeftMargin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="MembersTitle" type="Label" parent="Margin/Root/Columns/LeftPanel/LeftMargin/LeftContent"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "队员"
+
+[node name="MemberScroll" type="ScrollContainer" parent="Margin/Root/Columns/LeftPanel/LeftMargin/LeftContent"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="MemberList" type="VBoxContainer" parent="Margin/Root/Columns/LeftPanel/LeftMargin/LeftContent/MemberScroll"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "队伍：—"
-horizontal_alignment = 1
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
 
-[node name="Button" type="Button" parent="Center/Content"]
+[node name="HintLabel" type="Label" parent="Margin/Root/Columns/LeftPanel/LeftMargin/LeftContent"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.62, 0.68, 0.76, 1)
+theme_override_font_sizes/font_size = 12
+text = "点击队员查看详情；点击地图上的我方重生点选择位置。"
+autowrap_mode = 3
+
+[node name="CenterPanel" type="PanelContainer" parent="Margin/Root/Columns"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+
+[node name="CenterMargin" type="MarginContainer" parent="Margin/Root/Columns/CenterPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 14
+
+[node name="CenterContent" type="VBoxContainer" parent="Margin/Root/Columns/CenterPanel/CenterMargin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="MapTitle" type="Label" parent="Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "地图略缩图（点击重生点）"
+
+[node name="MapPreview" type="Control" parent="Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(260, 220)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+mouse_filter = 0
+script = ExtResource("2_map_preview")
+
+[node name="MapLegend" type="Label" parent="Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.62, 0.68, 0.76, 1)
+theme_override_font_sizes/font_size = 12
+text = "黑：墙　灰：屏障　粉：弹力墙　白点：球　蓝/红：我方/敌方重生点　黄框：球门　黄圈：已选位置"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="RightPanel" type="PanelContainer" parent="Margin/Root/Columns"]
+layout_mode = 2
+custom_minimum_size = Vector2(230, 0)
+
+[node name="RightMargin" type="MarginContainer" parent="Margin/Root/Columns/RightPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 14
+
+[node name="RightContent" type="VBoxContainer" parent="Margin/Root/Columns/RightPanel/RightMargin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="DetailsTitle" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "球员详情"
+
+[node name="DetailName" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 4
+theme_override_font_sizes/font_size = 24
+text = "未选择队员"
+
+[node name="DetailTag" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="DetailStats" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="DetailSkills" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="TargetLabel" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.85, 0.45, 1)
+text = "上场位置：未选择（点击地图上的我方重生点）"
+autowrap_mode = 3
+
+[node name="AssignButton" type="Button" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+unique_name_in_owner = true
+layout_mode = 2
+disabled = true
+text = "上场"
+
+[node name="AssignHint" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.62, 0.68, 0.76, 1)
+theme_override_font_sizes/font_size = 12
+text = "点击地图上的我方重生点选择位置，再点“上场”把预览中的我方队员放到该位置。"
+autowrap_mode = 3
+
+[node name="BottomBar" type="HBoxContainer" parent="Margin/Root"]
+layout_mode = 2
+
+[node name="BottomSpacer" type="Control" parent="Margin/Root/BottomBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Button" type="Button" parent="Margin/Root/BottomBar"]
+unique_name_in_owner = true
+layout_mode = 2
 text = "开始比赛"

@@ -58,9 +58,9 @@
 
 ### 2.2 双方
 
-- 主队：玩家所在队伍；玩家本人是门将，外场由 AI 队友组成。
+- 主队：玩家所在队伍；赛前准备阶段可从队伍中为 3 个上场位置选择队员（D-068），玩家本人的单位被选入时由玩家操控，其余由 AI 控制，空位置不生成单位。
 - 客队：AI 队伍；门将和外场均由 AI 控制。
-- 球员位置由角色与战术决定；首版不做手动换人。
+- 我方上场位置由赛前选择决定；比赛内首版不做换人。
 - 队名、比分、计时在 HUD 上始终可读。
 
 ## 3. 场地与实体
@@ -116,7 +116,7 @@
 - 模板在运行时只读；调整模板不影响已经生成的角色（个体是生成时的快照）。
 - `validate()` 检查 `id` 非空且唯一、角色名非空。
 - `name` 会同步写入 `Resource.resource_name`，检视面板里数组的资源槽直接显示角色名，不靠编号辨认；新增行只需填 `name`。
-- 接入方式：重生点通过 `run.roster` 的个体快照（我方）或直接查表（敌方）使用该表，见 3.3.2。
+- 接入方式：重生点通过 `run.lineup` 取出的个体快照（我方）或直接查表（敌方）使用该表，见 3.3.2。
 
 ### 3.3.2 重生点与双方生成（已实现）
 
@@ -124,14 +124,15 @@
   - 我方：`OwnGoalSpawn`（中间、靠近己方球门）、`OwnForwardTopSpawn`、`OwnForwardBottomSpawn`（上/下前场）。
   - 敌方：`EnemyGoalSpawn`、`EnemyForwardTopSpawn`、`EnemyForwardBottomSpawn`，与我方左右镜像。
 - 我方在左半场，己方球门为左门；敌方在右半场。
-- 地图手动重生点：`MapPreset.character_spawn_cells` 非空时按格子中心放置；左半场给我方、右半场给敌方；双方各自按“靠近本方球门的为门将位、其余从上到下”排序后填入 3 个槽位，不足的槽位回退默认位置；编辑器开启中心对称时成对生成。编辑器在角色重生点标记上显示该槽位编号，1 为门将位（我方 1 为玩家）；保存时每方只保留排序后的前 3 个，多余的不写入地图资源。
-- 玩家本人：`OwnGoalSpawn` 生成 `player.tscn`，数值取自 `run.roster[0]`（准备阶段生成的玩家个体）。
-- 队友：上/下前场重生点按顺序生成 `run.roster[1..]`，使用 `unit.tscn`；人数与角色由准备阶段决定，最多两名。
+- 地图手动重生点：`MapPreset.character_spawn_cells` 非空时按格子中心放置；左半场给我方、右半场给敌方；双方各自按“靠近本方球门的为门将位、其余从上到下”排序后填入 3 个槽位，不足的槽位回退默认位置；编辑器开启中心对称时成对生成。编辑器在角色重生点标记上显示该槽位编号，1 为门将位；保存时每方只保留排序后的前 3 个，多余的不写入地图资源。
+- 我方生成（D-068）：`Pitch` 按 `RunState.lineup` 的 3 个位置槽位（门将、前锋上、前锋下）依次取队员个体并生成到对应重生点；没有分配队员的槽位不生成单位。
+- 玩家本人：若 `lineup` 某个槽位上的队员 `is_user` 为 true，该槽位生成 `player.tscn` 并按该个体数值配置；玩家本人的槽位不由 AI 接管。未被选入时球场上没有玩家操控的单位，其余我方单位由 AI 接管。
+- 队友：其余非空槽位按所在位置生成 `unit.tscn`，数值取自对应个体快照；人数与角色由准备阶段的选择决定，最多三名。
 - 敌方：3 个重生点按本场预设队伍（`Pitch.configure_opponent_team` 传入）的 `character_ids` 顺序各生成 1 名 `unit.tscn`，数值拷自 `Pitch.enemy_table` 查到的角色模板（D-053）。未传入预设队伍（直接打开球场调试）时，退回从 `enemy_table` 逐个随机抽 1 行，随机走全局随机（D-020、D-021）。
 - 生成顺序：先写 `@export` 数值再 `add_child`，保证 `_ready()` 同步攻击范围时读到模板值（同 3.3.1）。
 - 颜色：我方沿用场景颜色（玩家绿色、队友默认蓝）；敌方用 `Pitch.enemy_color` 占位色区分，身体与头顶血条一起改色。
 - 显示名：`Unit.display_name` 在生成时写入（我方取个体快照，敌方取角色模板），供左侧成员列表使用。
-- 数据入口：`Pitch.configure_run(run)`、`configure_map(map_preset)`、`configure_opponent_team(team)` 由 `flow` 在挂载前调用；未调用时按调试模式只生成玩家本人，敌方仍按 `enemy_table` 逐个随机生成，供直接打开球场测试。
+- 数据入口：`Pitch.configure_run(run)`、`configure_map(map_preset)`、`configure_opponent_team(team)` 由 `flow` 在挂载前调用；传入 Run 后我方严格按 `RunState.lineup` 生成（允许空位置），未传入 Run 时按调试模式只生成默认玩家本人，敌方仍按 `enemy_table` 逐个随机生成，供直接打开球场测试。
 - 进球演出与开球时所有单位回到各自重生点，见 3.8、3.9。
 - AI 已接入（见 7.11）；当前仍缺：难度系数、双方人数配置与战术接入。
 
@@ -184,10 +185,13 @@
 - 击打：`try_strike()` 任何时候都可尝试；冷却由 `strike_cooldown` 控制；命中攻击范围内所有球。
 - 攻击表现：开始一次击打时角色外观闪白，并在 `strike_cooldown` 时长内渐变恢复为正常颜色；恢复时间与击打冷却一致；重置状态时立即恢复。
 - 踢球：初速 = `base_kick_speed` × `attack_power` / `base_attack_power`，由 `get_kick_speed()` 换算；方向由 `_get_kick_direction()` 决定，默认从自身指向球，子类可覆盖。
-- 生命值：`max_health` 控制上限，基础值由 `Unit` 脚本参数给出（见 D-022）；`_ready()` 与重新开球时通过 `reset_health()` 回满。`health_changed(current_health, max_health)` 在变化时发出。
+- 生命值：`max_health` 控制上限，基础值由 `Unit` 脚本参数给出（见 D-022）；`_ready()` 与进球后角色开始回位时通过 `reset_health()` 回满。`health_changed(current_health, max_health)` 在变化时发出。
 - 头顶血条：由 `Unit._draw()` 在角色头顶绘制，填充色取 `health_bar_color`（玩家绿色、我方队员蓝色、敌方红色，见 D-022），宽度按当前生命值比例；位置与尺寸由 `health_bar_offset`、`health_bar_size` 控制。
-- 受击接口：`take_damage(amount)`、`heal(amount)`、`set_health(value)`，结果夹在 0 与 `max_health` 之间；当前没有扣血来源，生命值归零也不触发离场或比赛结果。
-- 当前仍缺：击打反馈与动画、扣血来源与生命值归零规则。
+- 受击接口：`take_damage(amount)`、`heal(amount)`、`set_health(value)`，结果夹在 0 与 `max_health` 之间；当前扣血来源为技能的重攻击，生命值归零不触发离场、得分或胜负。
+- 生命自动恢复（D-066）：受击后经过 `health_regen_delay` 未再扣血，生命值按 `health_regen_per_second` 缓慢恢复；失衡期间不进行缓慢恢复。
+- 失衡状态（D-066）：生命值降到 0 时进入失衡，角色仍可正常移动、击打与释放技能；失衡状态下受到攻击时击退速度乘以 `imbalance_knockback_multiplier`（击退时长不变，击退距离随速度增大），使生命值归零的那次攻击同样适用。
+- 解除失衡（D-066）：失衡状态下经过 `imbalance_recovery_delay` 未再受到攻击，则退出失衡并按 `imbalance_recovery_per_second` 快速恢复生命值；快速恢复期间再次受击会停止快速恢复，之后按普通恢复规则处理。进球后角色开始回位时与 `reset_health()` 清除失衡与恢复计时（D-067）。
+- 当前仍缺：击打反馈与动画、现有重攻击之外的其他扣血来源。
 
 球员节点接口：
 
@@ -195,6 +199,9 @@
 | --- | --- | --- |
 | `display_name` | `@export String` | 显示名；由生成方写入 |
 | `max_health` | `@export float` | 生命值上限 |
+| `health_regen_delay` / `health_regen_per_second` | `@export float` | 未失衡时受击后开始缓慢恢复的延迟 / 缓慢恢复速率 |
+| `imbalance_knockback_multiplier` | `@export float` | 失衡状态下受击时的击退速度倍率 |
+| `imbalance_recovery_delay` / `imbalance_recovery_per_second` | `@export float` | 失衡状态下退出失衡所需的不受攻击时长 / 退出后的快速恢复速率 |
 | `health_bar_color` | `@export Color` | 头顶血条填充色 |
 | `health_bar_offset` / `health_bar_size` | `@export Vector2` | 头顶血条的位置与宽高 |
 | `move_speed` | `@export float` | 移动速度 |
@@ -212,8 +219,9 @@
 | `reset_state()` | 方法 | 清空移动方向、速度与击打冷却；重新开球时由球场控制器调用 |
 | `get_strike_cooldown_left()` | 方法 | 剩余冷却时间 |
 | `get_health()` / `set_health(value)` | 方法 | 读取 / 设置当前生命值（夹在 0 与上限之间并通知 UI） |
-| `take_damage(amount)` / `heal(amount)` | 方法 | 扣血 / 回血；非正数忽略 |
-| `reset_health()` | 方法 | 恢复满血；初始化与重新开球时调用 |
+| `take_damage(amount)` / `heal(amount)` | 方法 | 扣血 / 回血；非正数忽略；扣血会重置恢复计时 |
+| `is_imbalanced()` | 方法 | 当前是否处于生命值归零后的失衡状态 |
+| `reset_health()` | 方法 | 恢复满血并清除失衡与恢复计时；初始化与进球后角色开始回位时调用 |
 | `health_changed(current_health, max_health)` | 信号 | 生命值变化时发出，供血条与成员列表刷新 |
 | `move_direction` / `facing` | 属性 | 当前移动方向 / 最近一次非零移动方向 |
 | `health` | 属性 | 当前生命值 |
@@ -222,10 +230,10 @@
 ### 3.5.1 玩家（已实现）
 
 - 入口：`scenes/match/player.tscn`；根节点 `Player`（`CharacterBody2D`），脚本 `scripts/match/player.gd`；`Player` 继承 `Unit`。
-- 生成：由 `OwnGoalSpawn` 在运行时生成，位置与数值来自本轮 `run.roster[0]`，见 3.3.2。
+- 生成：由 `OwnGoalSpawn` 在运行时生成，位置与数值来自本轮 `run.roster[0]`，见 3.3.2；正式流程按 `RunState.lineup` 选人后，玩家本人的单位可能在任意位置槽位。
 - 操控：WASD 或方向键八方向移动（输入动作 `player_move_*`）；鼠标左键击打（输入动作 `player_strike`）。
 - 击打方向：覆盖 `_get_kick_direction()`，返回“自身指向鼠标”的方向；球只需要在攻击范围内，不需要位于鼠标方向上。
-- 其余行为（移动、攻击范围、攻击力、击打冷却、踢球初速）沿用 `Unit`；生成时先套用 `run.roster[0]` 的个体数值，场景上的 `@export` 只作默认值。
+- 其余行为（移动、攻击范围、攻击力、击打冷却、踢球初速）沿用 `Unit`；生成时先套用该槽位所选个体的数值，场景上的 `@export` 只作默认值；未被选入 `lineup` 时球场上不生成玩家单位。
 - 外观：与球员模板共用圆形图案，用不同颜色占位区分。
 - 当前仍缺：守门员职责与活动范围、冲刺/扑救、手柄支持与按键重绑定 UI。
 - 调试：`scenes/match/pitch.tscn` 里运行时生成的 `Player` 可直接用键鼠操作；也可以在运行中的场景里修改 `Player.position`、`attack_power` 等参数测试。
@@ -237,7 +245,7 @@
 - 角色引用：`CharacterTemplate.skill_ids` 固定两个栏位，空字符串表示空栏位；`UnitProfile` 在生成个体时拷贝这两个 id。当前 Alex 为 `missile` + `heavy_punch`，Ben 为 `heavy_punch` + `speed_boost`，Chris 为 `speed_boost` + `jump`，David 为 `barrier` + `hook`，Emma 为 `supernova` + `volley`，Frank 为 `burst_missile` + `supernova`，Grace 为 `hook` + `flying_kick`，Henry 为 `volley` + `barrier`，Ivy 为 `flying_kick` + `missile`，Jack 为 `burst_missile` + `jump`（D-057、D-062、D-064）。十个技能每个都恰好被两名角色引用。
 - 解析与生成：`Pitch` 用共享技能表解析技能 id，生成球员时通过 `Unit.configure_skill_slots()` 写入；玩家、队友与敌方都走同一路径，玩家由键鼠释放，AI 单位按 7.17 的决策释放。
 - 释放与冷却：`Unit.try_use_skill(slot, direction)` 检查栏位、冷却、持续生效状态与行动状态；没有次数或充能限制。技能可以立即开始冷却，也可以像加速那样在效果结束时才开始冷却；冷却中的输入不生效。空栏位按键不生效。
-- 重攻击：命中目标角色时造成伤害并施加击退；被击退期间角色不能移动、击打或释放技能，但仍可被重攻击命中。跳跃的空中阶段不会受到重攻击；击退状态在重新开球时清除。
+- 重攻击：命中目标角色时造成伤害并施加击退；击退速度在持续时间内从初始速度逐渐降到零（由快到慢）。被击退期间角色不能移动、击打或释放技能，但仍可被重攻击命中。跳跃的空中阶段不会受到重攻击；击退状态在重新开球时清除。
 - 队伍过滤：技能只命中敌方角色；施放者与队友不会被命中或击退。飞弹、爆裂飞弹、钩子与连射碰到队友会继续飞行，重拳与飞踢直接跳过队友，范围爆炸也只结算敌方角色与球（D-050、D-062）。
 - 超新星：按住技能键后角色站定蓄力，爆炸半径随蓄力时间从最小半径增长到最大半径；蓄力期间可松开立即在自身周围炸开，对范围内球与敌方角色生效；蓄力被击退、重新开球等打断时不开始冷却。蓄力状态由 `Unit` 记录，`Skill.uses_hold()` / `begin_hold()` / `release_hold()` / `cancel_hold()` 提供按住语义。
 - 爆裂飞弹：向瞄准方向发射一枚独立配置的飞弹；命中墙、球门、屏障、敌方角色或球时，在命中点产生一次小型圆形重攻击爆炸，爆炸同时影响范围内的球与敌方角色。飞弹数值取本技能自己的参数，与飞弹技能无关。
@@ -325,7 +333,7 @@
 ### 3.7.1 我方成员列表（已实现）
 
 - 入口：`UILayer/TeamList`（`VBoxContainer`，脚本 `TeamHud`，`scripts/match/team_hud.gd`）；挂在已有比赛 UI 层左侧，自上而下排列。
-- 内容：只列我方参赛成员，顺序为玩家本人、队友；每行左侧是纯色方形头像占位，右侧上方是名字，下方是血条（D-049）。
+- 内容：只列我方实际生成的参赛成员，按位置槽位顺序排列（可能没有玩家本人，也可能为空列表）；每行左侧是纯色方形头像占位，右侧上方是名字，下方是血条（D-049）。
 - 血条：三行血条的宽度都缩短为原来的一半；血条仍按单位生命值比例填充，颜色与头顶血条一致。
 - 行场景：`scenes/match/team_member_row.tscn`，脚本 `scripts/match/team_member_row.gd`；头像与血条颜色取单位的头顶血条颜色，名字取 `Unit.display_name`。
 - 技能图标：只有玩家行在血条右侧显示两个方形技能图标，从左到右对应右键技能与 Shift 技能；队友行不显示图标。当前没有图标素材，图标用技能资源上的 `icon_color` 作为底色，并显示技能名首字；空栏位显示暗色方块。
@@ -341,7 +349,7 @@
 - 倒计时：屏幕中央 `UILayer/Countdown` 依次显示 3 → 2 → 1，白色大字加黑色描边；每档数字的显示时长由 `Pitch.countdown_step` 控制；倒计时结束即恢复比赛。
 - 开场镜头：仅每场开场与倒计时同时播放一次，`Camera2D.zoom` 从 `Pitch.intro_zoom_start` 平滑过渡到正常取景，过渡时长与开场倒计时一致；进球后的开球保持正常取景，不触发缩放。
 - 冻结：开场倒计时、慢动作结束后的复位阶段与开球倒计时期间球和所有单位停止物理处理，玩家输入不生效，角色不能移动、击打或释放技能；进球慢动作期间物理继续按缩放时间运行。开球流程全程不判定得分。
-- 重置内容：球清空速度；所有单位清空移动方向、速度与击打冷却，并恢复满血；左右球门恢复生命值（在开球倒计时结束时执行）。飞弹与屏障被清理，重拳前摇、击退与跳跃状态被取消，加速效果结束并按规则开始冷却；技能冷却不重置（D-046、D-047）。
+- 重置内容：进球演出结束、球与角色开始回位的同一时刻，所有单位即清空移动方向、速度与击打冷却，恢复满血，并清除失衡与恢复计时（D-067）；球清空速度，飞弹与屏障被清理，重拳前摇、击退与跳跃状态被取消，加速效果结束并按规则开始冷却；技能冷却不重置（D-046、D-047）。左右球门恢复生命值与碰撞仍在开球倒计时结束时执行。
 - 重生点：球由 `BallSpawn` 生成；地图配置了多个手动球重生点时，每次开球在它们之间随机选择一个，未配置时使用球场正中心。所有单位使用各自绑定的球队重生点（见 3.3.2），进球演出结束后的复位阶段全部回到原位。
 - 结束例外：比分达到 `Pitch.score_to_win` 时不再开球，改为结束比赛并发出 `match_finished`。
 - 当前没有显式的 `KICKOFF/PLAYING/GOAL` 状态机；开球流程由球场内部的“开球/进球演出中”与“已结束”标记控制。
@@ -351,7 +359,7 @@
 - 命中震动：球门每次被球击中（包括未击破的命中）都会触发镜头震动；`Goal.hit` 由球场接收，幅度与时长由 `Pitch.goal_hit_shake_strength`、`Pitch.goal_hit_shake_duration` 控制，使用真实时间。
 - 破门不反弹：击破球门的那一下，球不再按法线反弹，球门碰撞暂时关闭、不再阻挡球，球保持速度继续穿过；重新开球重置时恢复碰撞，球在进球演出结束后的复位中回到本次选中的球重生点。
 - 慢动作与镜头推近：未达到结束比分的进球后，球与所有单位不冻结，物理继续按缩放后的时间运行（球继续移动、角色照常运动）；时间倍率从 `Pitch.goal_slow_motion_scale_start` 在慢动作时长内逐渐变为 `Pitch.goal_slow_motion_scale_end`（倍率越小越慢，渐变按真实时间推进），持续 `Pitch.goal_slow_motion_duration`（真实时间）；同一段动作内镜头移到被击破球门并缩放到 `Pitch.goal_camera_zoom`。慢动作只缩放物理/动画时间，不影响慢动作时长、镜头与倒计时等计时。
-- 恢复正常：慢动作结束即恢复时间倍率并冻结实体；在 `Pitch.goal_camera_return_duration` 内同时完成镜头回到原点与正常缩放、球与角色回到各自重生点，随后进入 3.8 的开球倒计时。
+- 恢复正常：慢动作结束即恢复时间倍率并冻结实体，同时重置角色状态（含满血、失衡与恢复计时，D-067）；在 `Pitch.goal_camera_return_duration` 内同时完成镜头回到原点与正常缩放、球与角色回到各自重生点，随后进入 3.8 的开球倒计时。
 - 终局进球：比分达到 `Pitch.score_to_win` 时按 D-017 直接结束比赛，不进入慢动作、镜头推近与复位流程。
 
 ### 3.10 地图与地形（已实现）
@@ -361,16 +369,16 @@
 - **已确认（D-063）**：圆柱（1 格直径）与圆角墙（格内四分之一圆实心、半径 1 格、四向）作为形状，对墙、弹力墙、屏障三种类型都可用；材质决定阻挡对象与弹力效果。
 - **已确认（D-065）**：地图标签构成地图池，一张地图可有多个标签并属于多个池；地图编辑支持新增/删除地图与编辑标签；地图抽取只从 Run 指定的池过滤后的地图中抽取，未指定时退回全部地图。
 - **已确认（D-045）**：AI 与寻路按斜面几何查询；含斜面的地图使用细分导航网格；球路检查按斜面三角形求交；拦截预测按斜面边法线反弹。
-- **已确认（D-041、D-042、D-043）**：使用多个地图预设；每场进入准备阶段前由 Run 种子重新随机选图；准备阶段显示地图名称；每张地图独立定义自己的场地尺寸与墙/屏障布局，不做尺寸与障碍布局的排列组合。
+- **已确认（D-041、D-042、D-043、D-068、D-069）**：使用多个地图预设；每场进入准备阶段前由 Run 种子重新随机选图；准备阶段显示地图名称、略缩图与可点击的双方角色重生点；每张地图独立定义自己的场地尺寸与墙/屏障布局，不做尺寸与障碍布局的排列组合。
 - **预设数据**：`MapPreset` 保存 `id`、`display_name`、`tags`、`width_cells`、`height_cells`，以及三种材质（墙/屏障/弹力墙）各自的方块格、四向斜面格、圆柱格与四向圆角墙格；另有手动球重生点 `ball_spawn_cells` 与角色重生点 `character_spawn_cells`。`tags` 是地图池标签，可填多个。圆角墙为格内四分之一圆实心、半径 1 格；圆柱为 1 格直径。共享 `scenes/match/map_table.tres`（`MapTable`）引用 `scenes/match/maps/` 下的五张预设（标准球场、中央石墙、屏障走廊、紧凑球场、开阔球场）。格子坐标对应各预设自己的内部网格。
 - **作者编辑工具**：`scenes/tools/map_editor.tscn`（`scripts/tools/map_editor.gd`，统一放在 `tools` 目录）不参与比赛加载。单独运行后在网格上先选类型（墙/弹力墙/屏障），下一行选形状（方块/斜面/圆柱/圆角），选中斜面或圆角后用鼠标滚轮切换左上/右上/左下/右下朝向；另有擦除、球重生点与角色重生点工具，用左键绘制、右键擦除。鼠标所在格及镜像格显示当前笔刷的半透明预览。角色重生点标记显示槽位编号：每方独立编号，1 为门将位，我方 1 为玩家；保存时每方只保留排序后的前 3 个。可从地图表切换地图，并可修改宽度/高度后应用尺寸。默认开启“中心对称镜像”，绘制或擦除任一元素时同步作用于绕地图中心旋转 180° 的对应格，斜面与圆角朝向随之翻转；修改尺寸时以左半边为准重建右半边镜像；可手动关闭。保存写回所选地图的 `.tres`；未保存时切换地图或重载会先确认。工具另提供“地图信息”行编辑 ID 与名称；标签按钮打开标签编辑窗口，可在列表中逐个添加或删除多个标签（每个标签构成一个地图池）；并提供新增地图（写入 `scenes/match/maps/` 并追加到地图表）和删除地图（从地图表与磁盘移除，至少保留一张）；新标签只用于地图池筛选，不改变地图数据格式。
 - **运行时地形**：`MapTerrain` 按当前预设构建外围墙、内部墙、斜面、圆角墙、圆柱、屏障与弹力墙的可见形状和碰撞：墙类（方块/斜面/圆角/圆柱）在碰撞层 1，屏障与弹力墙的所有形状在碰撞层 4（掩码值 8）；球碰撞掩码为 9（层 1 与层 4），球员掩码为 1，因此屏障与弹力墙只阻挡球。屏障使用半透明占位色、墙沿用黑色、弹力墙暂时使用粉色纯色块；方块为整格，斜面为三角形，圆角墙为四分之一圆多边形，圆柱为圆形，均只生成对应形状的碰撞；球撞弹力墙后反射并按 `Ball.bounce_wall_speed_bonus` 加速。
 - **重生点几何**：`Pitch` 按预设尺寸计算场地后，球重生点优先使用 `ball_spawn_cells`（每次开球随机选一个），角色重生点优先使用 `character_spawn_cells` 的左右半场分配结果；没有手动数据或槽位不足时回退到原有默认位置。
 - **尺寸与几何**：`Pitch` 按预设的 `width_cells`/`height_cells` 计算内部场地矩形，并重新定位球门、球重生点与双方重生点；外围墙环和中央球门开口也按尺寸由 `MapTerrain` 重建，场景里的旧固定尺寸外墙 `TileMapLayer` 在运行时清空并隐藏。AI 网格随场地尺寸变化。
 - **当前地图**：`Pitch` 在挂载前由 `flow` 调用 `configure_map()` 接收当前预设；直接打开 `pitch.tscn` 时使用地图表中的 `wide_court` 作为调试默认地图。
-- **选择与显示**：每场进入准备阶段前，流程层按 `RunState.map_pool_tag` 从 `MapTable.get_maps_by_tag()` 过滤出候选地图（空标签时退回全部地图），再推进 Run 的独立地图随机流取得预设；准备界面显示地图名称（`match_prepare` 的 `MapLabel`），开始比赛时同一预设交给球场。指定池为空时报错，不跨池抽取。
+- **选择与显示**：每场进入准备阶段前，流程层按 `RunState.map_pool_tag` 从 `MapTable.get_maps_by_tag()` 过滤出候选地图（空标签时退回全部地图），再推进 Run 的独立地图随机流取得预设；准备界面显示地图名称（`match_prepare` 的 `MapLabel`）并由 `MapPreview` 绘制略缩图与可点击的双方角色重生点，开始比赛时同一预设交给球场。指定池为空时报错，不跨池抽取。
 - **AI 地形查询**：AI 通过 `TerrainMap` 与 `WorldView` 查询球员可走层（墙类方块/斜面/圆角/圆柱阻挡，屏障与弹力墙不阻挡）和球可通层（三种材质的所有形状都阻挡），不直接访问地形节点；斜面、圆角墙与圆柱按几何判断，球路预测会把弹力墙反射后的固定加速计入；详见 7.12。
-- **当前限制**：准备阶段只显示地图名称，不显示完整布局；连续抽到同一地图允许；镜头没有按地图尺寸自动缩放（当前预设都在固定视野内）。
+- **当前限制**：准备阶段用略缩图展示地图，不显示实时单位；连续抽到同一地图允许；镜头没有按地图尺寸自动缩放（当前预设都在固定视野内）。
 
 ## 4. 比赛状态
 
@@ -518,7 +526,7 @@
 ### 7.7 首版职责【基线提案】
 
 - 职责按出生点槽位划分：靠近本方球门的中间槽位为门将；上、下前场槽位为前锋。
-- 我方中间槽位是玩家本人，不由 AI 接管；我方 2 名 AI 队友都是前锋；敌方 3 人为 1 名门将和 2 名前锋。
+- 我方各槽位的单位由 `RunState.lineup` 决定：玩家本人的单位所在槽位不由 AI 接管，其余非空槽位由 AI 接管；空位置不生成单位；敌方 3 人为 1 名门将和 2 名前锋。
 - 门将：在门线附近站位，随球横向移动，用攻击范围击打封堵或解围，不轻易离门。
 - 前锋：争抢、射门、接应和回位；互相避让，不全部堆在球上。
 - 后卫、中场等更多职责不在首版启用；后续如加入，沿用同一分层与接口。
@@ -556,20 +564,21 @@
 
 - 脚本：`scripts/match/ai_intent.gd`、`world_view.gd`、`ai_controller.gd`、`team_ai.gd`；`pitch.gd` 装配控制器并每物理帧驱动。
 - 生命周期：AI 只在 `ai_enabled` 且未处于开球重置、进球慢动作、结算时更新；其他阶段清空 AI 意图并让 AI 单位停下，玩家输入不受影响。
-- 职责：按出生点槽位挂接；我方 2 名 AI 队友为前锋，敌方为 1 名门将 + 2 名前锋；玩家不挂 AI，见 3.3.2。
+- 职责：按出生点槽位挂接；我方非玩家单位与敌方均按槽位挂接 AI，玩家本人的单位不挂 AI，空位置无单位，见 3.3.2。
 - 决策：`TeamAI` 只在前锋中选主追球者，使用保持时间与切换评分优势；主追球者预测球路并追球，副前锋按前插接应、抢二点/抢点、回收保护三种职责选位，门将按球距与威胁动态选择纵深并封住球门到球的连线。
 - 踢球方向：进入攻击范围后，`AiController` 在射门、队友传球、边路空当（解围/推进）与强突候选中按前进收益、远离本方球门、线路与落点安全度评分选向；评分偏进攻，前进收益权重大于安全与落点权重，射门有最高类型加分，且离对方球门越近按 `ai_shot_proximity_bonus` 增加越多，传球不加基础分、并在没有明显向前优势时让位于空当推进；`ai_shot_range` 内的非门将才考虑射门，`ai_pass_range` 内的队友才作为传球候选，`ai_kick_lane_clearance` 决定线路与落点的安全间距；守门员不选择射门候选，但其传球/解围方向可直指对方球门（D-039）；任何 AI 都不选择直指本方球门的方向；瞄准误差仍按敌方参数叠加。
 - 强突候选：前场对手所在位置可作为踢球目标，即使该方向会被对手挡住；该候选仍按低线路/落点安全度受罚，只在没有更安全角度时作为有风险的推进或射门选择。评分只读取单位位置与地形，不读取或推算对手攻击冷却，因此是否成功突破取决于实际比赛中的冷却与失误。
 - 出脚时机与触球质量：球进入攻击范围后 AI 不再立即出脚；至少等待 `ai_contact_min_time`，随后优先等球进入攻击范围的舒适核心且球路稳定度达到 `ai_contact_stability_threshold`，或球开始向外飞离时出脚，最多等到 `ai_contact_max_time`。出脚时按球路稳定度、球速与球在攻击范围中的位置计算触球质量；质量低时叠加方向误差并降低击球力量，质量高时接近正常。球路稳定度由 `Pitch` 按近期是否突然变向（反弹或被踢）计算并通过 `WorldView.ball_path_stability` 提供；该层不读取对手攻击冷却，玩家输入不经过此层。
-- 反应：`Unit.try_strike()` 发出 `struck` 信号，`Pitch` 在真正踢中球时递增 `ball_event_id`；各队 AI 控制器在自己的更新中检测事件，按 `ai_reaction_time` 加按出生点槽位、职责、队伍生成的确定性错开量延迟响应，反应期间沿用上一帧移动方向且不重新选位或击打。该机制同时作用于双方队伍与踢球者本人，不区分踢球者与其他人，不读取对手冷却，也不使用随机数。
+- 反应：`Unit.try_strike()` 发出 `struck` 信号，`Pitch` 在真正踢中球时递增 `ball_event_id`，并用 `WorldView.ball_last_kicker` 标记踢球者；各队 AI 控制器在自己的更新中检测事件，按 `ai_reaction_time` 加按出生点槽位、职责、队伍生成的确定性错开量延迟响应，反应期间沿用上一帧移动方向且不重新选位或击打。踢球者本人知道自己的出球方向，不进入反应延迟，下一帧即可按新球路行动；其他单位仍按延迟响应。不使用随机数，也不读取对手冷却。
 - 副前锋职责：`AiController._support_mode_for()` 按球权倾向与球在进攻方向上的进度判断，对手在本方半场更接近球时回收，球进入进攻半场且球速较快或位置较深时抢二点，其余时间前插。前插按 `ai_support_depth_fraction` 与 `ai_support_advance` 取较大值决定深度，按 `ai_support_width_fraction` 生成三个横向通道，按前进收益、与队友间距、落点空当、传球线路与本方球门安全度评分选点；抢二点站到对方球门前并跟随球纵向位置；回收退到球与本方球门之间并向中路靠拢。目标按 `ai_support_hold_time` 保持，避免每帧抖动。
-- 门将站位：`AiController._update_goalkeeper()` 不再从出生点单向向前压；纵深由球到本方球门线的距离乘 `ai_keeper_depth_ratio` 得到，并受 `ai_keeper_advance_limit` 限制；球朝本方球门运动时按 `ai_keeper_threat_depth_scale` 向门线回收；球越过门将到身后时，先判断能否短距离接到，接不到才退到门线附近。横向取球门中心到球连线在当前纵深的交点，并限制在 `ai_keeper_lane_limit`。若预测球会飞入球门开口，则直接退到门线对应拦截点；预测只按球速与减速计算，地形遮挡或球会先停下时不算射门。若球可通过短距离移动接到，且接球点距离本方球门线不超过 `ai_keeper_challenge_depth`、从当前位置移动不超过 `ai_keeper_challenge_range`，门将优先去接球而不是保持安全纵深；该判断对球在门将前方或身后都生效，主动接球仍受预测误差影响。目标按 `ai_keeper_target_hold_time` 保持，球到身后或朝球门运动时立即重新判断。
+- 门将站位：`AiController._update_goalkeeper()` 不再从出生点单向向前压；纵深由球到本方球门线的距离乘 `ai_keeper_depth_ratio` 得到，并受 `ai_keeper_advance_limit` 限制；球朝本方球门运动时按 `ai_keeper_threat_depth_scale` 向门线回收，但球已远到纵深被限制在最大前压边界时不再按球速回收，避免在防守边界来回抽动。横向取球门中心到球连线在当前纵深的交点，并限制在 `ai_keeper_lane_limit`。目标每帧重算，门将按距离比例平滑减速接近目标，不设置额外保持时间；球越过门将到身后时，先判断能否短距离接到，接不到才退到门线附近。
+- 门将接球与射门预判：若球可通过短距离移动接到，且接球点距离本方球门线不超过 `ai_keeper_challenge_depth`、从当前位置移动不超过 `ai_keeper_challenge_range`，门将优先去接球，而不是先退到门线沿球路后退；该判断先于射门预判，对球在门将前方或身后都生效，主动接球仍受预测误差影响。球朝本方球门运动时，只接受比当前位置更远离球门的接球点；接不到才退到门线封堵，不沿球路向球门方向倒追。若预测球会飞入球门开口，则退到门线对应拦截点；预测只按球速与减速计算，地形遮挡或球会先停下时不算射门。
 - 门将出球线路：门将的空当候选除了向前通道，还包含与球同深的上下侧向、向前斜向、深斜向和回撤斜向出口；评分时线路与落点安全度权重按 `ai_keeper_route_safety_weight` 放大，因此前方线路被挡住或对手贴近时，会优先选择上下或斜向的安全出球方向，而不是继续直向前。门将仍不选择射门候选、不直指本方球门，传球候选与线路过滤共用同一套规则。
 - 避让：单位之间按 `ai_separation_distance` 做软避让；移动目标被约束在 `field_bounds` 内。
 - 接口：`Unit.try_strike(direction, power_scale)` 可指定击打方向（零向量沿用默认）与击球力量倍率（默认不改变玩家手感）；`Unit.struck(striker, hit_ball)` 供 `Pitch` 记录球事件；`WorldView` 提供 `ball_event_id`、`ball_path_stability`；新增 `has_ball_in_attack_range()`、`get_attack_radius()`；`Ball.get_radius()`。
 - 调试：`Pitch.ai_debug_enabled` 为真时在左下角显示玩家当前两个技能，以及每个 AI 的职责、状态、主追球者标记、目标点与技能栏位可用性；状态包含追球/前插/抢二点/回收/守位/出击/接球/退防/反应中/冷却/等球/等击球点以及踢球决策类型（射门/传球/强突/解围/推进），出脚时附带触球质量百分比；装备飞弹的 AI 行下方显示当前技能判断（未发原因或已发评分），并在技能栏位文本中保留最近一次技能决策；默认关闭，运行中按 O 键切换（`Pitch._unhandled_input()`，不新增输入映射）。调试显示开启时 Alt+滚轮循环切换玩家第一技能栏，规则见 3.5.2；见 `Pitch._setup_ai_debug()`。
 - 难度与调参（P3，仅敌方）：`Pitch.ai_enemy_reaction_time` 控制敌方 AI 决策刷新间隔，间隔内沿用已有移动/击打意图；`ai_enemy_prediction_error` 按比例低估球速；`ai_enemy_aim_error_radians` 给射击方向叠加随时间确定性摆动的误差；`ai_enemy_stat_scale` 在生成敌方时缩放移动速度与攻击力。默认中性，不改变基础行为；不使用随机数，相同参数下可复现；我方 AI 队友不随这组参数变弱。
-- 可调参数（挂在 `Pitch`）：`ai_enabled`、`ai_control_player`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_keeper_depth_ratio`、`ai_keeper_threat_depth_scale`、`ai_keeper_target_hold_time`、`ai_keeper_challenge_range`、`ai_keeper_challenge_depth`、`ai_keeper_route_safety_weight`、`ai_support_advance`、`ai_support_depth_fraction`、`ai_support_width_fraction`、`ai_support_cover_fraction`、`ai_support_rebound_depth_fraction`、`ai_support_hold_time`、`ai_shot_range`、`ai_shot_proximity_bonus`、`ai_missile_min_ball_score`、`ai_missile_enemy_ball_range`、`ai_pass_range`、`ai_kick_lane_clearance`、`ai_contact_min_time`、`ai_contact_max_time`、`ai_contact_core_ratio`、`ai_contact_stability_threshold`、`ai_contact_quality_error_radians`、`ai_contact_quality_power_min`、`ai_ball_speed_reference`、`ai_reaction_time`、`ai_reaction_spread`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`、`ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`。
+- 可调参数（挂在 `Pitch`）：`ai_enabled`、`ai_control_player`、`ai_chaser_hold_time`、`ai_chaser_switch_margin`、`ai_separation_distance`、`ai_keeper_lane_limit`、`ai_keeper_advance_limit`、`ai_keeper_depth_ratio`、`ai_keeper_threat_depth_scale`、`ai_keeper_challenge_range`、`ai_keeper_challenge_depth`、`ai_keeper_route_safety_weight`、`ai_support_advance`、`ai_support_depth_fraction`、`ai_support_width_fraction`、`ai_support_cover_fraction`、`ai_support_rebound_depth_fraction`、`ai_support_hold_time`、`ai_shot_range`、`ai_shot_proximity_bonus`、`ai_missile_min_ball_score`、`ai_missile_enemy_ball_range`、`ai_pass_range`、`ai_kick_lane_clearance`、`ai_contact_min_time`、`ai_contact_max_time`、`ai_contact_core_ratio`、`ai_contact_stability_threshold`、`ai_contact_quality_error_radians`、`ai_contact_quality_power_min`、`ai_ball_speed_reference`、`ai_reaction_time`、`ai_reaction_spread`、`ai_prediction_horizon`、`ai_prediction_step`、`ai_debug_enabled`、`ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale`。
 - 当前限制：P4 战术接入、难度曲线（与 Run 场次挂钩）与自动对战评估未实现；球路预测按网格近似内部墙/屏障/弹力墙反弹（弹力墙计入固定加速），忽略球门开口与击破；实际手感需试玩调参。
 
 ### 7.12 地形下的移动与踢球（已实现，基础版）
@@ -580,7 +589,7 @@
 - **踢球方向**：`AiController._can_kick_toward()` 先用 `WorldView.has_ball_line()` 检查球到目标的直线是否被整格墙、屏障、弹力墙或斜面/圆角/圆柱几何阻挡，以及目标球门是否从门开口可达；被挡的候选不进入评分。所有候选都被挡时，`_fallback_space_target()` 绕球一周寻找可通方向。
 - **拦截预测**：`WorldView.find_intercept_position()` 在矩形边界反弹之外，按格近似处理内部墙/屏障/弹力墙反弹，斜面与圆角墙按多边形边法线反弹，圆柱按圆形法线反弹，弹力墙类形状反射后计入固定加速；仍忽略球门击破与球门开口，也不按球的真实半径做精确碰撞。
 - **查询成本**：当前每次 AI 决策按需计算格线检查与 A*，未做路径缓存；当前地图规模较小，先采用简单实现，后续有需要再优化。
-- **当前限制**：准备阶段只显示地图名称；预设不能改变球门位置；当前地形只提供阻挡与弹力墙加速，没有泥地、冰面等其他速度或代价修正；AI 尚不做利用地形的战术规划；斜面/圆角/圆柱寻路按细分网格子格中心近似，不等同于精确的单位碰撞通行性。
+- **当前限制**：准备阶段显示地图名称与略缩图；预设不能改变球门位置；当前地形只提供阻挡与弹力墙加速，没有泥地、冰面等其他速度或代价修正；AI 尚不做利用地形的战术规划；斜面/圆角/圆柱寻路按细分网格子格中心近似，不等同于精确的单位碰撞通行性。
 
 ### 7.13 AI 技能接口（S0，已实现）
 

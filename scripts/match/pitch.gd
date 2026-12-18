@@ -62,8 +62,6 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 @export var ai_keeper_depth_ratio: float = 0.55
 ## 球朝本方球门运动时，门将纵深向门线回收的比例。
 @export var ai_keeper_threat_depth_scale: float = 0.7
-## 门将目标保持时间，单位：秒；球到身后或朝球门运动时立即重新判断。
-@export var ai_keeper_target_hold_time: float = 0.2
 ## 门将主动接球时，最多从当前位置移动的距离，单位：像素。
 @export var ai_keeper_challenge_range: float = 96.0
 ## 门将主动接球时允许离开本方球门线的最大纵深，单位：像素。
@@ -251,6 +249,8 @@ var _ball_last_direction := Vector2.ZERO
 var _ball_unstable_time_left := 0.0
 ## 球被踢中时递增的事件序号；AI 据此按各自反应延迟响应新球路。
 var _ball_event_id := 0
+## 最近一次真正踢中球的单位；随球事件写入 WorldView，供 AI 区分踢球者与其他单位。
+var _ball_last_kicker: Unit
 
 
 func _ready() -> void:
@@ -339,7 +339,6 @@ func _setup_ai_teams() -> void:
 		controller.keeper_advance_limit = ai_keeper_advance_limit
 		controller.keeper_depth_ratio = clampf(ai_keeper_depth_ratio, 0.0, 1.0)
 		controller.keeper_threat_depth_scale = clampf(ai_keeper_threat_depth_scale, 0.0, 1.0)
-		controller.keeper_target_hold_time = maxf(ai_keeper_target_hold_time, 0.0)
 		controller.keeper_challenge_range = maxf(ai_keeper_challenge_range, 0.0)
 		controller.keeper_challenge_depth = maxf(ai_keeper_challenge_depth, 0.0)
 		controller.keeper_route_safety_weight = maxf(ai_keeper_route_safety_weight, 0.0)
@@ -384,6 +383,7 @@ func _build_world_view() -> WorldView:
 	view.ball_bounce_wall_speed_bonus = ball.bounce_wall_speed_bonus
 	view.ball_path_stability = 1.0 - clampf(_ball_unstable_time_left / BALL_STABILITY_RECOVERY_TIME, 0.0, 1.0)
 	view.ball_event_id = _ball_event_id
+	view.ball_last_kicker = _ball_last_kicker
 	view.field_bounds = field_bounds
 	view.left_goal_position = left_goal.global_position
 	view.right_goal_position = right_goal.global_position
@@ -449,6 +449,7 @@ func _reset_ai_state() -> void:
 	_ball_last_direction = Vector2.ZERO
 	_ball_unstable_time_left = 0.0
 	_ball_event_id = 0
+	_ball_last_kicker = null
 	if _own_team_ai != null:
 		_own_team_ai.reset_selection()
 	if _enemy_team_ai != null:
@@ -877,22 +878,52 @@ func _spawn_cell_center(cell: Vector2i) -> Vector2:
 	return field_bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * MapPreset.CELL_SIZE
 
 
-## 按重生点生成双方：中间重生点生成玩家本人，上/下前场生成准备阶段的队友，敌方镜像且按预设队伍生成。
+## 按重生点生成双方：正式流程按 Run 的上场阵容生成我方单位，空位置不生成；
+## 观察场按观察用队伍生成，未传入 Run 的调试模式只生成默认玩家本人。
 func _spawn_units() -> void:
 	var own_spawns: Array[Marker2D] = [own_goal_spawn, own_forward_top_spawn, own_forward_bottom_spawn]
 	var enemy_spawns: Array[Marker2D] = [enemy_goal_spawn, enemy_forward_top_spawn, enemy_forward_bottom_spawn]
 
-	player = _spawn_player(own_goal_spawn)
-	if player == null:
-		return
-
 	if _observation_own_team != null:
-		_spawn_observation_own_team(own_spawns)
+		player = _spawn_player(own_goal_spawn)
+		if player != null:
+			_spawn_observation_own_team(own_spawns)
 	elif _run != null:
-		for index in range(1, mini(_run.roster.size(), own_spawns.size())):
-			_spawn_teammate(own_spawns[index], _run.roster[index])
+		_spawn_lineup_units(own_spawns)
+	else:
+		player = _spawn_player(own_goal_spawn)
 
 	_spawn_enemies(enemy_spawns)
+
+
+## 正式流程：按 RunState.lineup 的 3 个位置槽位生成我方单位；没有分配队员的位置留空。
+## 玩家本人的队员由 Player 场景生成并接受键鼠输入，其余队员由 Unit 场景生成并交给 AI。
+func _spawn_lineup_units(own_spawns: Array[Marker2D]) -> void:
+	for index in range(mini(_run.lineup.size(), own_spawns.size())):
+		var profile := _run.get_lineup_profile(index)
+		if profile == null:
+			continue
+		if profile.is_user:
+			var unit := _spawn_player_profile(own_spawns[index], profile)
+			if unit != null:
+				player = unit
+		else:
+			_spawn_teammate(own_spawns[index], profile)
+
+
+## 按队员快照生成玩家本人；位置由传入的槽位重生点决定。
+func _spawn_player_profile(spawn: Marker2D, profile: UnitProfile) -> Player:
+	var instance := PLAYER_SCENE.instantiate()
+	var unit := instance as Player
+	if unit == null:
+		instance.free()
+		push_error("Pitch：player_scene 根节点不是 Player。")
+		return null
+
+	_apply_profile(unit, profile)
+	unit.input_enabled = not ai_control_player
+	_register_unit(unit, spawn, true)
+	return unit
 
 
 ## 玩家本人生成在己方球门前的重生点；优先使用观察用我方队伍，其次套用 Run roster。
@@ -1031,11 +1062,12 @@ func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
 		_ai_controllers.append(controller)
 
 
-## 记录一次真正踢中球的动作；AI 在下一帧按各自反应延迟响应新的球路。
-func _on_unit_struck(_striker: Unit, hit_ball: bool) -> void:
+## 记录一次真正踢中球的动作；AI 在下一帧按各自反应延迟响应新的球路，踢球者本人除外。
+func _on_unit_struck(striker: Unit, hit_ball: bool) -> void:
 	if not hit_ball:
 		return
 	_ball_event_id += 1
+	_ball_last_kicker = striker
 
 
 ## 用占位颜色区分敌我：身体与头顶血条一起改色，并同步闪白恢复的目标色。
@@ -1119,7 +1151,7 @@ func _apply_slow_motion_scale(time_scale: float) -> void:
 	_apply_time_scale()
 
 
-## 慢动作结束：恢复正常时间倍率与物理，冻结实体，并在镜头回位的同时把球与角色复位，随后进入开球倒计时。
+## 慢动作结束：恢复正常时间倍率与物理，冻结并重置实体状态，在镜头回位的同时把球与角色复位，随后进入开球倒计时。
 func _finish_goal_reaction() -> void:
 	if _is_slow_motion:
 		_slow_motion_time_scale = 1.0
@@ -1127,6 +1159,9 @@ func _finish_goal_reaction() -> void:
 		_is_slow_motion = false
 
 	_freeze_entities()
+	# 角色回位开始时立即重置生命、失衡与恢复状态，不再等到开球倒计时结束。
+	for unit in _units:
+		unit.reset_health()
 	_choose_ball_spawn()
 
 	if _camera_return_tween != null and _camera_return_tween.is_valid():
@@ -1205,7 +1240,6 @@ func _finish_kickoff() -> void:
 		var spawn: Marker2D = _unit_spawns[unit]
 		unit.global_position = spawn.global_position
 		unit.reset_state()
-		unit.reset_health()
 		unit.set_physics_process(true)
 
 	left_goal.reset_health()

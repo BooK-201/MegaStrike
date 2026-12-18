@@ -61,9 +61,8 @@ func _show_match_prepare() -> void:
 	_current_enemy_team = _roll_next_opponent_team()
 	_show_screen(MATCH_PREPARE_SCENE, _start_match)
 	if _run != null:
-		var map_name := _current_map.display_name if _current_map != null else "—"
 		var enemy_text := _describe_opponent_team(_current_enemy_team)
-		_screen.call("show_run", _run, map_name, enemy_text)
+		_screen.call("show_run", _run, _current_map, _current_enemy_team, enemy_text)
 
 
 ## 用 Run 的独立地图随机流从指定地图池抽取下一场地图；未指定池时退回全部地图。

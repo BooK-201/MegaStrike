@@ -10,6 +10,12 @@ extends RefCounted
 ## 默认队友数量。
 const TEAMMATE_COUNT: int = 2
 
+## 上场位置数量：与球场我方 3 个角色重生点槽位一一对应。
+const POSITION_COUNT: int = 3
+
+## 上场位置名称；顺序与球场我方重生点槽位（门将、前锋上、前锋下）一致。
+const POSITION_NAMES: Array[String] = ["门将", "前锋（上）", "前锋（下）"]
+
 ## 本轮随机种子。
 var run_seed: int = 0
 
@@ -18,6 +24,11 @@ var map_pool_tag: StringName = &""
 
 ## 队伍：玩家本人 + 队友，顺序即生成顺序。
 var roster: Array[UnitProfile] = []
+
+## 各上场位置的队员 profile id；空字符串表示该位置无人。
+## 顺序与 POSITION_NAMES 一致；同一 profile 最多占用一个位置。
+## 比赛结束后不重置，因此下一次准备阶段自动沿用上一场的选择。
+var lineup: Array[StringName] = [&"", &"", &""]
 
 ## 种子随机流；只允许种子驱动的队友生成使用。
 var _seed_rng := RandomNumberGenerator.new()
@@ -76,6 +87,7 @@ func start_new_run(
 		new_roster.append(teammate)
 
 	roster = new_roster
+	lineup = [&"", &"", &""]
 	run_seed = seed_value
 	_seed_rng.seed = run_seed
 	_map_rng.seed = hash("%d:map" % seed_value)
@@ -97,6 +109,39 @@ func roll_next_opponent_index(team_count: int) -> int:
 	if team_count <= 0:
 		return -1
 	return _opponent_rng.randi_range(0, team_count - 1)
+
+
+## 按 id 查找队伍里的队员；找不到或 id 为空时返回 null。
+func get_profile_by_id(profile_id: StringName) -> UnitProfile:
+	if profile_id == &"":
+		return null
+	for profile in roster:
+		if profile != null and profile.id == profile_id:
+			return profile
+	return null
+
+
+## 某位置上场的队员；空位或越界返回 null。
+func get_lineup_profile(position: int) -> UnitProfile:
+	if position < 0 or position >= POSITION_COUNT:
+		return null
+	return get_profile_by_id(lineup[position])
+
+
+## 设置某位置的上场队员；传空字符串表示清空该位置。
+## 同一名队员已占用的其他位置会被清空，保证一人只上一个位置；失败时不改状态。
+func set_lineup_slot(position: int, profile_id: StringName) -> bool:
+	if position < 0 or position >= POSITION_COUNT:
+		return false
+	if profile_id != &"" and get_profile_by_id(profile_id) == null:
+		return false
+
+	if profile_id != &"":
+		for index in range(POSITION_COUNT):
+			if index != position and lineup[index] == profile_id:
+				lineup[index] = &""
+	lineup[position] = profile_id
+	return true
 
 
 ## Run 内唯一 id：模板 id + 生成序号。

@@ -57,6 +57,9 @@ var ball_path_stability := 1.0
 ## 球被踢中时递增的事件序号；AI 据此按各自反应延迟响应新的球路。
 var ball_event_id := 0
 
+## 最近一次真正踢中球的单位；踢球者本身知道新球路，不经过反应延迟。
+var ball_last_kicker: Unit
+
 ## 球路预测的时间范围与采样步长，由 Pitch 的可调参数传入。
 var prediction_horizon := 1.5
 var prediction_step := 0.05

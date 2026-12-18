@@ -496,6 +496,51 @@
 - 文档同步：`docs/design_decisions.md`（D-065）、`docs/match.md`（3.10）、`docs/flow.md`（第 4、6 节）、`docs/run.md`（第 0、8.1 节）、`project_index.md`（第 1、2 节）、`docs/history.md`。
 - 只读验证：`--import` 成功；`map_preset.gd`、`map_table.gd`、`run_state.gd`、`game_flow.gd`、`map_editor.gd` 的 `--check-only` 退出码均为 0；`game_flow.tscn`、`pitch.tscn`、`scenes/tools/map_editor.tscn` headless 10 帧 smoke 退出码均为 0，无 `ERROR` / `SCRIPT ERROR`；未做窗口试玩、按钮交互与地图池实际抽取验证。
 
+## 2026-12-18：门将 AI 边界抖动、提前接球与踢球者反应
+
+- 用户反馈：球离球门很远时门将在防守边界抽搐；能提前接球时却沿球路向后退；自己刚踢出的球也要等明显反应时间。
+- 门将目标改为每帧重算，并按距离比例平滑减速接近，移除 `ai_keeper_target_hold_time` 与 `AiController.keeper_target_hold_time`；球已远到纵深被限制在最大前压边界时不按球速做威胁回收，避免在边界来回抽动。
+- 门将提前接球判断提到射门预判之前；球朝本方球门运动时只接受比当前位置更远离球门的接球点，接不到就交给门线退防，不再沿球路倒追。
+- `Pitch` 通过 `WorldView.ball_last_kicker` 标记最近真正踢中球的单位；踢球者本人不进入反应延迟，下一帧即可按新球路行动，其他单位仍按延迟响应。
+- `Unit.move_in_direction` 保留不超过 1 的方向长度作为速度倍率，供门将平滑接近目标；玩家键盘输入维持原速。
+- 文档同步：`docs/match.md` 7.11、`project_index.md` 第 1 节、`docs/history.md`。
+- 只读验证：`--import` 成功；`ai_controller.gd`、`pitch.gd`、`unit.gd`、`world_view.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn` headless 120 帧 smoke 退出码 0 且无 `ERROR` / `SCRIPT ERROR`；未做弹窗试玩与视觉验收。
+
+## 2026-12-18：生命自动恢复与失衡状态
+
+- 用户要求：角色受击后一段时间未再扣血则缓慢恢复生命；生命值归零进入失衡，角色仍可正常比赛，但受击击退距离大幅增加（包括归零的那一次），生命值最低为 0；失衡状态下持续一段时间不受攻击则退出失衡并快速恢复生命值。追加正式决策 D-066，补充 D-022 并明确归零后的处理为“进入失衡、不触发离场或结算”。
+- `Unit` 新增 `health_regen_delay`、`health_regen_per_second`、`imbalance_knockback_multiplier`、`imbalance_recovery_delay`、`imbalance_recovery_per_second`；`take_damage()` 在归零时进入失衡，`take_heavy_hit()` 在伤害结算后按是否失衡放大击退速度（击退时长不变，距离同比例增加），并重置恢复等待。
+- 未失衡时，距上次受击超过恢复延迟后缓慢回血；失衡期间不缓慢回血，持续未受击达到解除延迟后退出失衡并进入快速恢复，回满或再次受击时结束快速恢复。新增只读接口 `is_imbalanced()`；`reset_health()` 清除失衡与恢复计时，重新开球仍恢复满血。
+- 所有技能的重攻击仍统一经 `Unit.take_heavy_hit()` 或 `take_damage()` 结算，因此无需改动各技能资源与场景数值；未新增视觉反馈、输入映射或 HUD 元素。
+- 文档同步：`docs/design_decisions.md`（D-066）、`docs/match.md`（3.5）、`project_index.md` 第 1 节、`docs/history.md`。
+- 只读验证：`unit.gd --check-only` 退出码 0；`--import` 成功；`pitch.tscn` 120 帧 headless smoke 退出码 0，无项目脚本错误（仅有环境级证书库错误）；未做窗口试玩、实际受击/回血手感验证与视觉验收。
+
+## 2026-12-18：进球回位时立即重置角色状态
+
+- 用户要求：进球后角色位置重置的时候，就重置状态。追加正式决策 D-067，明确角色状态与回位同时重置，而非等到开球倒计时结束。
+- `Pitch._finish_goal_reaction()` 在冻结实体后立即对所有单位调用 `reset_health()`，清除失衡与恢复计时；`reset_state()` 仍由 `_freeze_entities()` 同时执行。`_finish_kickoff()` 移除重复的角色生命值重置，只保留球门生命值恢复与角色位置最终对齐。
+- 球门生命值与碰撞仍在开球倒计时结束时恢复；技能冷却仍不重置。
+- 文档同步：`docs/design_decisions.md`（D-067）、`docs/match.md`（3.5、3.8、3.9）、`project_index.md` 第 1 节、`docs/history.md`。
+- 只读验证：`pitch.gd --check-only` 退出码 0；`--import` 成功；`pitch.tscn` headless 120 帧 smoke 退出码 0，无项目脚本错误；未做窗口试玩与视觉验收。
+
+## 2026-12-18：赛前准备三栏与上场队员选择
+
+- 用户要求：赛前准备左侧表格显示队伍全部队员，中间按地图绘制略缩图，右侧显示球员详细信息；可从队伍选择每个位置的上场队员，位置自动沿用上一场选择，未分配的位置留空。追加正式决策 D-068。
+- `RunState` 新增 `lineup` 与 `set_lineup_slot()`/`get_lineup_profile()`/`get_profile_by_id()`；位置顺序为门将、前锋上、前锋下，同一名队员只占一个位置，选人写回 Run 并在整轮 Run 内沿用，新 Run 起始为空。
+- `match_prepare` 场景重做为三栏：左栏 `Tree` 队员表与位置下拉框，中栏新增 `MapPreview`（`scripts/flow/map_preview.gd`）按 `MapPreset` 绘制略缩图，右栏显示选中队员的数值与技能；`show_run` 改为接收 `MapPreset`。
+- `Pitch` 我方生成改为按 `RunState.lineup` 逐槽位生成：空位置不生成；玩家本人的 profile 被选入时生成 `Player` 并由键鼠操控，其余由 `Unit` 生成并交给 AI；观察场与未传入 Run 的调试路径保持原行为。
+- 文档同步：`docs/design_decisions.md`（D-068）、`docs/flow.md`（第 2～6、8 节）、`docs/run.md`（第 0 节）、`docs/match.md`（2.2、3.3.2、3.5.1、3.7、3.10、7.7、7.11）、`project_index.md`（第 1、2、5 节）、`docs/history.md`。
+- 只读验证：`map_preview.gd`（首次需先 `--import` 注册新全局类）、`match_prepare.gd` 的 `--check-only` 退出码 0；`match_prepare.tscn` 与 `pitch.tscn` headless smoke 退出码 0；未做窗口试玩、实际选人交互与视觉验收。
+
+## 2026-12-18：赛前准备改为头像列表、可点击重生点与上场按钮
+
+- 用户要求：左栏只显示角色头像和名字；地图略缩图显示可交互的双方角色重生点并在上方显示角色名，点击后右栏预览对应球员（含对方）；预览增加“上场”按钮，点击后指定位置；取消位置下拉框。追加正式决策 D-069。
+- `MapPreview` 新增 `spawn_pressed(is_own, slot)` 信号、`set_roster_names()` 与 `set_selected_own_slot()`；重生点位置改为按与 `Pitch` 相同的规则计算（手动格优先、默认槽位补齐），绘制双方 3 个槽位的角色名并支持点击命中。
+- `match_prepare` 左栏改为按钮行（方形首字头像 + 名字），移除位置下拉框与 Tree 队员表；右栏增加 `%TargetLabel` 与 `%AssignButton`，点击我方重生点选中位置并高亮，点击“上场”调用 `RunState.set_lineup_slot()`；敌方槽位可预览但不可上场。
+- `game_flow` 的 `show_run` 额外传入当前对手队伍 `TeamPreset`，供地图敌方名字与右栏对手详情使用。
+- 文档同步：`docs/design_decisions.md`（D-069）、`docs/flow.md`（第 2～4、6～8 节）、`docs/match.md`（3.10）、`project_index.md`（第 1、2、5 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`map_preview.gd`、`match_prepare.gd` 的 `--check-only` 退出码 0；`match_prepare.tscn` headless smoke 退出码 0，仅环境级证书库错误；未做窗口试玩与点击交互验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
@@ -523,3 +568,4 @@
 23. **组合根可以放在流程层**：让 `flow` 作为主场景、在运行时实例化 `core/main.tscn`，既保住“核心不认识玩法模块”，又不需要 Autoload 或场景路由；代价是 `core/main.tscn` 不再是 `run/main_scene`，文档要同步启动流程。
 24. **拖动标题栏不在项目代码里**：移动窗口由 Windows 的模态移动循环接管，`Camera2D` 没有任何位移来源；这类“画面滞后”要先分清是移动窗口还是缩放窗口、是冻结还是呈现延迟，别往相机或拉伸模式上改。项目侧只能降低呈现延迟（如交换链双缓冲），彻底规避需改窗口样式或渲染后端，须先确认。
 25. **全局时间倍率要收口**：`Engine.time_scale` 是全局状态；慢动作/镜头演出用 `Tween.set_ignore_time_scale(true)` 保证真实时长，并在演出结束、比赛结束与 `_exit_tree` 时恢复，避免泄漏到下一场。
+26. **新增 `class_name` 后先导入再检查**：新脚本尚未被编辑器/导入注册时，其他脚本引用它会报 “Could not find type”；先跑一次 `--import` 再 `--check-only`，不是引用写错。
