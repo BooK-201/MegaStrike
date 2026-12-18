@@ -155,50 +155,57 @@ theme_override_constants/margin_top = 14
 theme_override_constants/margin_right = 14
 theme_override_constants/margin_bottom = 14
 
-[node name="RightContent" type="VBoxContainer" parent="Margin/Root/Columns/RightPanel/RightMargin"]
+[node name="RightScroll" type="ScrollContainer" parent="Margin/Root/Columns/RightPanel/RightMargin"]
 layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="RightContent" type="VBoxContainer" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_constants/separation = 10
 
-[node name="DetailsTitle" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+[node name="DetailsTitle" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "球员详情"
 
-[node name="DetailName" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+[node name="DetailName" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_font_sizes/font_size = 24
 text = "未选择队员"
 
-[node name="DetailTag" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+[node name="DetailTag" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
 unique_name_in_owner = true
 layout_mode = 2
 autowrap_mode = 3
 
-[node name="DetailStats" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+[node name="DetailStats" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
 unique_name_in_owner = true
 layout_mode = 2
 autowrap_mode = 3
 
-[node name="DetailSkills" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+[node name="DetailSkills" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
 unique_name_in_owner = true
 layout_mode = 2
 autowrap_mode = 3
 
-[node name="TargetLabel" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+[node name="TargetLabel" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.95, 0.85, 0.45, 1)
-text = "上场位置：未选择（点击地图上的我方重生点）"
-autowrap_mode = 3
+text = "上场位置：未选择"
+clip_text = true
+text_overrun_behavior = 3
 
-[node name="AssignButton" type="Button" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+[node name="AssignButton" type="Button" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
 unique_name_in_owner = true
 layout_mode = 2
 disabled = true
 text = "上场"
 
-[node name="AssignHint" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightContent"]
+[node name="AssignHint" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.62, 0.68, 0.76, 1)
 theme_override_font_sizes/font_size = 12

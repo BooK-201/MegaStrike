@@ -262,7 +262,7 @@ func _update_assign_state() -> void:
 	if _selected_position >= 0:
 		target_label.text = "上场位置：%s" % RunState.POSITION_NAMES[_selected_position]
 	else:
-		target_label.text = "上场位置：未选择（点击地图上的我方重生点）"
+		target_label.text = "上场位置：未选择"
 
 	var can_assign := _can_assign()
 	assign_button.disabled = not can_assign

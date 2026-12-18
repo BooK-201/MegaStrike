@@ -556,6 +556,15 @@
 - 文档同步：`docs/design_decisions.md`（D-075）、`docs/match.md`（7.16）、`project_index.md`（第 1 节）、`docs/history.md`。
 - 只读验证：`ai_observation.gd` 的 `--check-only` 退出码 0；`scenes/tools/ai_observation.tscn` headless smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`；未做窗口拖拽视觉验收。
 
+## 2026-12-18：赛前准备右栏高度不再撑动整体布局
+
+- 用户反馈：进入准备阶段时三栏与顶/底文字位置不正确，点击地图重生点后才恢复。
+- 原因：右栏 `%TargetLabel` 的默认文案换行，使右栏最小高度增大，整个 `Root` 超过默认窗口高度；点击我方重生点后文案变短，布局才重新贴合。
+- `match_prepare.tscn`：右栏内容包进纵向 `ScrollContainer`（`%RightScroll`），`%TargetLabel` 改为单行省略显示，默认文案改为“上场位置：未选择”。
+- `match_prepare.gd`：`_update_assign_state()` 的默认文案同步为单行。
+- 文档同步：`docs/flow.md` 第 8 节、`docs/history.md`。
+- 只读验证：`match_prepare.tscn` 无头 smoke load 退出码 0、无 `ERROR` / `SCRIPT ERROR`；未做窗口试玩与视觉验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
@@ -584,3 +593,4 @@
 24. **拖动标题栏不在项目代码里**：移动窗口由 Windows 的模态移动循环接管，`Camera2D` 没有任何位移来源；这类“画面滞后”要先分清是移动窗口还是缩放窗口、是冻结还是呈现延迟，别往相机或拉伸模式上改。项目侧只能降低呈现延迟（如交换链双缓冲），彻底规避需改窗口样式或渲染后端，须先确认。
 25. **全局时间倍率要收口**：`Engine.time_scale` 是全局状态；慢动作/镜头演出用 `Tween.set_ignore_time_scale(true)` 保证真实时长，并在演出结束、比赛结束与 `_exit_tree` 时恢复，避免泄漏到下一场。
 26. **新增 `class_name` 后先导入再检查**：新脚本尚未被编辑器/导入注册时，其他脚本引用它会报 “Could not find type”；先跑一次 `--import` 再 `--check-only`，不是引用写错。
+27. **动态文本不要撑开整屏布局**：容器内会随选中项变化的文本会改变最小高度；默认窗口下多一行就可能把整屏顶出边界，点击后才“跳回正确”。把可变内容放进滚动容器，并让状态标签保持单行，避免布局随选中状态重排。
