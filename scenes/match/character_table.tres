@@ -106,6 +106,39 @@ attack_power = 70
 body_scale = 1.2
 skill_ids = Array[StringName]([&"burst_missile", &"jump"])
 
+[sub_resource type="Resource" id="Resource_reinhardt"]
+resource_name = "莱因哈特"
+script = ExtResource("2_template")
+id = &"reinhardt"
+name = "莱因哈特"
+tag = &"juggernaut"
+move_speed = 62
+attack_power = 100
+body_scale = 1.6
+skill_ids = Array[StringName]([&"rocket_charge", &"hammer_swing"])
+
+[sub_resource type="Resource" id="Resource_torbjorn"]
+resource_name = "托比昂"
+script = ExtResource("2_template")
+id = &"torbjorn"
+name = "托比昂"
+tag = &"engineer"
+move_speed = 115
+attack_power = 72
+body_scale = 0.75
+skill_ids = Array[StringName]([&"overdrive", &"deploy_turret"])
+
+[sub_resource type="Resource" id="Resource_brigitte"]
+resource_name = "布丽吉塔"
+script = ExtResource("2_template")
+id = &"brigitte"
+name = "布丽吉塔"
+tag = &"guardian"
+move_speed = 92
+attack_power = 44
+body_scale = 1.0
+skill_ids = Array[StringName]([&"flail_smash", &"shield_bash"])
+
 [resource]
 script = ExtResource("1_table")
-characters = Array[ExtResource("2_template")]([SubResource("Resource_alex"), SubResource("Resource_ben"), SubResource("Resource_chris"), SubResource("Resource_david"), SubResource("Resource_emma"), SubResource("Resource_frank"), SubResource("Resource_grace"), SubResource("Resource_henry"), SubResource("Resource_ivy"), SubResource("Resource_jack")])
+characters = Array[ExtResource("2_template")]([SubResource("Resource_alex"), SubResource("Resource_ben"), SubResource("Resource_chris"), SubResource("Resource_david"), SubResource("Resource_emma"), SubResource("Resource_frank"), SubResource("Resource_grace"), SubResource("Resource_henry"), SubResource("Resource_ivy"), SubResource("Resource_jack"), SubResource("Resource_reinhardt"), SubResource("Resource_torbjorn"), SubResource("Resource_brigitte")])

@@ -202,6 +202,15 @@ func update(world: WorldView, delta: float) -> void:
 		return
 
 	_refresh_skill_debug(self_state)
+	target_position = self_state.position
+
+	# 冲锋中不能转向或使用其他技能；AI 只判断何时主动停止，停止后进入惯性减速。
+	# 冲锋优先于反应延迟处理，避免新球路引起的反应让冲锋错过停止时机。
+	if self_state.rocket_charge_active:
+		_update_rocket_charge_ai(world, self_state)
+		_last_move_direction = Vector2.ZERO
+		return
+
 	_update_reaction(world, delta)
 	if _reaction_left > 0.0:
 		intent.move_direction = _last_move_direction
@@ -209,8 +218,6 @@ func update(world: WorldView, delta: float) -> void:
 		if _has_missile_skill(self_state):
 			_report_skill_decision(world, "飞弹", false, "", 0.0, 0.0, "reaction", "反应中")
 		return
-
-	target_position = self_state.position
 
 	if role == Role.GOALKEEPER:
 		_update_goalkeeper(world, self_state)
@@ -254,6 +261,16 @@ func _skill_block_reason(self_state: WorldView.UnitSnapshot, slot: int) -> Strin
 		return "生效中"
 	if self_state.skill_cooldown_left[slot] > 0.0:
 		return "冷却%.1fs" % self_state.skill_cooldown_left[slot]
+
+	var skill := self_state.skills[slot] if slot < self_state.skills.size() else null
+	if skill is OverdriveSkill and slot < self_state.skill_heat.size():
+		var overdrive := skill as OverdriveSkill
+		if self_state.skill_heat[slot] + 0.0001 < maxf(overdrive.activation_cost, 0.0):
+			return "热量%.0f/%.0f" % [self_state.skill_heat[slot], maxf(overdrive.max_heat, 0.0)]
+	if skill is DeployTurretSkill:
+		var max_turrets := (skill as DeployTurretSkill).max_active_turrets
+		if max_turrets > 0 and self_state.active_turret_count >= max_turrets:
+			return "已有炮台"
 	return ""
 
 
@@ -657,6 +674,44 @@ func _try_use_skills(world: WorldView, self_state: WorldView.UnitSnapshot) -> vo
 	_try_use_hook(world, self_state)
 	_try_use_volley(world, self_state)
 	_try_use_flying_kick(world, self_state)
+	_try_use_hammer_swing(world, self_state)
+	_try_use_flail_smash(world, self_state)
+	_try_use_rocket_charge(world, self_state)
+	_try_use_overdrive(world, self_state)
+	_try_use_deploy_turret(world, self_state)
+	_try_use_shield_bash(world, self_state)
+
+
+## 火箭冲锋中的 AI：朝球所在方向冲锋，接近球、越过球所在横向通道或球已进入攻击范围时主动停止。
+func _update_rocket_charge_ai(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	target_position = world.ball_position
+	debug_state = "冲锋减速" if not self_state.rocket_charging else "火箭冲锋"
+	if not self_state.rocket_charging:
+		return
+
+	var should_stop := _should_stop_rocket_charge(world, self_state)
+	intent.stop_charge = should_stop
+	if should_stop:
+		debug_skill_action = "火箭冲锋·主动停止"
+		_report_skill_decision(world, "火箭冲锋", true, "停止", 0.0, 0.0, "", "")
+	else:
+		_report_skill_decision(world, "火箭冲锋", false, "", 0.0, 0.0, "charging", "冲锋中")
+
+
+## 判断是否应主动停止冲锋：球进入攻击范围、已越过球或即将越过后方的球路通道。
+func _should_stop_rocket_charge(world: WorldView, self_state: WorldView.UnitSnapshot) -> bool:
+	if self_state.ball_in_range:
+		return true
+	var charge_direction := self_state.rocket_charge_direction
+	if charge_direction.is_zero_approx():
+		return true
+	var to_ball := world.ball_position - self_state.position
+	var stop_reach := maxf(self_state.attack_radius, 0.0) + 6.0
+	if to_ball.length() <= stop_reach:
+		return true
+	var forward := to_ball.dot(charge_direction)
+	var lateral := absf(to_ball.dot(charge_direction.orthogonal()))
+	return forward <= stop_reach and lateral <= maxf(self_state.attack_radius, 0.0) + 18.0
 
 
 ## 尝试用飞弹技能：本机没有可直接击打的球、且队友没有在击球范围内时，
@@ -1357,6 +1412,416 @@ func _can_fly_kick_line(world: WorldView, from: Vector2, to: Vector2) -> bool:
 	if world.terrain == null:
 		return true
 	return world.terrain.has_walkable_line(from, to)
+
+
+## 尝试用重锤挥击：球或贴近球的敌方单位落在扇形内时，朝预判位置挥击。
+func _try_use_hammer_swing(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var skill_name := "重锤挥击"
+	var has_slot := false
+	var reason_code := "no_slot"
+	var reason_text := "无重锤挥击栏位"
+	for slot in range(self_state.skills.size()):
+		var swing := self_state.skills[slot] as HammerSwingSkill
+		if swing == null:
+			continue
+		has_slot = true
+		var block_reason := _skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var shared := _skill_shared_skip(self_state)
+		if not shared.is_empty():
+			_report_skill_decision(world, skill_name, false, "", 0.0, 0.0,
+				String(shared["reason_code"]), String(shared["reason_text"]))
+			return
+		var option := _choose_hammer_swing_option(world, self_state, swing)
+		if not option.has("direction"):
+			reason_code = String(option.get("reason_code", "no_target"))
+			reason_text = String(option.get("reason_text", "扇形内没有可攻击目标"))
+			continue
+		intent.skill_slot = slot
+		intent.skill_direction = _apply_aim_error(world, option["direction"], 1.0)
+		var score: float = option["score"]
+		var target_label := String(option.get("target_label", "目标"))
+		debug_skill_action = "重锤挥击·%s(%.2f)" % [target_label, score]
+		debug_state = debug_skill_action
+		_report_skill_decision(world, skill_name, true, target_label, score, 0.0, "", "")
+		return
+	if not has_slot:
+		_clear_skill_decision(skill_name)
+		return
+	_report_skill_decision(world, skill_name, false, "", 0.0, 0.0, reason_code, reason_text)
+
+
+## 选择重锤挥击方向：优先命中球，其次命中贴近球的敌方单位；两者都需落在扇形判定内。
+func _choose_hammer_swing_option(
+	world: WorldView, self_state: WorldView.UnitSnapshot, swing: HammerSwingSkill
+) -> Dictionary:
+	var reach := maxf(swing.reach, 0.0)
+	var half_angle := swing.get_half_angle()
+	if reach <= 0.0 or half_angle <= 0.0:
+		return {"reason_code": "no_range", "reason_text": "重锤挥击没有有效范围"}
+	var lead := maxf(swing.windup_time, 0.0) * clampf(1.0 - prediction_error, 0.0, 1.0)
+	var velocity_scale := clampf(1.0 - prediction_error, 0.0, 1.0)
+	var best := {}
+	var best_score := -INF
+
+	if not self_state.ball_in_range:
+		var predicted := world.predict_ball_position(lead, velocity_scale)
+		var offset := predicted - self_state.position
+		if offset.length() > 0.001 and offset.length() <= reach + world.ball_radius:
+			var direction := offset.normalized()
+			if _point_in_fan(offset, world.ball_radius, reach, direction, half_angle):
+				best = {
+					"direction": direction,
+					"score": 1.0 + 0.3 * (1.0 - clampf(offset.length() / maxf(reach, 0.001), 0.0, 1.0)),
+					"target_label": "球",
+				}
+				best_score = float(best["score"])
+
+	var enemy_range := maxf(heavy_punch_ball_range, 0.0)
+	if enemy_range > 0.0:
+		for other in world.units:
+			if other.team == team or other.unit == unit or other.invulnerable:
+				continue
+			var ball_distance := other.position.distance_to(world.ball_position)
+			if ball_distance > enemy_range:
+				continue
+			var predicted := other.position + other.velocity * lead
+			var offset := predicted - self_state.position
+			if offset.length() <= 0.001:
+				continue
+			var direction := offset.normalized()
+			if not _point_in_fan(offset, other.body_radius, reach, direction, half_angle):
+				continue
+			var score := 0.7 * (1.0 - clampf(ball_distance / maxf(enemy_range, 0.001), 0.0, 1.0))
+			if score <= best_score:
+				continue
+			best = {
+				"direction": direction,
+				"score": score,
+				"target_label": "敌",
+			}
+			best_score = score
+	if best.is_empty():
+		return {"reason_code": "no_target", "reason_text": "扇形内没有可攻击目标"}
+	return best
+
+
+## 目标圆是否落在以 origin 为顶点、朝 direction 的扇形内；与 SkillArea 的扇形判定一致。
+func _point_in_fan(
+	offset: Vector2, target_radius: float, reach: float, direction: Vector2, half_angle: float
+) -> bool:
+	var distance := offset.length()
+	if distance - maxf(target_radius, 0.0) > reach:
+		return false
+	if distance <= maxf(target_radius, 0.0) + 0.001:
+		return true
+	if half_angle >= PI:
+		return true
+	var angular_margin := asin(clampf(maxf(target_radius, 0.0) / distance, 0.0, 1.0))
+	return offset.dot(direction) / distance >= cos(half_angle + angular_margin)
+
+
+## 尝试用摆锤击：球或贴近球的敌方单位位于指定方向前的圆形范围内时施放。
+func _try_use_flail_smash(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var skill_name := "摆锤击"
+	var has_slot := false
+	var reason_code := "no_slot"
+	var reason_text := "无摆锤击栏位"
+	for slot in range(self_state.skills.size()):
+		var flail := self_state.skills[slot] as FlailSmashSkill
+		if flail == null:
+			continue
+		has_slot = true
+		var block_reason := _skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var shared := _skill_shared_skip(self_state)
+		if not shared.is_empty():
+			_report_skill_decision(world, skill_name, false, "", 0.0, 0.0,
+				String(shared["reason_code"]), String(shared["reason_text"]))
+			return
+		var option := _choose_flail_smash_option(world, self_state, flail)
+		if not option.has("direction"):
+			reason_code = String(option.get("reason_code", "no_target"))
+			reason_text = String(option.get("reason_text", "摆锤范围内没有可攻击目标"))
+			continue
+		intent.skill_slot = slot
+		intent.skill_direction = _apply_aim_error(world, option["direction"], 1.0)
+		var score: float = option["score"]
+		var target_label := String(option.get("target_label", "目标"))
+		debug_skill_action = "摆锤击·%s(%.2f)" % [target_label, score]
+		debug_state = debug_skill_action
+		_report_skill_decision(world, skill_name, true, target_label, score, 0.0, "", "")
+		return
+	if not has_slot:
+		_clear_skill_decision(skill_name)
+		return
+	_report_skill_decision(world, skill_name, false, "", 0.0, 0.0, reason_code, reason_text)
+
+
+## 选择摆锤击方向：圆形中心固定在自身前方 offset_distance 处，优先让球、其次让贴近球的敌人落入圆内。
+func _choose_flail_smash_option(
+	world: WorldView, self_state: WorldView.UnitSnapshot, flail: FlailSmashSkill
+) -> Dictionary:
+	var hit_radius := maxf(flail.radius, 0.0)
+	if hit_radius <= 0.0:
+		return {"reason_code": "no_range", "reason_text": "摆锤击没有有效范围"}
+	var lead := maxf(flail.windup_time, 0.0) * clampf(1.0 - prediction_error, 0.0, 1.0)
+	var velocity_scale := clampf(1.0 - prediction_error, 0.0, 1.0)
+	var best := {}
+	var best_score := -INF
+
+	if not self_state.ball_in_range:
+		var predicted := world.predict_ball_position(lead, velocity_scale)
+		var offset := predicted - self_state.position
+		if offset.length() > 0.001:
+			var direction := offset.normalized()
+			var center := flail.get_hit_center(self_state.position, direction)
+			if predicted.distance_to(center) <= hit_radius + world.ball_radius:
+				var score := 1.0 + 0.3 * (1.0 - clampf(offset.length() / maxf(flail.offset_distance + hit_radius, 0.001), 0.0, 1.0))
+				best = {"direction": direction, "score": score, "target_label": "球"}
+				best_score = score
+
+	var enemy_range := maxf(heavy_punch_ball_range, 0.0)
+	if enemy_range > 0.0:
+		for other in world.units:
+			if other.team == team or other.unit == unit or other.invulnerable:
+				continue
+			var ball_distance := other.position.distance_to(world.ball_position)
+			if ball_distance > enemy_range:
+				continue
+			var predicted := other.position + other.velocity * lead
+			var offset := predicted - self_state.position
+			if offset.length() <= 0.001:
+				continue
+			var direction := offset.normalized()
+			var center := flail.get_hit_center(self_state.position, direction)
+			if predicted.distance_to(center) > hit_radius + other.body_radius:
+				continue
+			var score := 0.7 * (1.0 - clampf(ball_distance / maxf(enemy_range, 0.001), 0.0, 1.0))
+			if score <= best_score:
+				continue
+			best = {"direction": direction, "score": score, "target_label": "敌"}
+			best_score = score
+	if best.is_empty():
+		return {"reason_code": "no_target", "reason_text": "摆锤范围内没有可攻击目标"}
+	return best
+
+
+## 尝试用火箭冲锋：当前移动目标较远、直线可通且冲锋能明显拉近距离时使用。
+func _try_use_rocket_charge(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var skill_name := "火箭冲锋"
+	var has_slot := false
+	var reason_code := "no_slot"
+	var reason_text := "无火箭冲锋栏位"
+	for slot in range(self_state.skills.size()):
+		var charge := self_state.skills[slot] as RocketChargeSkill
+		if charge == null:
+			continue
+		has_slot = true
+		var block_reason := _skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var shared := _skill_shared_skip(self_state)
+		if not shared.is_empty():
+			_report_skill_decision(world, skill_name, false, "", 0.0, 0.0,
+				String(shared["reason_code"]), String(shared["reason_text"]))
+			return
+		var option := _choose_rocket_charge_option(world, self_state, charge)
+		if not option.has("direction"):
+			reason_code = String(option.get("reason_code", "no_use"))
+			reason_text = String(option.get("reason_text", "不适合冲锋"))
+			continue
+		intent.skill_slot = slot
+		intent.skill_direction = option["direction"]
+		var score: float = option["score"]
+		debug_skill_action = "火箭冲锋·接近(%.0f)" % score
+		debug_state = debug_skill_action
+		_report_skill_decision(world, skill_name, true, "接近", score, 0.0, "", "")
+		return
+	if not has_slot:
+		_clear_skill_decision(skill_name)
+		return
+	_report_skill_decision(world, skill_name, false, "", 0.0, 0.0, reason_code, reason_text)
+
+
+## 判断一次火箭冲锋是否值得：目标在可冲锋距离内、直线可通、明显拉近且不背向进攻方向。
+func _choose_rocket_charge_option(
+	world: WorldView, self_state: WorldView.UnitSnapshot, charge: RocketChargeSkill
+) -> Dictionary:
+	var max_distance := maxf(charge.get_charge_distance(), 0.0)
+	var target := target_position
+	var offset := target - self_state.position
+	var distance := offset.length()
+	var min_distance := maxf(self_state.attack_radius * 3.0, 72.0)
+	if distance < min_distance:
+		return {"reason_code": "too_close", "reason_text": "目标距离太近"}
+	if distance > max_distance:
+		return {"reason_code": "too_far", "reason_text": "目标超出冲锋距离"}
+	if distance <= 0.001:
+		return {"reason_code": "no_target", "reason_text": "没有冲锋目标"}
+	var direction := offset / distance
+	if direction.x * _attack_sign() < -0.25:
+		return {"reason_code": "wrong_way", "reason_text": "方向背向进攻"}
+	if world.terrain != null and not world.terrain.has_walkable_line(self_state.position, target):
+		return {"reason_code": "blocked", "reason_text": "冲锋路线被地形挡住"}
+	var travel := minf(max_distance, distance)
+	var stop_position := self_state.position + direction * travel
+	var gain := distance - stop_position.distance_to(target)
+	if gain < 24.0:
+		return {"reason_code": "low_gain", "reason_text": "冲锋收益不足"}
+	return {"direction": direction, "score": distance}
+
+
+## 尝试用过载加速：热量足够、当前正在移动且目标较远时使用；效果结束后由 Unit 开始冷却。
+func _try_use_overdrive(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var skill_name := "过载加速"
+	var has_slot := false
+	var reason_code := "no_slot"
+	var reason_text := "无过载加速栏位"
+	for slot in range(self_state.skills.size()):
+		var overdrive := self_state.skills[slot] as OverdriveSkill
+		if overdrive == null:
+			continue
+		has_slot = true
+		var block_reason := _skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var shared := _skill_shared_skip(self_state)
+		if not shared.is_empty():
+			_report_skill_decision(world, skill_name, false, "", 0.0, 0.0,
+				String(shared["reason_code"]), String(shared["reason_text"]))
+			return
+		if intent.move_direction.is_zero_approx():
+			reason_code = "standing"
+			reason_text = "当前没有移动方向"
+			continue
+		var target_distance := self_state.position.distance_to(target_position)
+		if target_distance < maxf(speed_boost_min_distance, 0.0):
+			reason_code = "near_target"
+			reason_text = "离目标较近"
+			continue
+		intent.skill_slot = slot
+		intent.skill_direction = Vector2.ZERO
+		var heat := 0.0
+		if slot < self_state.skill_heat.size():
+			heat = self_state.skill_heat[slot]
+		debug_skill_action = "过载加速(热量%.0f)" % heat
+		debug_state = debug_skill_action
+		_report_skill_decision(world, skill_name, true, "移动", heat, 0.0, "", "")
+		return
+	if not has_slot:
+		_clear_skill_decision(skill_name)
+		return
+	_report_skill_decision(world, skill_name, false, "", 0.0, 0.0, reason_code, reason_text)
+
+
+## 尝试召唤炮台：没有达到同时存在上限、且在当前移动目标方向上有合法落点时布置。
+func _try_use_deploy_turret(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var skill_name := "召唤炮台"
+	var has_slot := false
+	var reason_code := "no_slot"
+	var reason_text := "无召唤炮台栏位"
+	for slot in range(self_state.skills.size()):
+		var deploy := self_state.skills[slot] as DeployTurretSkill
+		if deploy == null:
+			continue
+		has_slot = true
+		var block_reason := _skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var shared := _skill_shared_skip(self_state)
+		if not shared.is_empty():
+			_report_skill_decision(world, skill_name, false, "", 0.0, 0.0,
+				String(shared["reason_code"]), String(shared["reason_text"]))
+			return
+		var direction := target_position - self_state.position
+		if direction.is_zero_approx():
+			direction = Vector2(_attack_sign(), 0.0)
+		var placement := deploy.find_deploy_position(unit, direction)
+		if placement.is_empty():
+			reason_code = "no_space"
+			reason_text = "召唤方向上没有可站立位置"
+			continue
+		var distance: float = placement["distance"]
+		intent.skill_slot = slot
+		intent.skill_direction = placement["direction"]
+		debug_skill_action = "召唤炮台·布置(%.0f)" % distance
+		debug_state = debug_skill_action
+		_report_skill_decision(world, skill_name, true, "布置", distance, 0.0, "", "")
+		return
+	if not has_slot:
+		_clear_skill_decision(skill_name)
+		return
+	_report_skill_decision(world, skill_name, false, "", 0.0, 0.0, reason_code, reason_text)
+
+
+## 尝试用盾击：球在冲刺距离附近且直线可通时，朝球短距离突进并用屏障挡球。
+func _try_use_shield_bash(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var skill_name := "盾击"
+	var has_slot := false
+	var reason_code := "no_slot"
+	var reason_text := "无盾击栏位"
+	for slot in range(self_state.skills.size()):
+		var bash := self_state.skills[slot] as ShieldBashSkill
+		if bash == null:
+			continue
+		has_slot = true
+		var block_reason := _skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var shared := _skill_shared_skip(self_state)
+		if not shared.is_empty():
+			_report_skill_decision(world, skill_name, false, "", 0.0, 0.0,
+				String(shared["reason_code"]), String(shared["reason_text"]))
+			return
+		var option := _choose_shield_bash_option(world, self_state, bash)
+		if not option.has("direction"):
+			reason_code = String(option.get("reason_code", "no_target"))
+			reason_text = String(option.get("reason_text", "没有可盾击接近的目标"))
+			continue
+		intent.skill_slot = slot
+		intent.skill_direction = option["direction"]
+		var distance: float = option["score"]
+		debug_skill_action = "盾击·挡球(%.0f)" % distance
+		debug_state = debug_skill_action
+		_report_skill_decision(world, skill_name, true, "挡球", distance, 0.0, "", "")
+		return
+	if not has_slot:
+		_clear_skill_decision(skill_name)
+		return
+	_report_skill_decision(world, skill_name, false, "", 0.0, 0.0, reason_code, reason_text)
+
+
+## 选择盾击方向：球在冲刺距离内且未被普通攻击覆盖时朝球冲刺。
+func _choose_shield_bash_option(
+	world: WorldView, self_state: WorldView.UnitSnapshot, bash: ShieldBashSkill
+) -> Dictionary:
+	var dash := bash.get_dash_distance()
+	if dash <= 0.0:
+		return {"reason_code": "no_range", "reason_text": "盾击距离为零"}
+	var offset := world.ball_position - self_state.position
+	var distance := offset.length()
+	if distance <= maxf(self_state.attack_radius, 0.0):
+		return {"reason_code": "too_close", "reason_text": "球已在攻击范围"}
+	if distance > dash + maxf(self_state.attack_radius, 0.0):
+		return {"reason_code": "too_far", "reason_text": "球超出盾击距离"}
+	if not _can_fly_kick_line(world, self_state.position, world.ball_position):
+		return {"reason_code": "blocked", "reason_text": "盾击路线被地形挡住"}
+	return {"direction": offset / distance, "score": distance}
 
 
 ## 弹道类技能（爆裂飞弹/连射）的通用目标评估：优先球路，其次贴近球的敌方角色。

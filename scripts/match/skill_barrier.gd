@@ -18,6 +18,12 @@ var source_slot := -1
 ## 屏障存在时间，单位：秒。
 @export var duration := 3.0
 
+## 跟随目标与相对目标的固定偏移；为空时屏障固定在生成位置。
+var follow_unit: Unit
+var follow_offset := Vector2.ZERO
+## 为真时，跟随目标不再处于突进状态就立即消失；供盾击使用。
+var dismiss_when_not_dashing := false
+
 var _remaining := 0.0
 var _dismissed := false
 
@@ -38,9 +44,24 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if _dismissed:
 		return
+	_follow_owner()
 	_remaining -= delta
 	if _remaining <= 0.0:
 		dismiss()
+
+
+## 跟随目标运动：绝对位置取“目标位置 + 固定偏移”，保持朝向与生成时一致。
+func _follow_owner() -> void:
+	if follow_unit == null:
+		return
+	if not is_instance_valid(follow_unit):
+		dismiss()
+		return
+	if dismiss_when_not_dashing and not follow_unit.is_dashing():
+		dismiss()
+		return
+	global_position = follow_unit.global_position + follow_offset
+	rotation = follow_offset.angle()
 
 
 ## 到期或被清理：立即关闭碰撞并消失。

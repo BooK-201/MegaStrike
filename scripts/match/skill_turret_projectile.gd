@@ -1,0 +1,86 @@
+class_name SkillTurretProjectile
+extends Area2D
+
+## 炮台的慢速射弹：非重攻击，命中敌方角色只造成伤害、不施加击退；命中球时以较低球速重定向。
+## 命中墙体、屏障、球门或跳跃空中的角色时消失；不会命中己方单位与召唤者。
+
+## 临时技能效果分组；重新开球时由球场统一清理。
+const EFFECT_GROUP_NAME: StringName = &"skill_effects"
+const RADIUS := 4.0
+const BODY_COLOR := Color(1.0, 0.78, 0.3, 1.0)
+const TRAIL_COLOR := Color(1.0, 0.92, 0.65, 0.6)
+
+var owner_unit: Unit
+var source_slot := -1
+var team: int = Unit.TEAM_OWN
+var direction := Vector2.RIGHT
+var speed := 0.0
+var max_distance := 0.0
+var _travelled := 0.0
+var damage := 0.0
+var ball_kick_speed := 0.0
+var _consumed := false
+
+
+func _ready() -> void:
+	add_to_group(EFFECT_GROUP_NAME)
+	body_entered.connect(_on_body_entered)
+	queue_redraw()
+
+
+func _physics_process(delta: float) -> void:
+	if _consumed:
+		return
+
+	var step := speed * delta
+	global_position += direction * step
+	_travelled += step
+	if max_distance > 0.0 and _travelled >= max_distance:
+		_consume()
+
+
+func _on_body_entered(body: Node) -> void:
+	if _consumed or body == null or body == owner_unit:
+		return
+
+	if body is Unit:
+		var target := body as Unit
+		if target.team == team or target.is_invulnerable():
+			return
+		target.take_damage(damage)
+		_consume()
+		return
+
+	if body is Ball:
+		var ball := body as Ball
+		ball.redirect(maxf(ball_kick_speed, 0.0), direction, owner_unit)
+		_consume()
+		return
+
+	# 炮台之间不互射（包括发射者自身）；墙、屏障、球门等实体会挡住射弹。
+	if body is Node and (body as Node).is_in_group(&"turrets"):
+		return
+	_consume()
+
+
+func _consume() -> void:
+	if _consumed:
+		return
+	_consumed = true
+	set_deferred("monitoring", false)
+	queue_free()
+
+
+## 由球场在重新开球时调用：立即停止并消失。
+func dismiss() -> void:
+	if _consumed:
+		return
+	_consumed = true
+	set_physics_process(false)
+	set_deferred("monitoring", false)
+	queue_free()
+
+
+func _draw() -> void:
+	draw_line(Vector2.ZERO, -direction * 8.0, TRAIL_COLOR, 2.0, true)
+	draw_circle(Vector2.ZERO, RADIUS, BODY_COLOR)

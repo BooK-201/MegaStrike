@@ -50,7 +50,11 @@ func _update_skill_aim() -> void:
 	if Input.is_action_just_pressed("player_skill_2"):
 		pressed_slot = 1
 	if pressed_slot >= 0:
-		_begin_skill_aim(pressed_slot)
+		# 冲锋中按技能键：先主动停止冲锋（惯性减速），本次不开始瞄准或释放技能。
+		if is_rocket_charge_active():
+			request_stop_rocket_charge()
+		else:
+			_begin_skill_aim(pressed_slot)
 
 	if _aim_slot < 0:
 		return

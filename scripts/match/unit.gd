@@ -30,6 +30,9 @@ const JUMP_LANDING_RING_COLOR := Color(0.55, 0.8, 1.0, 0.8)
 const FLY_KICK_TRAIL_COLOR := Color(1.0, 0.65, 0.35, 0.55)
 ## 飞踢命中范围的占位圈颜色。
 const FLY_KICK_RING_COLOR := Color(1.0, 0.65, 0.35, 0.7)
+## 过载热量条的填充色与底色。
+const OVERDRIVE_HEAT_COLOR := Color(1.0, 0.68, 0.2, 0.95)
+const OVERDRIVE_HEAT_BACK_COLOR := Color(0.25, 0.2, 0.12, 0.85)
 
 ## 临时技能效果分组；调试切换技能时按来源栏位清理对应飞弹与屏障。
 const SKILL_EFFECT_GROUP: StringName = &"skill_effects"
@@ -98,6 +101,9 @@ var terrain_map: TerrainMap
 ## 击打冷却，单位：秒；所有角色统一为 0.7 秒，不随角色浮动（D-072）。
 @export var strike_cooldown: float = 0.7
 
+## 普通击打对范围内敌方炮台造成的伤害；炮台不承受击退。
+@export var turret_strike_damage: float = 8.0
+
 ## 攻击力等于基准值时的击球初速；实际初速 = base_kick_speed × attack_power / base_attack_power。
 @export var base_kick_speed: float = 200.0
 
@@ -156,6 +162,29 @@ var _fly_kick_ball_kick_speed := 0.0
 var _fly_kick_hit_radius_padding := 0.0
 var _fly_kick_hit_ids: Dictionary = {}
 
+## 火箭冲锋：前摇结束后沿固定方向高速移动；撞墙立即停止，主动停止时按减速度保留惯性。
+## 冲锋期间不受击退影响，但仍会受到伤害。
+var _rocket_charge_remaining := 0.0
+var _rocket_charge_direction := Vector2.RIGHT
+var _rocket_charge_speed := 0.0
+var _rocket_charge_stop_time := 0.0
+var _rocket_charge_slot := -1
+var _rocket_charge_stopping := false
+var _rocket_stop_speed := 0.0
+var _rocket_stop_deceleration := 0.0
+
+## 盾击等技能的短距离突进；期间不能移动或使用其他技能。
+var _dash_remaining := 0.0
+var _dash_velocity := Vector2.ZERO
+var _dash_direction := Vector2.RIGHT
+var _dash_slot := -1
+
+## 每个技能栏位独立的热量值；只有装备过载类技能的栏位会积攒与消耗。
+var _skill_heat: Array[float] = [0.0, 0.0]
+
+## 当前由本单位召唤且仍存活的炮台；用于限制同时存在数量与 AI 观测。
+var _active_turrets: Array[Node] = []
+
 ## 站定类技能（如重拳前摇）的行动锁；token 用于在被打断或重置后识别失效。
 var _action_lock_active := false
 var _action_lock_token := 0
@@ -210,6 +239,7 @@ func _draw() -> void:
 	_draw_speed_boost_indicator()
 	_draw_jump_feedback()
 	_draw_fly_kick_feedback()
+	_draw_overdrive_heat()
 
 	var bar_rect := Rect2(health_bar_offset - health_bar_size * 0.5, health_bar_size)
 	draw_rect(bar_rect.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
@@ -261,9 +291,23 @@ func _draw_fly_kick_feedback() -> void:
 	draw_arc(Vector2.ZERO, get_body_radius() + _fly_kick_hit_radius_padding, 0.0, TAU, 24, FLY_KICK_RING_COLOR, 1.5, true)
 
 
+## 装备过载类技能时在血条下方画一条热量条；未装备时不绘制。
+func _draw_overdrive_heat() -> void:
+	var ratio := get_overdrive_heat_ratio()
+	if ratio < 0.0:
+		return
+	var rect := Rect2(
+		Vector2(health_bar_offset.x - health_bar_size.x * 0.5, health_bar_offset.y + health_bar_size.y * 0.5 + 4.0),
+		Vector2(health_bar_size.x, 3.0))
+	draw_rect(rect, OVERDRIVE_HEAT_BACK_COLOR)
+	if ratio > 0.0:
+		draw_rect(Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), OVERDRIVE_HEAT_COLOR)
+
+
 func _physics_process(delta: float) -> void:
 	_strike_cooldown_left = maxf(_strike_cooldown_left - delta, 0.0)
 	_tick_skill_cooldowns(delta)
+	_tick_skill_heat(delta)
 	_tick_speed_boosts(delta)
 	_tick_knockback_state(delta)
 	_tick_skill_charge(delta)
@@ -274,6 +318,12 @@ func _physics_process(delta: float) -> void:
 		return
 	if _fly_kick_remaining > 0.0:
 		_update_fly_kick(delta)
+		return
+	if is_rocket_charge_active():
+		_update_rocket_charge(delta)
+		return
+	if _dash_remaining > 0.0:
+		_update_dash(delta)
 		return
 	if _knockback_remaining > 0.0:
 		velocity = _knockback_velocity
@@ -292,6 +342,64 @@ func _physics_process(delta: float) -> void:
 func _tick_skill_cooldowns(delta: float) -> void:
 	for index in range(_skill_cooldown_left.size()):
 		_skill_cooldown_left[index] = maxf(_skill_cooldown_left[index] - delta, 0.0)
+
+
+## 随时间积攒过载类技能的热量；只处理装备了对应技能的栏位，达到上限后不再增加。
+func _tick_skill_heat(delta: float) -> void:
+	for slot in range(_skill_slots.size()):
+		var skill := _skill_slots[slot] as OverdriveSkill
+		if skill == null or slot >= _skill_heat.size():
+			continue
+		var maximum := maxf(skill.max_heat, 0.0)
+		if maximum <= 0.0:
+			_skill_heat[slot] = 0.0
+			continue
+		var previous := _skill_heat[slot]
+		_skill_heat[slot] = minf(_skill_heat[slot] + maxf(skill.heat_gain_per_second, 0.0) * delta, maximum)
+		if not is_equal_approx(previous, _skill_heat[slot]):
+			queue_redraw()
+
+
+## 推进火箭冲锋移动：撞击墙体立刻停下；持续时间结束后转成惯性减速。
+func _update_rocket_charge(delta: float) -> void:
+	if _rocket_charge_stopping:
+		_rocket_stop_speed = maxf(_rocket_stop_speed - maxf(_rocket_stop_deceleration, 0.0) * delta, 0.0)
+		velocity = _rocket_charge_direction * _rocket_stop_speed
+		move_and_slide()
+		if _rocket_stop_speed <= 0.0 or get_slide_collision_count() > 0:
+			_finish_rocket_charge()
+		return
+
+	_rocket_charge_remaining = maxf(_rocket_charge_remaining - delta, 0.0)
+	velocity = _rocket_charge_direction * _rocket_charge_speed
+	move_and_slide()
+	if get_slide_collision_count() > 0:
+		_finish_rocket_charge()
+		return
+	if _rocket_charge_remaining <= 0.0:
+		_start_rocket_deceleration()
+
+
+## 冲锋自然结束或主动停止时开始惯性减速；减速度由技能参数与初始冲锋速度换算。
+func _start_rocket_deceleration() -> void:
+	if not is_rocket_charge_active() or _rocket_charge_stopping:
+		return
+	_rocket_charge_stopping = true
+	_rocket_charge_remaining = 0.0
+	_rocket_stop_speed = _rocket_charge_speed
+	if _rocket_charge_stop_time > 0.0:
+		_rocket_stop_deceleration = _rocket_charge_speed / _rocket_charge_stop_time
+	else:
+		_rocket_stop_deceleration = _rocket_charge_speed + 1.0
+
+
+## 推进盾击等技能的短距离突进；撞墙或时间结束后停止。
+func _update_dash(delta: float) -> void:
+	_dash_remaining = maxf(_dash_remaining - delta, 0.0)
+	velocity = _dash_velocity
+	move_and_slide()
+	if _dash_remaining <= 0.0 or get_slide_collision_count() > 0:
+		_finish_dash()
 
 
 ## 推进击退的剩余时间；速度随剩余时间线性衰减到零，到点后由普通移动接管。
@@ -369,6 +477,13 @@ func _apply_fly_kick_hits() -> void:
 			(body as Ball).redirect(_fly_kick_ball_kick_speed, _fly_kick_direction, self)
 			continue
 
+		if _is_enemy_turret(body):
+			_fly_kick_hit_ids[target_id] = true
+			body.call(
+				"take_heavy_hit", _fly_kick_damage, _fly_kick_direction,
+				_fly_kick_knockback_speed, _fly_kick_knockback_duration)
+			continue
+
 		var target := body as Unit
 		if target == null or target.team == team or target.is_invulnerable():
 			continue
@@ -405,6 +520,8 @@ func start_fly_kick(
 		global_position = _jump_target
 	_finish_jump()
 	_finish_fly_kick()
+	_finish_dash()
+	_finish_rocket_charge()
 	_cancel_skill_action()
 	_knockback_start_velocity = Vector2.ZERO
 	_knockback_velocity = Vector2.ZERO
@@ -427,6 +544,117 @@ func start_fly_kick(
 	facing = kick_direction
 	queue_redraw()
 	return true
+
+
+## 开始一段固定方向的火箭冲锋；启动前会清除跳跃、飞踢、击退与其他冲刺状态。
+## stop_time 是主动停止或自然结束后的惯性减速时长；slot 记录来源技能栏位。
+func start_rocket_charge(
+	direction: Vector2, speed: float, duration: float, stop_time: float, slot: int = -1
+) -> bool:
+	if direction.is_zero_approx() or speed <= 0.0 or duration <= 0.0:
+		return false
+
+	if _jump_remaining > 0.0:
+		global_position = _jump_target
+	_finish_jump()
+	_finish_fly_kick()
+	_finish_dash()
+	_finish_rocket_charge()
+	_cancel_skill_action()
+	_knockback_start_velocity = Vector2.ZERO
+	_knockback_velocity = Vector2.ZERO
+	_knockback_duration = 0.0
+	_knockback_remaining = 0.0
+
+	_rocket_charge_direction = direction.normalized()
+	_rocket_charge_speed = speed
+	_rocket_charge_remaining = duration
+	_rocket_charge_stop_time = maxf(stop_time, 0.0)
+	_rocket_charge_slot = slot
+	_rocket_charge_stopping = false
+	_rocket_stop_speed = 0.0
+	_rocket_stop_deceleration = 0.0
+	move_direction = Vector2.ZERO
+	facing = _rocket_charge_direction
+	velocity = _rocket_charge_direction * _rocket_charge_speed
+	queue_redraw()
+	return true
+
+
+## 主动停止火箭冲锋：保留当前方向并进入快速惯性减速；未在冲锋时返回 false。
+func request_stop_rocket_charge() -> bool:
+	if not is_rocket_charge_active() or _rocket_charge_stopping:
+		return false
+	_start_rocket_deceleration()
+	return true
+
+
+## 结束火箭冲锋与惯性状态，立即停止位移。
+func _finish_rocket_charge() -> void:
+	_rocket_charge_remaining = 0.0
+	_rocket_charge_speed = 0.0
+	_rocket_charge_stop_time = 0.0
+	_rocket_charge_slot = -1
+	_rocket_charge_stopping = false
+	_rocket_stop_speed = 0.0
+	_rocket_stop_deceleration = 0.0
+	queue_redraw()
+
+
+## 是否正在火箭冲锋（不含惯性减速阶段）。
+func is_rocket_charging() -> bool:
+	return _rocket_charge_remaining > 0.0 and not _rocket_charge_stopping
+
+
+## 是否处于火箭冲锋或其后惯性减速阶段；用于受击不击退、行动锁定与调试观测。
+func is_rocket_charge_active() -> bool:
+	return _rocket_charge_remaining > 0.0 or _rocket_charge_stopping
+
+
+## 火箭冲锋的固定方向；未冲锋时返回最近朝向。
+func get_rocket_charge_direction() -> Vector2:
+	if is_rocket_charge_active():
+		return _rocket_charge_direction
+	return facing
+
+
+## 开始一段固定方向的短距离突进；不携带攻击，撞墙或时间结束后停止。
+func start_dash(direction: Vector2, speed: float, duration: float, slot: int = -1) -> bool:
+	if direction.is_zero_approx() or speed <= 0.0 or duration <= 0.0:
+		return false
+
+	if _jump_remaining > 0.0:
+		global_position = _jump_target
+	_finish_jump()
+	_finish_fly_kick()
+	_finish_rocket_charge()
+	_finish_dash()
+	_cancel_skill_action()
+	_knockback_start_velocity = Vector2.ZERO
+	_knockback_velocity = Vector2.ZERO
+	_knockback_duration = 0.0
+	_knockback_remaining = 0.0
+
+	_dash_direction = direction.normalized()
+	_dash_velocity = _dash_direction * speed
+	_dash_remaining = duration
+	_dash_slot = slot
+	move_direction = Vector2.ZERO
+	facing = _dash_direction
+	velocity = _dash_velocity
+	return true
+
+
+## 结束短距离突进并清除位移状态。
+func _finish_dash() -> void:
+	_dash_remaining = 0.0
+	_dash_velocity = Vector2.ZERO
+	_dash_slot = -1
+
+
+## 当前是否处于盾击等技能的短距离突进中。
+func is_dashing() -> bool:
+	return _dash_remaining > 0.0
 
 
 ## 推进加速效果的剩余时间；效果结束（自然到期或重新开球被清除）时开始对应栏位冷却。
@@ -481,11 +709,16 @@ func configure_skill_slots(skill_ids: Array[StringName], table: SkillTable) -> v
 			_skill_slots[index] = table.get_by_id(skill_id)
 		_skill_cooldown_left[index] = 0.0
 		_skill_active[index] = false
+		_skill_heat[index] = 0.0
 
 
 ## 尝试释放指定栏位的技能：空栏位、冷却中、持续生效中或行动被锁定时返回 false。
 ## direction 为零向量时沿用最近一次非零移动方向；冷却由具体技能决定何时开始。
 func try_use_skill(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
+	# 冲锋中按下技能键：先主动停止冲锋（惯性减速），本次不释放技能。
+	if is_rocket_charge_active():
+		request_stop_rocket_charge()
+		return false
 	if slot < 0 or slot >= _skill_slots.size() or is_action_locked():
 		return false
 	var skill := _skill_slots[slot]
@@ -532,8 +765,95 @@ func start_skill_cooldown(slot: int, seconds: float) -> void:
 	_skill_cooldown_left[slot] = maxf(seconds, 0.0)
 
 
+## 指定栏位的当前热量；没有热量机制或越界时返回 0。
+func get_skill_heat(slot: int) -> float:
+	if slot < 0 or slot >= _skill_heat.size():
+		return 0.0
+	return _skill_heat[slot]
+
+
+## 指定栏位的热量上限；没有热量机制时返回 0。
+func get_skill_max_heat(slot: int) -> float:
+	var skill := get_skill(slot) as OverdriveSkill
+	if skill == null:
+		return 0.0
+	return maxf(skill.max_heat, 0.0)
+
+
+## 指定栏位的热量比例 0..1；未装备热量技能时返回 -1，供 HUD 判断是否显示热量条。
+func get_overdrive_heat_ratio() -> float:
+	for slot in range(_skill_slots.size()):
+		var skill := _skill_slots[slot] as OverdriveSkill
+		if skill == null:
+			continue
+		var maximum := maxf(skill.max_heat, 0.0)
+		if maximum <= 0.0:
+			return 0.0
+		return clampf(get_skill_heat(slot) / maximum, 0.0, 1.0)
+	return -1.0
+
+
+## 增加指定栏位的热量并夹在上限内；供击球命中与技能自身调用。
+func add_skill_heat(slot: int, amount: float) -> float:
+	if slot < 0 or slot >= _skill_heat.size() or amount <= 0.0:
+		return get_skill_heat(slot)
+	var maximum := get_skill_max_heat(slot)
+	if maximum <= 0.0:
+		return 0.0
+	_skill_heat[slot] = minf(_skill_heat[slot] + amount, maximum)
+	queue_redraw()
+	return _skill_heat[slot]
+
+
+## 消耗指定栏位的热量；不足时不消耗并返回 false。
+func consume_skill_heat(slot: int, amount: float) -> bool:
+	if slot < 0 or slot >= _skill_heat.size() or amount < 0.0:
+		return false
+	if _skill_heat[slot] + 0.0001 < amount:
+		return false
+	_skill_heat[slot] = maxf(_skill_heat[slot] - amount, 0.0)
+	queue_redraw()
+	return true
+
+
+## 登记一个由本单位召唤的炮台；供数量限制与 AI 观测使用。
+func register_turret(turret: Node) -> void:
+	if turret == null:
+		return
+	if not _active_turrets.has(turret):
+		_active_turrets.append(turret)
+
+
+## 移除已消失的炮台引用。
+func unregister_turret(turret: Node) -> void:
+	_active_turrets.erase(turret)
+
+
+## 碰撞体是否属于敌方且仍存活的炮台；用分组与公开方法判断，避免与炮台脚本形成类型循环依赖。
+func _is_enemy_turret(body: Object) -> bool:
+	if body == null or not (body is Node):
+		return false
+	var node := body as Node
+	if not node.is_in_group(&"turrets"):
+		return false
+	if int(node.get("team")) == team:
+		return false
+	return bool(node.call("is_alive"))
+
+
+## 当前仍存活的己方炮台数量。
+func get_active_turret_count() -> int:
+	for index in range(_active_turrets.size() - 1, -1, -1):
+		if not is_instance_valid(_active_turrets[index]):
+			_active_turrets.remove_at(index)
+	return _active_turrets.size()
+
+
 ## 开始按住蓄力：仅对需要按住语义的技能生效；通过硬门槛后交给技能开始蓄力。
 func begin_skill_hold(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
+	if is_rocket_charge_active():
+		request_stop_rocket_charge()
+		return false
 	if slot < 0 or slot >= _skill_slots.size() or is_action_locked():
 		return false
 	var skill := _skill_slots[slot]
@@ -648,6 +968,8 @@ func is_strike_locked() -> bool:
 		_action_lock_active
 		or _knockback_remaining > 0.0
 		or _fly_kick_remaining > 0.0
+		or _dash_remaining > 0.0
+		or is_rocket_charge_active()
 	)
 
 
@@ -667,6 +989,8 @@ func start_jump(direction: Vector2, speed: float, duration: float, slot: int = -
 		global_position = _jump_target
 	_finish_jump()
 	_finish_fly_kick()
+	_finish_dash()
+	_finish_rocket_charge()
 
 	var jump_direction := direction.normalized()
 	var jump_distance := speed * duration
@@ -709,9 +1033,14 @@ func take_heavy_hit(
 	# 即使伤害为 0，这次重攻击仍算“受到攻击”，会打断恢复与解除失衡的等待。
 	_register_hit()
 
+	# 火箭冲锋及惯性阶段不会被击退，也不会因此打断冲锋；伤害仍然正常结算。
+	if is_rocket_charge_active():
+		return true
+
 	_cancel_skill_action()
 	_finish_jump()
 	_finish_fly_kick()
+	_finish_dash()
 	move_direction = Vector2.ZERO
 
 	# 使生命值归零的那次攻击已经在上面结算过，因此这里能同时覆盖“进入失衡的那一下”。
@@ -794,10 +1123,15 @@ func replace_skill_slot(slot: int, skill: Skill) -> void:
 		_finish_jump()
 	if _fly_kick_remaining > 0.0 and _fly_kick_slot == slot:
 		_finish_fly_kick()
+	if is_rocket_charge_active() and _rocket_charge_slot == slot:
+		_finish_rocket_charge()
+	if _dash_remaining > 0.0 and _dash_slot == slot:
+		_finish_dash()
 
 	_remove_speed_boosts_for_slot(slot)
 	_skill_active[slot] = false
 	_skill_cooldown_left[slot] = 0.0
+	_skill_heat[slot] = 0.0
 	_skill_slots[slot] = skill
 	_dismiss_skill_effects_from_slot(slot)
 
@@ -829,6 +1163,10 @@ func _dismiss_skill_effects_from_slot(slot: int) -> void:
 ## power_scale 缩放击球初速，供 AI 表现触球质量；默认 1 不改变玩家手感。
 ## 没有球在范围内也会进入冷却；返回本次是否击中了球。
 func try_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> bool:
+	# 冲锋中普通攻击：先主动停止冲锋（进入惯性减速），本次不进行击打。
+	if is_rocket_charge_active():
+		request_stop_rocket_charge()
+		return false
 	if _strike_cooldown_left > 0.0 or is_strike_locked():
 		return false
 
@@ -842,8 +1180,43 @@ func try_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> 
 			continue
 		_kick(ball, direction, power_scale)
 		hit_ball = true
+	if hit_ball:
+		_gain_heat_from_ball_hit()
+	_damage_enemy_turrets_in_range()
 	struck.emit(self, hit_ball)
 	return hit_ball
+
+
+## 普通击打命中球时为所有已装备的过载类技能积攒热量；未装备时不产生热量。
+func _gain_heat_from_ball_hit() -> void:
+	for slot in range(_skill_slots.size()):
+		var skill := _skill_slots[slot] as OverdriveSkill
+		if skill == null:
+			continue
+		add_skill_heat(slot, skill.heat_gain_on_ball_hit)
+
+
+## 普通击打范围内有敌方炮台时对其造成一次不吃击退的伤害；炮台不阻挡球，因此可与击球同时发生。
+func _damage_enemy_turrets_in_range() -> void:
+	if turret_strike_damage <= 0.0 or not is_inside_tree():
+		return
+	var world := get_world_2d()
+	if world == null:
+		return
+	var circle := CircleShape2D.new()
+	circle.radius = get_attack_radius()
+	var query := PhysicsShapeQueryParameters2D.new()
+	query.shape = circle
+	query.transform = Transform2D(0.0, global_position)
+	query.collision_mask = 4
+	query.collide_with_bodies = true
+	var excluded: Array[RID] = [get_rid()]
+	query.exclude = excluded
+	for result in world.direct_space_state.intersect_shape(query, 16):
+		var turret: Object = result.get("collider")
+		if not _is_enemy_turret(turret):
+			continue
+		(turret as Node).call("take_damage", turret_strike_damage)
 
 
 ## 攻击时外观闪白，并在击打冷却时长内渐变恢复为正常颜色。
@@ -999,7 +1372,10 @@ func reset_state() -> void:
 	_knockback_remaining = 0.0
 	_finish_jump()
 	_finish_fly_kick()
+	_finish_dash()
+	_finish_rocket_charge()
 	_finish_all_speed_boosts()
+	_active_turrets.clear()
 	for index in range(_skill_active.size()):
 		_skill_active[index] = false
 	_stop_strike_flash()

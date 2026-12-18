@@ -419,6 +419,10 @@ func _build_world_view() -> WorldView:
 		snapshot.ball_in_range = unit.has_ball_in_attack_range()
 		snapshot.action_locked = unit.is_action_locked()
 		snapshot.invulnerable = unit.is_invulnerable()
+		snapshot.rocket_charge_active = unit.is_rocket_charge_active()
+		snapshot.rocket_charging = unit.is_rocket_charging()
+		snapshot.rocket_charge_direction = unit.get_rocket_charge_direction()
+		snapshot.active_turret_count = unit.get_active_turret_count()
 		for slot in range(unit.get_skill_slot_count()):
 			var skill := unit.get_skill(slot)
 			snapshot.skill_ids.append(skill.id if skill != null else &"")
@@ -428,6 +432,8 @@ func _build_world_view() -> WorldView:
 			snapshot.skill_charging.append(unit.is_skill_charging(slot))
 			snapshot.skill_charge_elapsed.append(unit.get_skill_charge_elapsed(slot))
 			snapshot.skills.append(skill)
+			snapshot.skill_heat.append(unit.get_skill_heat(slot))
+			snapshot.skill_max_heat.append(unit.get_skill_max_heat(slot))
 		view.units.append(snapshot)
 
 	return view
@@ -436,6 +442,9 @@ func _build_world_view() -> WorldView:
 ## 把本帧 AI 意图施加到对应单位：移动、可选击打与可选技能。
 func _apply_ai_intents() -> void:
 	for controller in _ai_controllers:
+		if controller.intent.stop_charge:
+			controller.unit.request_stop_rocket_charge()
+			controller.intent.stop_charge = false
 		controller.unit.move_in_direction(controller.intent.move_direction)
 		if controller.intent.strike:
 			controller.unit.try_strike(controller.intent.strike_direction, controller.intent.power_scale)

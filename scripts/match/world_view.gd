@@ -32,10 +32,22 @@ class UnitSnapshot extends RefCounted:
 	## 技能定义引用（与栏位同索引，空栏位为 null）；只读共享资源，供 AI 读取技能参数。
 	var skills: Array[Skill] = []
 
-	## 当前是否因前摇、击退或跳跃而无法行动；跳跃空中同时为 true。
+	## 每个技能栏位的当前热量与上限；与技能栏位同索引，供过载类技能决策。
+	var skill_heat: Array[float] = []
+	var skill_max_heat: Array[float] = []
+
+	## 当前是否因前摇、击退、跳跃、冲锋或突进而无法行动；跳跃空中同时为 true。
 	var action_locked: bool = false
 	## 当前是否为跳跃空中免伤状态。
 	var invulnerable: bool = false
+	## 是否处于火箭冲锋（含惯性减速）中。
+	var rocket_charge_active: bool = false
+	## 是否仍处于火箭冲锋的正常位移阶段（不含惯性减速）。
+	var rocket_charging: bool = false
+	## 火箭冲锋的固定方向；未冲锋时为单位朝向。
+	var rocket_charge_direction: Vector2 = Vector2.ZERO
+	## 当前仍存活的己方炮台数量。
+	var active_turret_count: int = 0
 
 var ball_position := Vector2.ZERO
 var ball_velocity := Vector2.ZERO

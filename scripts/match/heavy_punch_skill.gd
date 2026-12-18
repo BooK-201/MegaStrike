@@ -95,3 +95,16 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 			continue
 
 		target.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration)
+
+	for node in unit.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
+		var turret := node as SkillTurret
+		if turret == null or turret.team == unit.team or not turret.is_alive():
+			continue
+		var turret_offset := turret.global_position - unit.global_position
+		var turret_forward := turret_offset.dot(attack_direction)
+		var turret_radius := turret.get_body_radius()
+		if turret_forward + turret_radius < 0.0 or turret_forward - turret_radius > attack_reach:
+			continue
+		if absf(turret_offset.dot(side)) - turret_radius > half_width:
+			continue
+		turret.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration)

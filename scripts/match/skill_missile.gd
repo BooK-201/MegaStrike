@@ -62,6 +62,18 @@ func _on_body_entered(body: Node) -> void:
 
 	if body is Ball:
 		(body as Ball).redirect(ball_kick_speed, direction, owner_unit)
+		_consume()
+		return
+
+	if body is SkillTurret:
+		var turret := body as SkillTurret
+		if owner_unit != null and turret.team == owner_unit.team:
+			return
+		if not turret.is_alive():
+			return
+		turret.take_heavy_hit(damage, direction, knockback_speed, knockback_duration)
+		_consume()
+		return
 	_consume()
 
 

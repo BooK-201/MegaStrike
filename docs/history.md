@@ -610,6 +610,15 @@
 - 文档同步：`docs/design_decisions.md`（D-077）、`docs/match.md`（3.4、3.10、7.12）、`project_index.md`（第 1 节）、`docs/history.md`。
 - 只读验证：`--import` 成功；`ball.gd`、`map_terrain.gd`、`terrain_map.gd`、`map_preset.gd`、`map_editor.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn` 与 `game_flow.tscn` headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩、撞击手感与 AI 寻路视觉验收。
 
+## 2026-12-19：新增重锤队与六个新技能
+
+- 用户要求：新建重锤队（门将布丽吉塔、前锋莱因哈特与托比昂），为三人配置数值与技能，新增技能具备完整 AI 与玩家瞄准逻辑，完成后提交 GitHub。追加正式决策 D-079。
+- 角色与队伍：角色模板表新增莱因哈特、托比昂、布丽吉塔；预设队伍表新增 `team_hammer.tres`（重锤队，槽位顺序布丽吉塔→莱因哈特→托比昂）。
+- 技能：新增火箭冲锋、重锤挥击、过载加速、召唤炮台、摆锤击、盾击六个技能资源，并接入玩家按住预览与 AI 决策；重攻击统一可伤害角色、炮台并击飞球。
+- 状态：`Unit` 增加火箭冲锋/惯性、盾击突进、技能栏位独立热量与炮台登记；`SkillBarrier` 增加跟随目标；新增炮台与炮台射弹；`SkillArea` 增加扇形与定向圆形结算。AI 增加 `AiIntent.stop_charge` 与冲锋状态、热量、炮台数量快照。
+- 文档同步：`docs/design_decisions.md`（D-079）、`docs/match.md`（3.3.3、3.5.2、7.19）、`project_index.md`（第 1、2、5 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；新增六个技能脚本、炮台/射弹、前摇视觉、`skill_area.gd`、`skill_barrier.gd`、`unit.gd`、`ai_controller.gd`、`skill_preview.gd`、`player.gd`、`world_view.gd`、`ai_intent.gd`、`pitch.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn`、`game_flow.tscn`、`ai_observation.tscn` headless smoke 无项目脚本错误；未做窗口试玩与视觉验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

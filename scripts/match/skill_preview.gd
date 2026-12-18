@@ -116,6 +116,18 @@ func _draw() -> void:
 		_draw_volley(skill as VolleySkill, fill, outline)
 	elif skill is FlyingKickSkill:
 		_draw_flying_kick(skill as FlyingKickSkill, fill, outline)
+	elif skill is RocketChargeSkill:
+		_draw_rocket_charge(skill as RocketChargeSkill, fill, outline)
+	elif skill is HammerSwingSkill:
+		_draw_hammer_swing(skill as HammerSwingSkill, fill, outline)
+	elif skill is OverdriveSkill:
+		_draw_overdrive(fill, outline)
+	elif skill is DeployTurretSkill:
+		_draw_deploy_turret(skill as DeployTurretSkill, fill, outline)
+	elif skill is FlailSmashSkill:
+		_draw_flail_smash(skill as FlailSmashSkill, fill, outline)
+	elif skill is ShieldBashSkill:
+		_draw_shield_bash(skill as ShieldBashSkill, fill, outline)
 	else:
 		draw_arc(Vector2.ZERO, 18.0, 0.0, TAU, 32, outline, LINE_WIDTH, true)
 
@@ -273,3 +285,132 @@ func _draw_flying_kick(kick: FlyingKickSkill, fill: Color, outline: Color) -> vo
 	var hit_radius := owner_unit.get_body_radius() + maxf(kick.hit_radius_padding, 0.0)
 	draw_circle(local_landing, hit_radius, fill)
 	draw_arc(local_landing, hit_radius, 0.0, TAU, 24, outline, LINE_WIDTH, true)
+
+
+## 火箭冲锋预览：沿瞄准方向的冲锋虚线、地形截断后的终点与惯性刹车提示。
+func _draw_rocket_charge(charge: RocketChargeSkill, fill: Color, outline: Color) -> void:
+	var travel := _clear_walkable_distance(maxf(charge.get_charge_distance(), 0.0))
+	var end := direction * travel
+	draw_dashed_line(Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
+	draw_circle(end, owner_unit.get_body_radius(), fill)
+	draw_arc(end, owner_unit.get_body_radius(), 0.0, TAU, 24, outline, LINE_WIDTH, true)
+	var arrow_start := end - direction * 10.0
+	draw_colored_polygon(PackedVector2Array([
+		end + direction * 5.0,
+		arrow_start + direction.orthogonal() * 4.5,
+		arrow_start - direction.orthogonal() * 4.5,
+	]), outline)
+
+
+## 火箭冲锋直线可通距离：有地形时二分查找可步行距离。
+func _clear_walkable_distance(max_distance: float) -> float:
+	if max_distance <= 0.0 or owner_unit.terrain_map == null:
+		return max_distance
+	var start := owner_unit.global_position
+	if owner_unit.terrain_map.has_walkable_line(start, start + direction * max_distance):
+		return max_distance
+	var low := 0.0
+	var high := max_distance
+	for _iteration in range(12):
+		var mid := (low + high) * 0.5
+		if owner_unit.terrain_map.has_walkable_line(start, start + direction * mid):
+			low = mid
+		else:
+			high = mid
+	return low
+
+
+## 重锤挥击预览：与命中判定一致的扇形覆盖。
+func _draw_hammer_swing(swing: HammerSwingSkill, fill: Color, outline: Color) -> void:
+	var half_angle := swing.get_half_angle()
+	var fan_reach := maxf(swing.reach, 0.0)
+	if fan_reach <= 0.0 or half_angle <= 0.0:
+		return
+	var points := PackedVector2Array()
+	points.append(Vector2.ZERO)
+	var segments := maxi(8, int(ceil(deg_to_rad(swing.arc_degrees) / 0.18)))
+	for index in range(segments + 1):
+		var angle := lerpf(-half_angle, half_angle, float(index) / float(segments))
+		points.append(Vector2.RIGHT.rotated(angle) * fan_reach)
+	draw_set_transform(Vector2.ZERO, direction.angle(), Vector2.ONE)
+	draw_colored_polygon(points, fill)
+	var outline_points := PackedVector2Array(points)
+	outline_points.append(Vector2.ZERO)
+	draw_polyline(outline_points, outline, LINE_WIDTH, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 过载加速预览：玩家身边的自身范围圈，并显示当前热量占上限的比例环。
+func _draw_overdrive(fill: Color, outline: Color) -> void:
+	var radius := owner_unit.get_body_radius() + 14.0
+	draw_circle(Vector2.ZERO, radius, fill)
+	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 32, outline, LINE_WIDTH, true)
+	var slot := _find_skill_slot()
+	if slot < 0:
+		return
+	var ratio := clampf(owner_unit.get_skill_heat(slot) / maxf(owner_unit.get_skill_max_heat(slot), 0.001), 0.0, 1.0)
+	if ratio > 0.0:
+		draw_arc(
+			Vector2.ZERO, radius + 3.0, -PI * 0.5, -PI * 0.5 + TAU * ratio,
+			32, Unit.OVERDRIVE_HEAT_COLOR, 2.0, true)
+
+
+## 召唤炮台预览：最大召唤范围圈与沿瞄准方向解析出的实际落点圈。
+func _draw_deploy_turret(deploy: DeployTurretSkill, fill: Color, outline: Color) -> void:
+	var max_distance := maxf(deploy.deploy_distance, 0.0)
+	draw_arc(Vector2.ZERO, max_distance, 0.0, TAU, 40, outline, LINE_WIDTH * 0.7, true)
+	var placement := deploy.find_deploy_position(owner_unit, direction)
+	if placement.is_empty():
+		return
+	var local_point: Vector2 = placement["position"] - owner_unit.global_position
+	draw_dashed_line(Vector2.ZERO, local_point, outline, LINE_WIDTH, DASH_LENGTH, true)
+	draw_circle(local_point, maxf(deploy.placement_radius, 4.0), fill)
+	draw_arc(local_point, maxf(deploy.placement_radius, 4.0), 0.0, TAU, 24, outline, LINE_WIDTH, true)
+
+
+## 摆锤击预览：指定方向前方固定距离的圆形范围，并用箭头标出重攻击击退方向。
+func _draw_flail_smash(flail: FlailSmashSkill, fill: Color, outline: Color) -> void:
+	# 以下在按瞄准方向旋转后的局部坐标中绘制，圆形中心沿本地 +x 轴偏移。
+	var center := Vector2(maxf(flail.offset_distance, 0.0), 0.0)
+	var hit_radius := maxf(flail.radius, 0.0)
+	draw_set_transform(Vector2.ZERO, direction.angle(), Vector2.ONE)
+	draw_circle(center, hit_radius, fill)
+	draw_arc(center, hit_radius, 0.0, TAU, 32, outline, LINE_WIDTH, true)
+	var arrow_length := maxf(hit_radius * 0.75, 10.0)
+	draw_line(center, center + Vector2(arrow_length, 0.0), outline, LINE_WIDTH + 0.5, true)
+	draw_colored_polygon(PackedVector2Array([
+		center + Vector2(arrow_length + 7.0, 0.0),
+		center + Vector2(arrow_length, -4.5),
+		center + Vector2(arrow_length, 4.5),
+	]), outline)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 盾击预览：紧贴自身的屏障轮廓与沿瞄准方向的短突进轨迹。
+func _draw_shield_bash(bash: ShieldBashSkill, fill: Color, outline: Color) -> void:
+	var distance := bash.get_dash_distance()
+	if distance <= 0.0:
+		return
+	var global_start := owner_unit.global_position
+	var landing := global_start + direction * distance
+	if owner_unit.terrain_map != null:
+		landing = owner_unit.terrain_map.find_jump_landing(
+			global_start, direction, distance, owner_unit.get_body_radius())
+	draw_dashed_line(Vector2.ZERO, landing - global_start, outline, LINE_WIDTH, DASH_LENGTH, true)
+	draw_set_transform(Vector2.ZERO, direction.angle(), Vector2.ONE)
+	var size := Vector2(maxf(bash.barrier_thickness, 1.0), maxf(bash.barrier_length, 1.0))
+	var center := Vector2(maxf(bash.barrier_spawn_distance, 0.0), 0.0)
+	var rect := Rect2(center - size * 0.5, size)
+	draw_rect(rect, fill)
+	draw_rect(rect, outline, false, LINE_WIDTH, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 根据当前预览的技能找到其在单位上的栏位索引；找不到时返回 -1。
+func _find_skill_slot() -> int:
+	if owner_unit == null or skill == null:
+		return -1
+	for slot in range(owner_unit.get_skill_slot_count()):
+		if owner_unit.get_skill(slot) == skill:
+			return slot
+	return -1
