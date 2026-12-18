@@ -8,7 +8,7 @@ extends Skill
 ## 冲刺速度，单位：像素/秒。
 @export var kick_speed: float = 520.0
 ## 冲刺持续时间，单位：秒。
-@export var kick_duration: float = 0.25
+@export var kick_duration: float = 0.18
 ## 命中角色时造成的伤害。
 @export var damage: float = 18.0
 ## 命中角色时的击退速度，单位：像素/秒。

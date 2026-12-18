@@ -592,6 +592,24 @@
 - 文档同步：`docs/design_decisions.md`（D-072、D-073）、`docs/flow.md`（第 3、8 节）、`docs/match.md`（3.3.1、3.5）、`project_index.md`（第 1 节）、`docs/history.md`。
 - 只读验证：`--import` 成功；`unit.gd`、`unit_profile.gd`、`match_prepare.gd` 的 `--check-only` 退出码均为 0；`match_prepare.tscn`、`pitch.tscn` 与主场景 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与视觉验收。
 
+## 2026-12-19：角色选择开放全部角色并显示技能
+
+- 用户要求：开始游戏阶段的玩家角色选项解锁全部角色，并显示每个角色的技能。追加正式决策 D-076。
+- `character_select.gd`：移除只能选择 Alex 的限制与禁用条目；列表每个条目显示“角色名 + 右键技能 + Shift 技能”（技能名从 `skill_table.tres` 解析），仍默认选中 Alex；确认仍只发出角色 id 与种子文本。
+- `character_select.tscn`：扩大角色列表以容纳技能文本，提示文案同步。
+- 文档同步：`docs/design_decisions.md`（D-076）、`docs/flow.md`（第 0、2、3、4、5 节）、`docs/game_framework.md`（流程示意）、`project_index.md`（第 1、2、5 节）、`docs/history.md`。
+- 只读验证：`character_select.tscn` 与 `game_flow.tscn` 的 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与视觉验收。
+
+## 2026-12-19：弹力墙阻挡球员并增强弹力
+
+- 用户要求：增加一点弹力墙的弹力效果，并让弹力墙阻挡球员。追加正式决策 D-077，局部修订 D-059。
+- `ball.gd`：上调 `bounce_wall_speed_bonus` 的默认值，撞弹力墙反射后的固定加速更明显。
+- `map_terrain.gd`：弹力墙碰撞体同时位于墙层与屏障层（层 1 与层 4），因此球员与球都会与弹力墙发生物理碰撞；弹力墙仍带 `bounce_wall` 标记供球在反射后加速。
+- `terrain_map.gd`：球员可走层、可站立圆、直线可达与 A* 寻路都纳入弹力墙的方块、斜面、圆柱与圆角墙；含弹力墙曲面/斜面的地图启用细分导航网格。
+- 地图编辑器提示与地图预设注释同步为“阻挡球员与球”。
+- 文档同步：`docs/design_decisions.md`（D-077）、`docs/match.md`（3.4、3.10、7.12）、`project_index.md`（第 1 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`ball.gd`、`map_terrain.gd`、`terrain_map.gd`、`map_preset.gd`、`map_editor.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn` 与 `game_flow.tscn` headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩、撞击手感与 AI 寻路视觉验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
@@ -621,3 +639,4 @@
 25. **全局时间倍率要收口**：`Engine.time_scale` 是全局状态；慢动作/镜头演出用 `Tween.set_ignore_time_scale(true)` 保证真实时长，并在演出结束、比赛结束与 `_exit_tree` 时恢复，避免泄漏到下一场。
 26. **新增 `class_name` 后先导入再检查**：新脚本尚未被编辑器/导入注册时，其他脚本引用它会报 “Could not find type”；先跑一次 `--import` 再 `--check-only`，不是引用写错。
 27. **动态文本不要撑开整屏布局**：容器内会随选中项变化的文本会改变最小高度；默认窗口下多一行就可能把整屏顶出边界，点击后才“跳回正确”。把可变内容放进滚动容器，并让状态标签保持单行，避免布局随选中状态重排。
+28. **改地形材质的阻挡对象要全链路同步**：除了物理碰撞层，还要同步 `TerrainMap` 的球员可走层、可站立圆、直线可达、A* 导航网格、跳跃落点与编辑器提示；只改碰撞层会让 AI 和跳跃逻辑仍把该材质当可通行。

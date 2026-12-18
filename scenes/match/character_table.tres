@@ -11,7 +11,6 @@ name = "Alex"
 tag = &"allrounder"
 attack_power = 70
 body_scale = 1.2
-strike_cooldown = 0.7
 skill_ids = Array[StringName]([&"missile", &"heavy_punch"])
 
 [sub_resource type="Resource" id="Resource_ben"]
@@ -23,7 +22,6 @@ tag = &"bruiser"
 move_speed = 75
 attack_power = 85
 body_scale = 0.9
-strike_cooldown = 0.7
 skill_ids = Array[StringName]([&"heavy_punch", &"speed_boost"])
 
 [sub_resource type="Resource" id="Resource_chris"]
@@ -33,7 +31,6 @@ id = &"chris"
 name = "Chris"
 tag = &"sprinter"
 move_speed = 110
-strike_cooldown = 0.7
 skill_ids = Array[StringName]([&"speed_boost", &"jump"])
 
 [sub_resource type="Resource" id="Resource_david"]
@@ -45,7 +42,6 @@ tag = &"anchor"
 move_speed = 70
 attack_power = 70
 body_scale = 1.2
-strike_cooldown = 0.7
 skill_ids = Array[StringName]([&"barrier", &"hook"])
 
 [sub_resource type="Resource" id="Resource_emma"]
@@ -55,7 +51,6 @@ id = &"emma"
 name = "Emma"
 tag = &"technician"
 move_speed = 95
-strike_cooldown = 0.7
 skill_ids = Array[StringName]([&"supernova", &"volley"])
 
 [sub_resource type="Resource" id="Resource_frank"]
@@ -67,7 +62,6 @@ tag = &"powerhouse"
 move_speed = 80
 attack_power = 85
 body_scale = 1.1
-strike_cooldown = 0.7
 skill_ids = Array[StringName]([&"burst_missile", &"supernova"])
 
 [sub_resource type="Resource" id="Resource_grace"]
@@ -78,7 +72,6 @@ name = "Grace"
 tag = &"sweeper"
 move_speed = 105
 body_scale = 0.9
-strike_cooldown = 0.7
 skill_ids = Array[StringName]([&"hook", &"flying_kick"])
 
 [sub_resource type="Resource" id="Resource_henry"]
@@ -89,7 +82,6 @@ name = "Henry"
 tag = &"wall"
 move_speed = 65
 attack_power = 85
-strike_cooldown = 0.7
 skill_ids = Array[StringName]([&"volley", &"barrier"])
 
 [sub_resource type="Resource" id="Resource_ivy"]
@@ -101,7 +93,6 @@ tag = &"playmaker"
 move_speed = 100
 attack_power = 70
 body_scale = 1.1
-strike_cooldown = 0.7
 skill_ids = Array[StringName]([&"flying_kick", &"missile"])
 
 [sub_resource type="Resource" id="Resource_jack"]
@@ -113,7 +104,6 @@ tag = &"striker"
 move_speed = 105
 attack_power = 70
 body_scale = 1.2
-strike_cooldown = 0.7
 skill_ids = Array[StringName]([&"burst_missile", &"jump"])
 
 [resource]

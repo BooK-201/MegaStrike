@@ -16,7 +16,7 @@ signal attacked(attacker: Node)
 @export var deceleration: float = 25.0
 
 ## 撞到弹力墙并完成反射后，在球速上增加的固定速度，单位：像素/秒。
-@export var bounce_wall_speed_bonus: float = 50.0
+@export var bounce_wall_speed_bonus: float = 80.0
 
 ## 当前重生点；由 BallSpawn 在生成球后绑定。
 var spawn_point: Node2D
@@ -66,7 +66,7 @@ func _move_and_bounce(delta: float) -> void:
 			_apply_bounce_wall_bonus()
 
 
-## 碰撞体是否属于弹力墙（只影响球的碰撞层）；由 MapTerrain 在弹力墙碰撞体上标记。
+## 碰撞体是否属于弹力墙；由 MapTerrain 在弹力墙碰撞体上标记。
 func _is_bounce_wall(collider: Object) -> bool:
 	return collider != null and collider.has_meta("bounce_wall") and bool(collider.get_meta("bounce_wall"))
 

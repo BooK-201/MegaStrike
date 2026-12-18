@@ -4,7 +4,7 @@ extends RefCounted
 ## 当前比赛地形的只读查询层：整格块、斜面、圆角墙、圆柱的几何查询、球员寻路与球路线检查。
 ## 由 Pitch 按选中的地图预设构建一次；AI 通过 WorldView 读取它，不直接访问节点。
 
-## 球员路径规划只考虑墙类（整格、斜面、圆角、圆柱）；屏障与弹力墙对球员可通行。
+## 球员路径规划考虑墙类与弹力墙（整格、斜面、圆角、圆柱）；屏障对球员可通行。
 ## 球路线检查同时考虑墙、屏障与弹力墙的所有形状。
 ## AStarGrid2D 只用于球员寻路；含墙类曲面/斜面时使用细分导航网格。
 const NAV_SUBDIVISIONS := 4
@@ -75,7 +75,15 @@ func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)
 				barrier_round_walls[cell] = orientation
 
 	cell_size = field_bounds.size.x / float(grid_size.x)
-	_nav_subdivisions = NAV_SUBDIVISIONS if not slopes.is_empty() or not round_walls.is_empty() or not cylinders.is_empty() else 1
+	_nav_subdivisions = (
+		NAV_SUBDIVISIONS
+		if (
+			not slopes.is_empty() or not round_walls.is_empty() or not cylinders.is_empty()
+			or not bounce_slopes.is_empty() or not bounce_round_walls.is_empty()
+			or not bounce_cylinders.is_empty()
+		)
+		else 1
+	)
 	_nav_size = Vector2i(grid_size.x * _nav_subdivisions, grid_size.y * _nav_subdivisions)
 	_build_shape_sources()
 	_astar.region = Rect2i(Vector2i.ZERO, _nav_size)
@@ -94,7 +102,9 @@ func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)
 func _build_shape_sources() -> void:
 	_player_polygon_sources = [
 		{"cells": slopes, "round": false, "bounce": false},
+		{"cells": bounce_slopes, "round": false, "bounce": true},
 		{"cells": round_walls, "round": true, "bounce": false},
+		{"cells": bounce_round_walls, "round": true, "bounce": true},
 	]
 	_ball_polygon_sources = [
 		{"cells": slopes, "round": false, "bounce": false},
@@ -106,6 +116,7 @@ func _build_shape_sources() -> void:
 	]
 	_player_cylinder_sources = [
 		{"cells": cylinders, "bounce": false},
+		{"cells": bounce_cylinders, "bounce": true},
 	]
 	_ball_cylinder_sources = [
 		{"cells": cylinders, "bounce": false},
@@ -131,9 +142,9 @@ func cell_to_world(cell: Vector2i) -> Vector2:
 	return field_bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * cell_size
 
 
-## 该格是否不存在整格墙；斜面/圆角/圆柱格是否能走需按几何判断，不能只看该函数。
+## 该格是否不存在整格墙类或整格弹力墙；斜面/圆角/圆柱格是否能走需按几何判断，不能只看该函数。
 func is_walkable_cell(cell: Vector2i) -> bool:
-	return is_inside(cell) and not walls.has(cell)
+	return is_inside(cell) and not walls.has(cell) and not bounce_walls.has(cell)
 
 
 ## 该格是否被整格墙、屏障或整格弹力墙阻挡；其他形状需按几何判断。
@@ -141,12 +152,12 @@ func is_ball_blocked_cell(cell: Vector2i) -> bool:
 	return walls.has(cell) or barriers.has(cell) or bounce_walls.has(cell)
 
 
-## 该格是否是整格弹力墙（只影响球）。
+## 该格是否是整格弹力墙（阻挡球员与球，球撞上后加速）。
 func is_bounce_wall_cell(cell: Vector2i) -> bool:
 	return bounce_walls.has(cell)
 
 
-## 半径为 radius 的球员圆是否完全位于场地内，且不与墙类形状相交；屏障与弹力墙不参与判断。
+## 半径为 radius 的球员圆是否完全位于场地内，且不与墙类或弹力墙形状相交；屏障不参与判断。
 func is_standable_circle(position: Vector2, radius: float) -> bool:
 	var safe_radius := maxf(radius, 0.0)
 	if (
@@ -165,11 +176,22 @@ func is_standable_circle(position: Vector2, radius: float) -> bool:
 			if walls.has(cell):
 				if _circle_intersects_rect(position, safe_radius, _cell_rect_world(cell)):
 					return false
+			if bounce_walls.has(cell):
+				if _circle_intersects_rect(position, safe_radius, _cell_rect_world(cell)):
+					return false
 			if slopes.has(cell) and _circle_intersects_corner_shape(
 				position,
 				safe_radius,
 				cell,
 				int(slopes[cell]),
+				false
+			):
+				return false
+			if bounce_slopes.has(cell) and _circle_intersects_corner_shape(
+				position,
+				safe_radius,
+				cell,
+				int(bounce_slopes[cell]),
 				false
 			):
 				return false
@@ -181,7 +203,22 @@ func is_standable_circle(position: Vector2, radius: float) -> bool:
 				true
 			):
 				return false
+			if bounce_round_walls.has(cell) and _circle_intersects_corner_shape(
+				position,
+				safe_radius,
+				cell,
+				int(bounce_round_walls[cell]),
+				true
+			):
+				return false
 			if cylinders.has(cell) and _circle_intersects_circle(
+				position,
+				safe_radius,
+				_cell_rect_world(cell).get_center(),
+				cell_size * 0.5
+			):
+				return false
+			if bounce_cylinders.has(cell) and _circle_intersects_circle(
 				position,
 				safe_radius,
 				_cell_rect_world(cell).get_center(),
@@ -223,7 +260,8 @@ func find_jump_landing(start: Vector2, direction: Vector2, distance: float, radi
 	return target
 
 
-## 从起点到终点是否存在直线通路；for_ball 为真时同时检查屏障与弹力墙。
+## 从起点到终点是否存在直线通路；for_ball 为真时额外检查屏障。
+## 两类检查都包含墙类与弹力墙的所有形状。
 ## 整格形状按格采样，斜面/圆角/圆柱按几何求交。
 func has_clear_line(from: Vector2, to: Vector2, for_ball: bool) -> bool:
 	var delta := to - from
@@ -244,12 +282,12 @@ func has_clear_line(from: Vector2, to: Vector2, for_ball: bool) -> bool:
 		if for_ball:
 			if is_ball_blocked_cell(cell):
 				return false
-		elif walls.has(cell):
+		elif walls.has(cell) or bounce_walls.has(cell):
 			return false
 	return true
 
 
-## 球员直线可达检查（忽略屏障与弹力墙）。
+## 球员直线可达检查（只忽略屏障）。
 func has_walkable_line(from: Vector2, to: Vector2) -> bool:
 	return has_clear_line(from, to, false)
 
@@ -284,8 +322,8 @@ func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 	return result
 
 
-## 找到线段与墙类形状的最早碰撞；没有碰撞时返回空字典。
-## for_ball 为真时同时检查屏障与弹力墙；bounce 表示碰撞的是弹力墙类形状。
+## 找到线段与墙类或弹力墙形状的最早碰撞；没有碰撞时返回空字典。
+## for_ball 为真时额外检查屏障；bounce 表示碰撞的是弹力墙类形状。
 ## 返回值的 point 为碰撞点，normal 为指向来球一侧的碰撞法线。
 func find_shape_collision(from: Vector2, to: Vector2, for_ball: bool) -> Dictionary:
 	if (to - from).length_squared() <= 0.000001:
@@ -558,7 +596,7 @@ func _is_nav_point_blocked(nav_cell: Vector2i) -> bool:
 		int(floor(local_center.x / cell_size)),
 		int(floor(local_center.y / cell_size))
 	)
-	if walls.has(cell):
+	if walls.has(cell) or bounce_walls.has(cell):
 		return true
 	var cell_rect := Rect2(Vector2(cell) * cell_size, Vector2(cell_size, cell_size))
 	if slopes.has(cell) and MapPreset.point_in_slope_triangle(
@@ -567,13 +605,29 @@ func _is_nav_point_blocked(nav_cell: Vector2i) -> bool:
 		int(slopes[cell])
 	):
 		return true
+	if bounce_slopes.has(cell) and MapPreset.point_in_slope_triangle(
+		local_center,
+		cell_rect,
+		int(bounce_slopes[cell])
+	):
+		return true
 	if round_walls.has(cell) and MapPreset.point_in_round_wall(
 		local_center,
 		cell_rect,
 		int(round_walls[cell])
 	):
 		return true
+	if bounce_round_walls.has(cell) and MapPreset.point_in_round_wall(
+		local_center,
+		cell_rect,
+		int(bounce_round_walls[cell])
+	):
+		return true
 	if cylinders.has(cell) and local_center.distance_squared_to(cell_rect.get_center()) <= (
+		cell_size * 0.5 * cell_size * 0.5
+	):
+		return true
+	if bounce_cylinders.has(cell) and local_center.distance_squared_to(cell_rect.get_center()) <= (
 		cell_size * 0.5 * cell_size * 0.5
 	):
 		return true

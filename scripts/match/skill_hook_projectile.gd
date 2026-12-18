@@ -44,7 +44,29 @@ func _ready() -> void:
 	rotation = direction.angle()
 	if trigger != null:
 		trigger.body_entered.connect(_on_trigger_body_entered)
+	_sync_collision_size()
 	queue_redraw()
+
+
+## 按投射物短轴同步本体与命中探测的碰撞半径，使变大的钩子具有对应的命中范围。
+func _sync_collision_size() -> void:
+	var radius := maxf(projectile_width, 1.0) * 0.5
+	_set_collision_radius(^"CollisionShape2D", radius)
+	_set_collision_radius(^"Trigger/CollisionShape2D", radius)
+
+
+func _set_collision_radius(path: NodePath, radius: float) -> void:
+	var shape_node := get_node_or_null(path) as CollisionShape2D
+	if shape_node == null:
+		return
+	var circle := shape_node.shape as CircleShape2D
+	if circle == null:
+		return
+	var scaled := circle.duplicate() as CircleShape2D
+	if scaled == null:
+		return
+	scaled.radius = radius
+	shape_node.shape = scaled
 
 
 func _physics_process(delta: float) -> void:

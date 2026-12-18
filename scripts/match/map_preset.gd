@@ -73,19 +73,19 @@ const ROUND_WALL_SEGMENTS := 16
 @export var round_wall_bottom_left_cells: Array[Vector2i] = []
 @export var round_wall_bottom_right_cells: Array[Vector2i] = []
 
-## 弹力墙格：只阻挡球，不阻挡球员；球撞上后反射并按固定值增加球速。
+## 弹力墙格：阻挡球员与球；球撞上后反射并按固定值增加球速。
 @export var bounce_wall_cells: Array[Vector2i] = []
 
-## 四向斜面弹力墙格：只阻挡球，不阻挡球员；球按三角形斜面反射并加速。
+## 四向斜面弹力墙格：阻挡球员与球；球按三角形斜面反射并加速。
 @export var bounce_slope_top_left_cells: Array[Vector2i] = []
 @export var bounce_slope_top_right_cells: Array[Vector2i] = []
 @export var bounce_slope_bottom_left_cells: Array[Vector2i] = []
 @export var bounce_slope_bottom_right_cells: Array[Vector2i] = []
 
-## 弹力圆柱格：只阻挡球，不阻挡球员。
+## 弹力圆柱格：阻挡球员与球。
 @export var bounce_cylinder_cells: Array[Vector2i] = []
 
-## 弹力圆角墙格：只阻挡球，不阻挡球员；格内四分之一圆，半径 1 格。
+## 弹力圆角墙格：阻挡球员与球；格内四分之一圆，半径 1 格。
 @export var bounce_round_wall_top_left_cells: Array[Vector2i] = []
 @export var bounce_round_wall_top_right_cells: Array[Vector2i] = []
 @export var bounce_round_wall_bottom_left_cells: Array[Vector2i] = []

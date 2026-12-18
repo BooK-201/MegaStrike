@@ -76,7 +76,17 @@ func _update_skill_aim() -> void:
 	if not Input.is_action_pressed(action):
 		_clear_skill_aim()
 		return
-	_skill_preview.show_preview(get_skill(_aim_slot), aim_direction, get_skill_charge_elapsed(_aim_slot))
+
+	var skill_available := (
+		get_skill_cooldown_left(_aim_slot) <= 0.0
+		and (not is_skill_active(_aim_slot) or is_skill_charging(_aim_slot))
+	)
+	# 按住期间冷却结束：蓄力技能从这一刻开始蓄力，保证预览转为彩色后松开能够正常释放。
+	var aim_skill := get_skill(_aim_slot)
+	if aim_skill != null and aim_skill.uses_hold() and not is_skill_charging(_aim_slot) and skill_available:
+		begin_skill_hold(_aim_slot, aim_direction)
+	_skill_preview.show_preview(
+		aim_skill, aim_direction, get_skill_charge_elapsed(_aim_slot), skill_available)
 
 
 ## 开始瞄准指定技能栏位；空栏位或行动锁定时忽略。

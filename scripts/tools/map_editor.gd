@@ -441,7 +441,7 @@ func _build_toolbar() -> void:
 	row_two.add_child(_make_label("类型"))
 	var material_group := ButtonGroup.new()
 	row_two.add_child(_make_material_button("墙", Brush.WALL, material_group, "墙：同时阻挡球员与球"))
-	row_two.add_child(_make_material_button("弹力墙", Brush.BOUNCE_WALL, material_group, "弹力墙：只阻挡球，球撞上后反射并加速，不影响球员"))
+	row_two.add_child(_make_material_button("弹力墙", Brush.BOUNCE_WALL, material_group, "弹力墙：阻挡球员与球，球撞上后反射并加速"))
 	row_two.add_child(_make_material_button("屏障", Brush.BARRIER, material_group, "屏障：只阻挡球，不阻挡球员"))
 
 	var row_three := HBoxContainer.new()

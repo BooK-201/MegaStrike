@@ -3,7 +3,8 @@ extends Node2D
 
 ## 根据地图预设构建外围墙、内部墙、斜面墙、圆角墙、圆柱、屏障与弹力墙的视觉和碰撞。
 ## 墙、斜面墙、圆角墙与圆柱在碰撞层 1，同时阻挡球员与球；
-## 屏障与弹力墙在碰撞层 4（掩码值 8），只被球的掩码包含，不阻挡球员。
+## 屏障在碰撞层 4（掩码值 8），只被球的掩码包含，不阻挡球员；
+## 弹力墙同时位于层 1 与层 4，既阻挡球员也阻挡球并在球反射后加速。
 
 const WALL_COLOR := Color(0, 0, 0, 1)
 const BARRIER_FILL_COLOR := Color(0.5, 0.55, 0.62, 0.45)
@@ -11,6 +12,7 @@ const BARRIER_OUTLINE_COLOR := Color(0.78, 0.84, 0.92, 0.9)
 const BOUNCE_WALL_COLOR := Color(1.0, 0.45, 0.72, 1.0)
 const WALL_LAYER := 1
 const BARRIER_LAYER := 8
+const BOUNCE_WALL_LAYER := WALL_LAYER | BARRIER_LAYER
 
 var field_bounds := Rect2(-240, -144, 480, 288)
 var map_preset: MapPreset
@@ -125,7 +127,7 @@ func _build_collision() -> void:
 	if map_preset != null and _has_bounce_shapes():
 		var bounce_body := StaticBody2D.new()
 		bounce_body.name = "BounceColliders"
-		bounce_body.collision_layer = BARRIER_LAYER
+		bounce_body.collision_layer = BOUNCE_WALL_LAYER
 		bounce_body.collision_mask = 0
 		bounce_body.set_meta("bounce_wall", true)
 		add_child(bounce_body)

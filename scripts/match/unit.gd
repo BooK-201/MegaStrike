@@ -132,7 +132,7 @@ var _knockback_start_velocity := Vector2.ZERO
 var _knockback_duration := 0.0
 var _knockback_remaining := 0.0
 
-## 跳跃产生的快速位移；期间不会被攻击命中，并可越过墙体。
+## 跳跃产生的快速位移；期间不会被攻击命中、可击打并可越过墙体。
 var _jump_velocity := Vector2.ZERO
 var _jump_start_position := Vector2.ZERO
 var _jump_target := Vector2.ZERO
@@ -634,12 +634,19 @@ func is_skill_action_active(token: int) -> bool:
 	return _action_lock_active and token == _action_lock_token
 
 
-## 角色当前是否无法主动移动、击打或释放技能（站定前摇、击退或跳跃中）。
+## 角色当前是否无法主动移动或释放技能（站定前摇、击退、跳跃或飞踢中）。
 func is_action_locked() -> bool:
+	return (
+		is_strike_locked()
+		or _jump_remaining > 0.0
+	)
+
+
+## 角色当前是否无法击打；跳跃空中仍可击打，因此不包含跳跃状态。
+func is_strike_locked() -> bool:
 	return (
 		_action_lock_active
 		or _knockback_remaining > 0.0
-		or _jump_remaining > 0.0
 		or _fly_kick_remaining > 0.0
 	)
 
@@ -649,7 +656,7 @@ func is_invulnerable() -> bool:
 	return _jump_remaining > 0.0
 
 
-## 向指定方向开始一次快速跳跃；期间无法行动、不会受到攻击，并可越过墙体。
+## 向指定方向开始一次快速跳跃；期间无法移动或释放其他技能、不会受到攻击、仍可击打，并可越过墙体。
 ## 落点会交给地形查询；若目标在墙内，沿跳跃方向就近调整到可站立位置。slot 记录来源技能栏位。
 func start_jump(direction: Vector2, speed: float, duration: float, slot: int = -1) -> bool:
 	if direction.is_zero_approx() or speed <= 0.0 or duration <= 0.0:
@@ -816,12 +823,13 @@ func _dismiss_skill_effects_from_slot(slot: int) -> void:
 			effect.call("dismiss")
 
 
-## 尝试击打：冷却中或行动锁定时返回 false；否则进入冷却，并击打攻击范围内所有球。
+## 尝试击打：冷却中或前摇/击退/飞踢中返回 false；否则进入冷却，并击打攻击范围内所有球。
+## 跳跃空中仍可击打，且不会打断跳跃位移。
 ## direction 为零向量时沿用 _get_kick_direction()（玩家仍指向鼠标，AI 可显式指定瞄准方向）。
 ## power_scale 缩放击球初速，供 AI 表现触球质量；默认 1 不改变玩家手感。
 ## 没有球在范围内也会进入冷却；返回本次是否击中了球。
 func try_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> bool:
-	if _strike_cooldown_left > 0.0 or is_action_locked():
+	if _strike_cooldown_left > 0.0 or is_strike_locked():
 		return false
 
 	_strike_cooldown_left = strike_cooldown

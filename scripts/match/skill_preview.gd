@@ -1,32 +1,64 @@
 class_name SkillPreview
 extends Node2D
 
-## 玩家按住技能键时的半透明技能预览节点。
-## 由 Player 创建并驱动，只负责绘制，不参与判定、碰撞、冷却或输入映射。
+## 技能预览的半透明占位节点：玩家按住技能键时显示，AI 蓄力超新星时也用它显示范围。
+## 只负责绘制，不参与判定、碰撞、冷却或输入映射；由 Player 或蓄力技能创建并驱动。
 
-## 预览填充与描边的透明度；均使用技能资源上的 icon_color。
+## 预览填充与描边的透明度；就绪时使用技能资源上的 icon_color。
 const FILL_ALPHA := 0.2
 const OUTLINE_ALPHA := 0.75
 const LINE_WIDTH := 1.5
 const DASH_LENGTH := 8.0
+## 技能冷却或生效中不可用时的灰色预览。
+const UNAVAILABLE_COLOR := Color(0.55, 0.55, 0.55, 1.0)
 
-## 预览所属玩家单位；由 Player 在加入场景树前写入。
+## 预览所属单位；由创建方在加入场景树前写入。
 var owner_unit: Unit
 ## 当前预览的技能；null 表示没有预览。
 var skill: Skill
-## 当前瞄准方向（世界方向）；预览按玩家局部坐标绘制。
+## 当前瞄准方向（世界方向）；预览按单位局部坐标绘制。
 var direction := Vector2.RIGHT
 ## 当前蓄力技能已蓄力的时间，单位：秒；非蓄力技能为 0。
 var charge_elapsed := 0.0
+## 当前预览是否可用；不可用时改用灰色，表示冷却或持续生效尚未结束。
+var available := true
+## 自动跟随的蓄力技能栏位；-1 表示由外部逐帧传入已蓄力时间。
+var _follow_charge_slot := -1
 
 
 func _ready() -> void:
 	z_index = 1
 	visible = false
+	set_process(false)
 
 
-## 更新当前预览的技能、瞄准方向与蓄力时间；技能为空时隐藏。
-func show_preview(target_skill: Skill, aim_direction: Vector2, elapsed: float = 0.0) -> void:
+## 让预览自动跟随指定栏位的蓄力；蓄力结束后自动隐藏。
+func follow_charge(target_skill: Skill, aim_direction: Vector2, slot: int) -> void:
+	_follow_charge_slot = slot
+	var elapsed := 0.0
+	if owner_unit != null:
+		elapsed = owner_unit.get_skill_charge_elapsed(slot)
+	show_preview(target_skill, aim_direction, elapsed, true)
+	set_process(_follow_charge_slot >= 0)
+
+
+func _process(_delta: float) -> void:
+	if _follow_charge_slot < 0:
+		return
+	if skill == null or owner_unit == null or not owner_unit.is_skill_charging(_follow_charge_slot):
+		clear_preview()
+		return
+	charge_elapsed = owner_unit.get_skill_charge_elapsed(_follow_charge_slot)
+	queue_redraw()
+
+
+## 更新当前预览的技能、瞄准方向、蓄力时间与可用状态；技能为空时隐藏。
+func show_preview(
+	target_skill: Skill,
+	aim_direction: Vector2,
+	elapsed: float = 0.0,
+	skill_available: bool = true
+) -> void:
 	if target_skill == null:
 		clear_preview()
 		return
@@ -40,6 +72,7 @@ func show_preview(target_skill: Skill, aim_direction: Vector2, elapsed: float = 
 	skill = target_skill
 	direction = resolved_direction.normalized()
 	charge_elapsed = maxf(elapsed, 0.0)
+	available = skill_available
 	visible = true
 	queue_redraw()
 
@@ -48,6 +81,8 @@ func show_preview(target_skill: Skill, aim_direction: Vector2, elapsed: float = 
 func clear_preview() -> void:
 	skill = null
 	visible = false
+	_follow_charge_slot = -1
+	set_process(false)
 	queue_redraw()
 
 
@@ -55,9 +90,10 @@ func _draw() -> void:
 	if skill == null or owner_unit == null:
 		return
 
-	var fill := skill.icon_color
+	var base_color := skill.icon_color if available else UNAVAILABLE_COLOR
+	var fill := base_color
 	fill.a = FILL_ALPHA
-	var outline := skill.icon_color
+	var outline := base_color
 	outline.a = OUTLINE_ALPHA
 
 	if skill is MissileSkill:

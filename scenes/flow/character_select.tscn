@@ -39,7 +39,7 @@ horizontal_alignment = 1
 
 [node name="CharacterList" type="ItemList" parent="Center/Content"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(320, 220)
+custom_minimum_size = Vector2(440, 260)
 layout_mode = 2
 size_flags_horizontal = 4
 
@@ -59,7 +59,7 @@ placeholder_text = "留空则自动生成"
 
 [node name="Hint" type="Label" parent="Center/Content"]
 layout_mode = 2
-text = "本次只能选择 Alex；确认后按种子随机生成两名队友。"
+text = "列表显示每个角色的右键与 Shift 技能；确认后按种子随机生成两名队友。"
 horizontal_alignment = 1
 autowrap_mode = 1
 

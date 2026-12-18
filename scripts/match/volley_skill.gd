@@ -12,7 +12,7 @@ extends Skill
 ## 单枚飞弹的飞行速度，单位：像素/秒。
 @export var projectile_speed: float = 340.0
 ## 单枚飞弹的最大飞行距离，单位：像素。
-@export var max_distance: float = 420.0
+@export var max_distance: float = 300.0
 ## 单枚飞弹命中角色时造成的伤害。
 @export var damage: float = 8.0
 ## 单枚飞弹的重攻击击退速度，单位：像素/秒。

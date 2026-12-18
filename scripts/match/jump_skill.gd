@@ -1,13 +1,13 @@
 class_name JumpSkill
 extends Skill
 
-## 跳跃：沿瞄准方向快速位移；空中阶段不会受到攻击，期间无法行动。
+## 跳跃：沿瞄准方向位移；空中阶段不会受到攻击，期间无法移动或使用其他技能，但仍可普通击打。
 
 @export_group("跳跃")
 ## 跳跃位移速度，单位：像素/秒。
-@export var jump_speed: float = 520.0
+@export var jump_speed: float = 400.0
 ## 跳跃位移持续时间，单位：秒。
-@export var jump_duration: float = 0.25
+@export var jump_duration: float = 0.325
 
 
 ## 开始跳跃并立即开始冷却。

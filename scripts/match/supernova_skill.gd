@@ -4,15 +4,18 @@ extends Skill
 ## 超新星：站定蓄力，范围随蓄力时间增大直到极限；松开按键（或 AI 决定释放）时立刻在自身周围炸开。
 ## 爆炸同时作用于范围内的球与敌方角色；蓄力期间处于行动锁，被击退或重新开球会取消且不开始冷却。
 
+## AI 蓄力超新星时挂在单位身上的范围预览节点名。
+const CHARGE_PREVIEW_NAME := "SupernovaChargePreview"
+
 @export_group("超新星")
 ## 从最小范围蓄到最大范围所需的时间，单位：秒。
-@export var charge_time: float = 1.2
+@export var charge_time: float = 1.8
 ## 刚开始蓄力时的爆炸半径，单位：像素。
 @export var min_radius: float = 28.0
 ## 蓄满后的爆炸半径，单位：像素。
 @export var max_radius: float = 130.0
 ## 命中角色时造成的伤害。
-@export var damage: float = 25.0
+@export var damage: float = 35.0
 ## 重攻击的击退速度，单位：像素/秒。
 @export var knockback_speed: float = 280.0
 ## 重攻击的击退持续时间，单位：秒。
@@ -41,6 +44,7 @@ func begin_hold(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	if token == 0:
 		return false
 	unit.start_skill_charge(slot, token, direction)
+	_show_charge_preview(unit, slot, direction)
 	return true
 
 
@@ -50,6 +54,7 @@ func release_hold(caster: Node2D, slot: int, _direction: Vector2, elapsed: float
 	if unit == null:
 		return false
 
+	_clear_charge_preview(unit)
 	var radius := get_radius(elapsed)
 	var field := unit.get_parent()
 	if field != null:
@@ -66,6 +71,39 @@ func release_hold(caster: Node2D, slot: int, _direction: Vector2, elapsed: float
 		unit, unit.global_position, radius, damage, knockback_speed, knockback_duration, ball_kick_speed)
 	unit.start_skill_cooldown(slot, cooldown)
 	return true
+
+
+## 取消蓄力（被击退、重新开球等）时移除范围预览；不开始冷却。
+func cancel_hold(caster: Node2D, _slot: int) -> void:
+	var unit := caster as Unit
+	if unit != null:
+		_clear_charge_preview(unit)
+
+
+## AI 单位蓄力时显示当前与最大爆炸范围；玩家由 Player 的瞄准预览负责，避免重复绘制。
+func _show_charge_preview(unit: Unit, slot: int, direction: Vector2) -> void:
+	if unit is Player and (unit as Player).input_enabled:
+		return
+
+	var preview := unit.get_node_or_null(CHARGE_PREVIEW_NAME) as SkillPreview
+	if preview == null:
+		preview = SkillPreview.new()
+		preview.name = CHARGE_PREVIEW_NAME
+		preview.owner_unit = unit
+		unit.add_child(preview)
+	preview.follow_charge(self, direction, slot)
+
+
+## 移除单位身上的蓄力范围预览。
+func _clear_charge_preview(unit: Unit) -> void:
+	if not is_instance_valid(unit):
+		return
+	var preview := unit.get_node_or_null(CHARGE_PREVIEW_NAME) as SkillPreview
+	if preview == null:
+		return
+	preview.clear_preview()
+	unit.remove_child(preview)
+	preview.queue_free()
 
 
 ## 按已蓄力时间换算当前爆炸半径；未达蓄满时间时线性增长，超过后保持最大半径。
