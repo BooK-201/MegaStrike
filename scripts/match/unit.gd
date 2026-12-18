@@ -38,6 +38,9 @@ const SKILL_EFFECT_GROUP: StringName = &"skill_effects"
 const TEAM_OWN: int = 0
 const TEAM_ENEMY: int = 1
 
+## 基础最大生命值；当前角色模板不覆盖该值，赛前详情也读取此常量（D-022）。
+const BASE_MAX_HEALTH: float = 100.0
+
 ## 当前队伍；默认我方，Pitch 生成敌方单位时会改为 TEAM_ENEMY。
 var team: int = TEAM_OWN
 
@@ -48,7 +51,7 @@ var terrain_map: TerrainMap
 @export var display_name: String = ""
 
 ## 最大生命值。
-@export var max_health: float = 100.0
+@export var max_health: float = BASE_MAX_HEALTH
 
 ## 未失衡时，受击后经过多长时间没有再次扣血才开始缓慢恢复。
 @export var health_regen_delay: float = 3.0
@@ -92,8 +95,8 @@ var terrain_map: TerrainMap
 ## 攻击范围 = 体型（碰撞半径） × 该倍率。
 @export var attack_range_scale: float = 1.6
 
-## 击打冷却，单位：秒。
-@export var strike_cooldown: float = 0.6
+## 击打冷却，单位：秒；所有角色统一为 0.7 秒，不随角色浮动（D-072）。
+@export var strike_cooldown: float = 0.7
 
 ## 攻击力等于基准值时的击球初速；实际初速 = base_kick_speed × attack_power / base_attack_power。
 @export var base_kick_speed: float = 200.0

@@ -26,8 +26,8 @@ var attack_power: float = 0.0
 ## 体型倍率：缩放角色外观与碰撞体；攻击范围由体型决定。
 var body_scale: float = 1.0
 
-## 击打冷却，单位：秒。
-var strike_cooldown: float = 0.0
+## 击打冷却，单位：秒；所有角色统一为 0.7 秒（D-072）。
+var strike_cooldown: float = 0.7
 
 ## 两个技能栏位引用的技能 id 快照；空字符串表示空栏位。
 var skill_ids: Array[StringName] = [&"", &""]

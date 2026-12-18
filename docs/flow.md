@@ -58,7 +58,7 @@
 - `game_flow.tscn` 根节点为 `GameFlow`（`Node`）。`_ready()` 运行时实例化 `scenes/core/main.tscn`，挂到自身下，然后调用 `Main.set_shell_visible(false)`；核心场景不再直接作为主场景。
 - 主界面、角色选择与结算以全屏 `Control` → `Background`（`ColorRect`）→ `Center`（`CenterContainer`）为底；`Button` 唯一名统一为 `%Button`。结算在 `Center/Content` 下显示标题、`%SummaryLabel`（本场经验摘要）与“下一场”按钮。
 - 角色选择在 `Center/Content` 下增加角色列表 `%CharacterList`、种子输入 `%SeedInput` 与提示；列表由 `character_table.tres` 填充，非 Alex 的条目禁用。
-- 比赛准备改为全屏 `Control` → `Background` + `Margin` → `Root` 的三栏布局：左栏 `%MemberList`（头像+名字行），中栏 `%MapPreview`（`scripts/flow/map_preview.gd`，`MapPreview`），右栏 `%DetailName`/`%DetailTag`/`%DetailStats`/`%DetailSkills`/`%TargetLabel`/`%AssignButton`，底部 `%Button`。
+- 比赛准备改为全屏 `Control` → `Background` + `Margin` → `Root` 的三栏布局：左栏 `%MemberList`（头像+名字行），中栏 `%MapPreview`（`scripts/flow/map_preview.gd`，`MapPreview`），右栏 `NameRow`（`%DetailName` 与 `%DetailLevel`）、`%DetailStats`、`%DetailSkills`、`%TargetLabel`、`%AssignButton`，底部 `%Button`。
 - 流程界面同一时刻只保留一个；切屏时先从 `Main.UILayer` 移除旧界面再释放。
 - 比赛根节点只挂到 `Main.World`；界面只挂到 `Main.UILayer`。
 
@@ -110,7 +110,7 @@
 - 继承：`lineup` 属于整轮 Run，比赛结束与切换界面不重置，因此下一次准备阶段自动回显上一场的选人；新开 Run 时恢复为空。
 - 左栏：`%MemberList` 用按钮行列出 `run.roster`，每行只有纯色方形头像（首字占位；玩家绿色、队友蓝色）与角色名；点击切换右栏预览。
 - 中间：`%MapPreview` 按当前地图与双方名单绘制双方 3 个重生点；重生点上方显示当前角色名（空位显示“空”），点击我方重生点选择上场位置并高亮，点击敌方重生点只切换预览；`MapPreview` 通过 `spawn_pressed(is_own, slot)` 通知界面。
-- 右栏：`%DetailName`、`%DetailTag`、`%DetailStats`、`%DetailSkills` 显示名字、特质、身份（玩家本人/队友/对方）、位置、移动速度、攻击力、体型倍率、击打冷却与两个技能名（按技能表解析）；我方队员额外显示等级与当前经验（D-070）；对方角色按本场预设队伍槽位从角色模板表读取。
+- 右栏：`%DetailName` 与 `%DetailLevel` 同行显示名字、等级与当前经验（等级与经验仅我方队员显示，D-073）；`%DetailStats` 显示血量、速度、力量、体型；`%DetailSkills` 显示两个技能名（按技能表解析）；对方角色按本场预设队伍槽位从角色模板表读取；不再显示特质、身份、位置与击打冷却。
 - 上场：点击我方重生点时选中位置并预览该位置队员，空位保留当前预览；`%TargetLabel` 显示已选位置，`%AssignButton` 在预览为我方队员且已选位置时可用；点击后调用 `RunState.set_lineup_slot()` 写回并刷新地图名字。同一名队员被选到另一位置时会自动清空其原位置；对方球员可预览但按钮禁用。
 - 开赛：球场按 `lineup` 逐位置生成我方单位，空位置不生成；玩家本人的 profile 被选入时由 `Player` 场景生成并接受键鼠输入，其余位置的队员由 `Unit` 场景生成并交给 AI。
 - 地图仍由流程层在进入准备前按 Run 种子选出并原样交给球场。

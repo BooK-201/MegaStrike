@@ -560,6 +560,14 @@
 - 文档同步：`docs/design_decisions.md`（D-071）、`docs/match.md`（2.1、3.5.3、9.2）、`docs/flow.md`（第 0、2、3、4、5 节）、`project_index.md`（第 1、2 节）、`docs/history.md`。
 - 只读验证：`--import` 成功；`pitch.gd`、`game_flow.gd`、`match_result.gd` 的 `--check-only` 退出码均为 0；`match_result.tscn` 30 帧、`pitch.tscn` 120 帧与主场景 60 帧 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与实际经验/升级结算验证。
 
+## 2026-12-18：击打冷却统一与赛前详情字段调整
+
+- 用户要求：所有球员击打冷却统一为 0.7 秒，不要有浮动；赛前准备球员详情不显示特质、身份、位置，改为显示血量、速度、力量、体型；等级与经验移到名字右边显示。追加正式决策 D-072、D-073。
+- 角色模板表 10 名角色的 `strike_cooldown` 全部改为 0.7；`Unit` 与 `UnitProfile` 的击打冷却默认值同步为 0.7，击打闪白恢复时长继续取该值。
+- `match_prepare` 右栏移除 `DetailTag`，将 `DetailName` 与新增的 `DetailLevel` 放入 `NameRow` 同行显示名字、等级与当前经验；等级与经验仅我方队员显示。`DetailStats` 改为血量、速度、力量、体型，不再显示击打冷却；血量读取新增的 `Unit.BASE_MAX_HEALTH`。
+- 文档同步：`docs/design_decisions.md`（D-072、D-073）、`docs/flow.md`（第 3、8 节）、`docs/match.md`（3.3.1、3.5）、`project_index.md`（第 1 节）、`docs/history.md`。
+- 只读验证：`--import` 成功；`unit.gd`、`unit_profile.gd`、`match_prepare.gd` 的 `--check-only` 退出码均为 0；`match_prepare.tscn`、`pitch.tscn` 与主场景 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与视觉验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
