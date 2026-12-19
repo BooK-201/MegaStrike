@@ -22,6 +22,8 @@ var _stop_deceleration := 0.0
 var _wall_slam_damage := 0.0
 var _stop_knockback_duration := 0.0
 var _wall_slam_stun_duration := 0.0
+var _wall_slam_knockback_speed := 0.0
+var _wall_slam_knockback_duration := 0.0
 var _capture_scale := 1.0
 var _carried_unit = null
 var _carried_by = null
@@ -113,7 +115,9 @@ func start(
 	wall_slam_damage: float = 0.0,
 	capture_area_scale: float = 1.0,
 	stop_knockback_duration: float = 0.3,
-	wall_slam_stun_duration: float = 0.0
+	wall_slam_stun_duration: float = 0.0,
+	wall_slam_knockback_speed: float = 0.0,
+	wall_slam_knockback_duration: float = 0.0
 ) -> bool:
 	var owner = unit
 	if owner == null or direction.is_zero_approx() or speed <= 0.0 or duration <= 0.0:
@@ -144,6 +148,8 @@ func start(
 	_wall_slam_damage = maxf(wall_slam_damage, 0.0)
 	_stop_knockback_duration = maxf(stop_knockback_duration, 0.0)
 	_wall_slam_stun_duration = maxf(wall_slam_stun_duration, 0.0)
+	_wall_slam_knockback_speed = maxf(wall_slam_knockback_speed, 0.0)
+	_wall_slam_knockback_duration = maxf(wall_slam_knockback_duration, 0.0)
 	_capture_scale = maxf(capture_area_scale, 0.01)
 	owner.move_direction = Vector2.ZERO
 	owner.facing = _direction
@@ -181,6 +187,8 @@ func finish() -> void:
 	_wall_slam_damage = 0.0
 	_stop_knockback_duration = 0.0
 	_wall_slam_stun_duration = 0.0
+	_wall_slam_knockback_speed = 0.0
+	_wall_slam_knockback_duration = 0.0
 	_capture_scale = 1.0
 	owner.velocity = Vector2.ZERO
 	owner.queue_redraw()
@@ -401,11 +409,15 @@ func _slam_carry(goal: Goal = null) -> void:
 	var target = _carried_unit
 	var damage := _wall_slam_damage
 	var stun_duration := _wall_slam_stun_duration
+	var knockback_speed := _wall_slam_knockback_speed
+	var knockback_duration := _wall_slam_knockback_duration
+	var knockback_direction := -_direction
 	finish()
 	if target != null and is_instance_valid(target):
 		owner.rocket_charge_wall_hit.emit(owner, true)
 		if damage > 0.0:
-			target.take_damage(damage)
+			# 撞墙/撞门伤害是轻攻击：只有目标没有生命值或被这一下打到 0 时才击退，方向离开墙面。
+			target.take_light_hit(damage, knockback_direction, knockback_speed, knockback_duration)
 		if goal != null and is_instance_valid(goal):
 			goal.take_hit(false)
 		if stun_duration > 0.0:

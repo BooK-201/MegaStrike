@@ -745,6 +745,34 @@
 - 文档同步：`docs/design_decisions.md`（D-102，并注明 D-012、D-101 的位置规则被修订）、`docs/match.md`（第 0 节、3.1.1、技能段、接口表、3.6、3.10）、`project_index.md` 第 1 节 match 摘要、`docs/history.md`。
 - 只读验证：`--import`、`pitch.tscn` 120 帧与 `map_editor.tscn` 10 帧 headless smoke 退出码均为 0，无项目脚本错误；`git diff --check` 通过。弹出球场窗口确认球门直接嵌入左右边界开口格、紧贴场地内侧且显示剩余血量数字；弹出地图编辑器确认左右边界格内的绿色球门矩形与血量数字位置一致。
 
+## 2026-12-19：修复钩子 AI 只在贴脸时释放（D-105）
+
+- 用户反馈：“钩子技能的 AI 出了问题，总是贴脸释放”。根因：钩子评估只要求目标在施放者身后（攻击方向）且在射程内，没有最小距离；AI 追球或与敌人争抢时，目标刚擦身而过的那一刻恰好满足“在身后”，此时距离最近，于是每次都在贴脸时出钩。评估还直接瞄准目标当前位置，没有按钩子减速飞行的用时预判移动，远距离移动目标大多空钩，实际只有贴脸才打得中。
+- `scripts/match/ai/ai_hook_evaluator.gd`：球与敌方角色都先用 `HookSkill.get_travel_time()` 预判命中点（球复用 `WorldView.predict_ball_position()`，敌人按速度线性预判）；命中点到施放者的距离须达到有效射程的 `MIN_RANGE_RATIO` 且不超过有效射程，内圈视为贴脸不释放；瞄准方向改为指向预判命中点；地形阻挡、会被其他敌方角色（勾敌人时还包括球）先截住的线路不发钩。对敌收益评分不变。
+- `scripts/match/hook_skill.gd`：新增 `get_travel_time()`（按减速飞行计算飞过一段距离所需时间；超出最大距离、减速停住或存在时间返回 INF）；`get_max_reach()` 的存在时间上限改为按减速后的真实飞行距离计算（当前参数下结果不变，技能预览不变）。
+- 文档同步：`docs/design_decisions.md`（D-105）、`docs/match.md`（7.18、7.21）、`docs/history.md`。
+- 只读验证：`--import`、`ai_hook_evaluator.gd` 与 `hook_skill.gd` 的 `--check-only`、`pitch.tscn` 120 帧 headless smoke 退出码均为 0，除环境级日志/证书提示外无项目脚本错误；未做弹窗试玩与视觉验收。
+
+## 2026-12-19：新增重攻击/轻攻击分类与“重攻击”词条（D-106）
+
+- 用户要求：明确能够造成伤害并同时击退的攻击为重攻击，重攻击针对技能的部分而不是整个技能；相对的轻攻击只在角色没有生命值时（含打空血的那一下）才击退，并为目前所有拥有重攻击的技能加上“重攻击”词条。追加正式决策 D-106。
+- `scripts/match/unit.gd`：新增 `take_light_hit()`：跳跃空中或伤害不大于 0 时不命中，否则扣血；只有受击后生命值为 0 时才进入击退。重攻击与条件击退共用 `_apply_hit_knockback()`，保留火箭冲撞期间免击退与失衡倍率；同时修复上一提交在 `take_heavy_hit()` 末尾无条件把 `_knockback_remaining` 清零、导致重攻击不产生击退位移的回归。`apply_knockback()` 仍为不造成伤害的纯击退，不属于重攻击或轻攻击。
+- `scripts/match/skill_turret_projectile.gd`、`deploy_turret_skill.gd`、`skill_turret.gd`：炮台射弹改走轻攻击；新增 `turret_projectile_knockback_speed`、`turret_projectile_knockback_duration`。
+- `scripts/match/skill_area.gd`、`flail_smash_skill.gd`：摆锤击长条改走轻攻击（圆形仍是重攻击）；新增 `strip_knockback_speed`、`strip_knockback_duration`。
+- `scripts/match/rocket_charge_runtime.gd`、`rocket_charge_skill.gd`、`unit.gd`：撞墙/撞门伤害改走轻攻击，目标有生命值时仍只扣血并眩晕，目标没有生命值时沿离开墙面方向击退；新增 `wall_slam_knockback_speed`、`wall_slam_knockback_duration` 并作为 `Unit.start_rocket_charge()` 尾部可选参数传给运行时。火箭冲撞提前停止的击退仍是纯击退，因此该技能不带“重攻击”词条。
+- `scripts/match/skill.gd`、`scenes/match/skill_table.tres`：新增 `Skill.TAG_HEAVY_ATTACK`（“重攻击”）；给飞弹、重拳、超新星、爆裂飞弹、钩子、连射、飞踢、重锤挥击、摆锤击追加该词条；火箭冲撞、召唤炮台及无重攻击部分的技能不加。词条仍只用于分类与显示，不参与判定。
+- 文档同步：`docs/design_decisions.md`（D-106）、`docs/match.md`（第 0 节、3.5.2 技能、参数与接口表）、`project_index.md`（第 1 节 match 摘要）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0；本轮改动的其他 8 个脚本 `--check-only` 退出码 0，`unit.gd` 的 `--check-only` 仍以访问冲突退出（此前的已知检查器问题，无项目脚本错误）；`pitch.tscn` 120 帧 headless smoke 退出码 0，无项目脚本错误；未做弹窗试玩与视觉验收。
+
+## 2026-12-19：飞弹与连射改为轻攻击（D-107）
+
+- 用户要求：移除飞弹和连射的重攻击效果。追加正式决策 D-107，局部修订 D-106 的重攻击技能归属。
+- `scripts/match/skill_missile.gd`：飞弹投射物命中角色改走 `Unit.take_light_hit()`；跳跃空中仍不命中并继续飞行，其余目标有生命值时只扣血不击退，目标已无生命值或被这一下打到 0 时用已有的击退参数击退。命中炮台改走新增的 `SkillTurret.take_light_hit()`，只扣血。
+- `scripts/match/missile_skill.gd`、`volley_skill.gd`、`skill_turret.gd`：同步轻攻击注释与炮台轻攻击受击接口；伤害、冷却、弹道、击退参数值、球速与 AI 不变。
+- `scripts/match/skill.gd`、`scenes/match/skill_table.tres`：从飞弹与连射的技能词条移除“重攻击”；现行带该词条的技能为重拳、超新星、爆裂飞弹、钩子、飞踢、重锤挥击、摆锤击。
+- 文档同步：`docs/design_decisions.md`（D-107）、`docs/match.md`（3.5.2 技能词条与飞弹/连射说明）、`project_index.md`（第 1 节 match 摘要）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0；改动的五个脚本 `--check-only` 退出码均为 0；`pitch.tscn` 120 帧 headless smoke 退出码 0，无项目脚本错误；未做弹窗试玩与视觉验收。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

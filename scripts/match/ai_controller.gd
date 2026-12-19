@@ -33,6 +33,12 @@ const INTENT_HOLD_BONUS := 0.12
 ## 刚受伤后短时间内更倾向还手；只影响攻击性目的的小幅权重。
 const RETALIATION_TIME := 1.2
 const RETALIATION_BONUS := 0.10
+## 爆炸范围折算为命中容错半径的比例；范围越大，同样角度误差越容易命中。
+const PROJECTILE_AREA_FORGIVENESS := 0.6
+## 多发连射按“至少一发命中”折算时的部分独立权重；不把多发误当成完全独立射击。
+const SALVO_HIT_ATTEMPT_WEIGHT := 0.35
+## 远程投射物冷却机会成本的收益上限，避免高冷却技能被过度折价。
+const PROJECTILE_COOLDOWN_COST_CAP := 0.4
 
 ## 所属单位；由 Pitch 在生成单位时注入。
 var unit: Unit
@@ -128,6 +134,10 @@ var shot_proximity_bonus := 1.4
 var missile_min_ball_score := 1.0
 ## 飞弹攻击敌方角色时，目标与球的最大距离；0 表示不主动攻击角色。
 var missile_enemy_ball_range := 96.0
+## 所有 AI 的远程投射物（飞弹/爆裂飞弹/连射）预判不确定系数与执行误差；不改变技能实际数值。
+var projectile_uncertainty := 0.35
+var projectile_aim_error_radians := 0.025
+var projectile_cooldown_cost_per_second := 0.035
 ## 重拳攻击敌方角色时，目标与球的最大距离；超过后不视为争球，0 表示不使用重拳。
 var heavy_punch_ball_range := 96.0
 ## 加速的使用门槛：到当前移动目标的距离不小于该值时才释放，单位：像素。
@@ -485,7 +495,7 @@ func _try_use_skills(
 			world, String(best["skill_name"]), true, String(best["target_label"]),
 			float(best["value"]), float(best.get("floor", 0.0)), "", "", String(best["purpose"]))
 		_annotate_last_skill_event(
-			float(chosen["raw"]), float(chosen["weighted"]), debug_decision_temperature)
+			best, float(chosen["weighted"]), debug_decision_temperature)
 		_last_action_purpose = String(best["purpose"])
 		_intent_hold_left = INTENT_HOLD_TIME
 		for index in range(_skill_offers.size()):
@@ -517,13 +527,26 @@ func _report_unselected_offer(
 
 
 ## 记录带权后的抽样信息，便于观察场分辨“收益最高”与“这次因性格/温度抽中了谁”。
-func _annotate_last_skill_event(raw: float, weighted: float, temperature: float) -> void:
+func _annotate_last_skill_event(offer: Dictionary, weighted: float, temperature: float) -> void:
 	if _pending_skill_events.is_empty():
 		return
 	var event: Dictionary = _pending_skill_events[_pending_skill_events.size() - 1]
-	event["raw_score"] = raw
+	event["raw_score"] = float(offer["value"])
 	event["weighted_score"] = weighted
 	event["temperature"] = temperature
+	for key in ["hit_probability", "gross_score", "cooldown_cost", "angle_error"]:
+		if offer.has(key):
+			event[key] = offer[key]
+
+
+## 把投射物评估的命中概率、税前原始收益与冷却成本等附加到刚提交的候选，供事件与调试读取。
+func _annotate_last_offer(option: Dictionary) -> void:
+	if _skill_offers.is_empty():
+		return
+	var offer: Dictionary = _skill_offers[_skill_offers.size() - 1]
+	for key in ["hit_probability", "gross_score", "cooldown_cost", "angle_error"]:
+		if option.has(key):
+			offer[key] = option[key]
 
 
 ## 队友（含玩家）当前是否可击球；只用于把“让队友处理”作为击球类候选的竞争者。
@@ -615,11 +638,12 @@ func _decision_gumbel(candidate_key: String, elapsed_time: float) -> float:
 	return -log(-log(uniform))
 
 ## 弹道类技能（飞弹/爆裂飞弹/连射）的通用目标评估：分别给“击球收益”和“打人收益”打分，
-## 只返回达到各自收益线的最优方案；击球不再因为“能打到”就释放，打人也不再要求目标贴着球。
+## 再乘以命中概率、扣除冷却机会成本得到期望收益；只有达到各自收益线的最优方案才提交。
 func _choose_projectile_target(
 	world: WorldView, self_state: WorldView.UnitSnapshot,
 	projectile_speed: float, max_distance: float, projectile_radius: float,
-	damage: float, ball_focus_range: float
+	damage: float, ball_focus_range: float, cooldown_seconds: float,
+	area_radius: float, salvo_count: int, shot_key: String
 ) -> Dictionary:
 	var speed := maxf(projectile_speed, 0.001)
 	var distance_limit := maxf(max_distance, 0.0)
@@ -631,6 +655,7 @@ func _choose_projectile_target(
 	var reason_code := "no_target"
 	var reason_text := "没有合适目标"
 	var saw_low_value := false
+	var shot_salvo := maxi(salvo_count, 1)
 
 	var ball_aim := _find_projectile_ball_aim(
 		world, self_state.position, speed, distance_limit, projectile_radius)
@@ -654,24 +679,37 @@ func _choose_projectile_target(
 			if String(route["purpose"]).is_empty():
 				reason_code = "low_ball_value"
 				reason_text = "没有形成射门、有效推进或解围"
-			elif float(route["value"]) >= ball_floor:
-				best = {
-					"direction": ball_direction,
-					"score": float(route["value"]),
-					"purpose": String(route["purpose"]),
-					"target_label": "球",
-					"target_kind": "ball",
-					"floor": ball_floor,
-				}
-				best_value = float(route["value"])
 			else:
-				saw_low_value = true
-				reason_code = "low_ball_value"
-				reason_text = "%s收益%.2f不足" % [String(route["purpose"]), float(route["value"])]
+				var shot := _assess_projectile_shot(
+					world, self_state, shot_key + "|ball", ball_direction,
+					float(ball_aim.get("time", 0.0)), self_state.position.distance_to(hit_point),
+					world.ball_velocity.length(), world.ball_radius, projectile_radius,
+					area_radius, shot_salvo, true, cooldown_seconds)
+				var net := float(route["value"]) * float(shot["probability"]) - float(shot["cost"])
+				if net >= ball_floor:
+					best = {
+						"direction": shot["direction"],
+						"score": net,
+						"purpose": String(route["purpose"]),
+						"target_label": "球",
+						"target_kind": "ball",
+						"floor": ball_floor,
+						"gross_score": float(route["value"]),
+						"hit_probability": float(shot["probability"]),
+						"cooldown_cost": float(shot["cost"]),
+						"angle_error": float(shot["angle_error"]),
+					}
+					best_value = net
+				else:
+					saw_low_value = true
+					reason_code = "low_expected_value"
+					reason_text = "%s期望收益%.2f不足(命中%.0f%%)" % [
+						String(route["purpose"]), net, float(shot["probability"]) * 100.0]
 
 	var enemy_aim := _find_projectile_enemy_aim(
-		world, self_state.position, speed, distance_limit, projectile_radius,
-		damage, maxf(ball_focus_range, 0.0))
+		world, self_state, self_state.position, speed, distance_limit, projectile_radius,
+		damage, maxf(ball_focus_range, 0.0), cooldown_seconds, area_radius,
+		shot_salvo, shot_key + "|enemy")
 	if enemy_aim.has("direction"):
 		var enemy_value := float(enemy_aim["score"])
 		if enemy_value >= SKILL_MIN_ADVANTAGE and enemy_value > best_value + 0.0001:
@@ -683,6 +721,10 @@ func _choose_projectile_target(
 				"target_label": "敌" if target_name.is_empty() else "敌·%s" % target_name,
 				"target_kind": "enemy",
 				"floor": SKILL_MIN_ADVANTAGE,
+				"gross_score": float(enemy_aim.get("gross_score", enemy_value)),
+				"hit_probability": float(enemy_aim.get("hit_probability", 1.0)),
+				"cooldown_cost": float(enemy_aim.get("cooldown_cost", 0.0)),
+				"angle_error": float(enemy_aim.get("angle_error", 0.0)),
 			}
 			best_value = enemy_value
 		elif enemy_value < SKILL_MIN_ADVANTAGE:
@@ -693,7 +735,7 @@ func _choose_projectile_target(
 
 	if best.is_empty():
 		if saw_low_value:
-			return {"reason_code": "low_value", "reason_text": "可命中的方案收益不足"}
+			return {"reason_code": "low_value", "reason_text": "可命中的方案期望收益不足"}
 		return {"reason_code": reason_code, "reason_text": reason_text}
 	return best
 
@@ -787,11 +829,13 @@ func _find_projectile_ball_aim(
 		return {}
 	return {"position": hit_point, "direction": (hit_point - origin) / distance, "time": time}
 
-## 通用弹道对敌求交：预判敌方移动并命中，按伤害、球权争夺、球门威胁与打失衡价值打分。
-## ball_focus_range 只影响“是否在争球区域”的收益权重，不再把远离球的敌人直接排除。
+## 通用弹道对敌求交：预判敌方移动并命中，按伤害、球权争夺、球门威胁与打失衡价值打分，
+## 再以命中概率与冷却成本折算期望收益；ball_focus_range 只影响争球区域的收益权重。
 func _find_projectile_enemy_aim(
-	world: WorldView, origin: Vector2, projectile_speed: float, max_distance_limit: float,
-	projectile_radius: float, damage: float, ball_focus_range: float
+	world: WorldView, self_state: WorldView.UnitSnapshot, origin: Vector2,
+	projectile_speed: float, max_distance_limit: float, projectile_radius: float,
+	damage: float, ball_focus_range: float, cooldown_seconds: float,
+	area_radius: float, salvo_count: int, shot_key: String
 ) -> Dictionary:
 	var speed := maxf(projectile_speed, 0.001)
 	var max_distance := maxf(max_distance_limit, 0.0)
@@ -805,7 +849,9 @@ func _find_projectile_enemy_aim(
 	var best_value := -INF
 	var reason_code := "no_enemy_target"
 	var reason_text := "没有可命中的敌方目标"
+	var enemy_ordinal := 0
 	for other in world.units:
+		enemy_ordinal += 1
 		if other.team == team or other.unit == unit:
 			continue
 		if other.invulnerable:
@@ -837,12 +883,22 @@ func _find_projectile_enemy_aim(
 			continue
 		var advantage := _evaluate_enemy_skill_advantage(
 			world, other, damage, false, ball_focus_range)
-		var value := float(advantage["value"])
+		var gross_value := float(advantage["value"])
+		var aim_direction := (hit_point - origin) / distance
+		var assessment := _assess_projectile_shot(
+			world, self_state, "%s|%d" % [shot_key, enemy_ordinal], aim_direction,
+			time, distance, other.velocity.length(), other.body_radius,
+			projectile_radius, area_radius, salvo_count, false, cooldown_seconds)
+		var value := gross_value * float(assessment["probability"]) - float(assessment["cost"])
 		if value <= best_value:
 			continue
 		best = {
-			"direction": (hit_point - origin) / distance,
+			"direction": assessment["direction"],
 			"score": value,
+			"gross_score": gross_value,
+			"hit_probability": float(assessment["probability"]),
+			"cooldown_cost": float(assessment["cost"]),
+			"angle_error": float(assessment["angle_error"]),
 			"purpose": String(advantage["purpose"]),
 			"target_name": other.unit.display_name if other.unit != null else "",
 		}
@@ -850,6 +906,87 @@ func _find_projectile_enemy_aim(
 	if not best.is_empty():
 		return best
 	return {"reason_code": reason_code, "reason_text": reason_text}
+
+
+## 评估一次远程投射物发射：目标未来位置不确定与执行误差形成命中概率，冷却形成机会成本。
+## direction 是精确预判中心；实际发射方向叠加一次确定性的角度偏差，飞行中不再修正。
+func _assess_projectile_shot(
+	world: WorldView, self_state: WorldView.UnitSnapshot, shot_key: String,
+	direction: Vector2, travel_time: float, travel_distance: float, target_speed: float,
+	target_radius: float, projectile_radius: float, area_radius: float, salvo_count: int,
+	target_is_ball: bool, cooldown_seconds: float
+) -> Dictionary:
+	var execution_sigma := maxf(projectile_aim_error_radians, 0.0) * _projectile_error_factor(world, self_state)
+	# 敌方难度误差仍另有摆动；这里只把它计入命中率估计，不让概率高估难度带来的偏差。
+	execution_sigma += absf(aim_error_radians) * 0.5
+	# 球比角色更可预测：滚动/反弹仍有误差，但小于会主动变向的角色。
+	var volatility := 0.5 if target_is_ball else 1.0
+	var target_sigma := maxf(target_speed, 0.0) * maxf(travel_time, 0.0)
+	target_sigma *= maxf(projectile_uncertainty, 0.0) * volatility
+	var distance := maxf(travel_distance, 0.001)
+	var sigma_at_target := sqrt(pow(execution_sigma * distance, 2.0) + target_sigma * target_sigma)
+	var effective_radius := maxf(target_radius, 0.0) + maxf(projectile_radius, 0.0)
+	effective_radius += maxf(area_radius, 0.0) * PROJECTILE_AREA_FORGIVENESS
+	var probability := 1.0
+	if sigma_at_target > 0.001:
+		probability = _approx_erf(effective_radius / (sqrt(2.0) * sigma_at_target))
+	if salvo_count > 1:
+		var attempts := 1.0 + float(salvo_count - 1) * SALVO_HIT_ATTEMPT_WEIGHT
+		probability = 1.0 - pow(1.0 - probability, attempts)
+	probability = clampf(probability, 0.02, 0.99)
+	var cost := clampf(
+		maxf(cooldown_seconds, 0.0) * maxf(projectile_cooldown_cost_per_second, 0.0),
+		0.0, PROJECTILE_COOLDOWN_COST_CAP)
+	var angle_sigma := sigma_at_target / distance
+	var angle_error := _deterministic_normal(shot_key, world.elapsed_time) * angle_sigma
+	return {
+		"probability": probability,
+		"cost": cost,
+		"direction": direction.rotated(angle_error),
+		"angle_error": angle_error,
+	}
+
+
+## 近似误差函数 erf(x)（Abramowitz-Stegun 7.1.26）；Godot 全局函数不含 erf。
+func _approx_erf(x: float) -> float:
+	var sign := 1.0 if x >= 0.0 else -1.0
+	var a := absf(x)
+	var t := 1.0 / (1.0 + 0.3275911 * a)
+	var poly := ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t
+	return sign * (1.0 - poly * exp(-a * a))
+
+
+## 执行误差倍率：冷静越低、受伤或被贴身逼抢时越大，刚被击伤后短时间再放大一点。
+func _projectile_error_factor(world: WorldView, self_state: WorldView.UnitSnapshot) -> float:
+	var composure := clampf(personality_composure, 0.0, 1.0)
+	var factor := lerpf(1.55, 0.65, composure)
+	var health_ratio := clampf(self_state.health / maxf(self_state.max_health, 1.0), 0.0, 1.0)
+	factor *= 1.0 + (1.0 - health_ratio) * 0.35
+	var nearest_enemy := INF
+	for other in world.units:
+		if other.team == team:
+			continue
+		nearest_enemy = minf(nearest_enemy, other.position.distance_to(self_state.position))
+	var field_width := maxf(world.field_bounds.size.x, 1.0)
+	var crowding := clampf(
+		1.0 - nearest_enemy / maxf(field_width * 0.16, 1.0), 0.0, 1.0)
+	factor *= 1.0 + crowding * 0.25
+	if _retaliation_time_left > 0.0:
+		factor *= 1.15
+	return clampf(factor, 0.5, 2.0)
+
+
+## 发射瞬间的确定性正态误差（单位随外部传入的 sigma）：同一采样时期内同一发弹的偏差保持稳定。
+func _deterministic_normal(shot_key: String, elapsed_time: float) -> float:
+	var epoch := int(floor(maxf(elapsed_time, 0.0) / maxf(DECISION_EPOCH_SECONDS, 0.001)))
+	var identity := unit.display_name if unit != null else ""
+	var salt := "%s|%s|%d|%d|%d|%s|aim" % [
+		identity, str(home_position), team, role, epoch, shot_key]
+	var first := (float((hash(salt + "|a") & 0x7fffffff) % 1000003) + 0.5) / 1000003.0
+	var second := (float((hash(salt + "|b") & 0x7fffffff) % 1000003) + 0.5) / 1000003.0
+	first = clampf(first, 0.000001, 1.0)
+	return sqrt(-2.0 * log(first)) * cos(TAU * second)
+
 
 ## 通用弹道路径遮挡：其他敌方角色，以及未忽略时的球。
 func _projectile_path_blocked(

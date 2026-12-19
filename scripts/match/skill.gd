@@ -35,6 +35,9 @@ const TAG_SPEED_UP: StringName = &"加速"
 const TAG_MOVEMENT: StringName = &"位移"
 ## 词条：在近身范围发动的攻击（重拳、超新星、飞踢、火箭冲撞、重锤挥击、摆锤击）。
 const TAG_MELEE: StringName = &"近战"
+## 词条：技能包含至少一个同时造成伤害与击退的重攻击部分；不代表整个技能都是重攻击。
+## 归属：重拳、超新星、爆裂飞弹、钩子、飞踢、重锤挥击、摆锤击；飞弹与连射现为轻攻击。
+const TAG_HEAVY_ATTACK: StringName = &"重攻击"
 
 
 ## 是否带有指定词条。

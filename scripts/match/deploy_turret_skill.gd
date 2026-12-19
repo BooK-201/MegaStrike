@@ -31,8 +31,12 @@ const TURRET_SCENE: PackedScene = preload("res://scenes/match/skill_turret.tscn"
 @export var turret_projectile_speed: float = 170.0
 ## 炮台射弹最大飞行距离，单位：像素。
 @export var turret_projectile_max_distance: float = 150.0
-## 炮台射弹命中角色造成的伤害（非重攻击，不击退）。
+## 炮台射弹命中角色造成的轻攻击伤害（目标有生命值时只扣血不击退）。
 @export var turret_projectile_damage: float = 6.0
+## 炮台射弹是轻攻击；目标没有生命值（含这一下打到 0）时的击退初速度，单位：像素/秒。
+@export var turret_projectile_knockback_speed: float = 160.0
+## 炮台射弹轻攻击击退的持续时间，单位：秒。
+@export var turret_projectile_knockback_duration: float = 0.18
 ## 炮台射弹命中球时赋予球的速度。
 @export var turret_ball_kick_speed: float = 150.0
 
@@ -70,6 +74,8 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	turret.projectile_speed = maxf(turret_projectile_speed, 0.0)
 	turret.projectile_max_distance = maxf(turret_projectile_max_distance, 0.0)
 	turret.projectile_damage = maxf(turret_projectile_damage, 0.0)
+	turret.projectile_knockback_speed = maxf(turret_projectile_knockback_speed, 0.0)
+	turret.projectile_knockback_duration = maxf(turret_projectile_knockback_duration, 0.0)
 	turret.ball_kick_speed = maxf(turret_ball_kick_speed, 0.0)
 	field.add_child(turret)
 	turret.global_position = placement["position"]

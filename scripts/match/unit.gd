@@ -132,7 +132,7 @@ var _strike_cooldown_left := 0.0
 ## 加速效果的专属运行时；有时限加速与热量维持的过载加速都在其中。
 var _speed_boost: SpeedBoostRuntime
 
-## 重攻击造成的击退位移；速度在持续时间内从初始值线性降到零。
+## 攻击命中造成的击退位移；速度在持续时间内从初始值线性降到零。
 var _knockback_velocity := Vector2.ZERO
 var _knockback_start_velocity := Vector2.ZERO
 var _knockback_duration := 0.0
@@ -333,12 +333,14 @@ func start_rocket_charge(
 	wall_slam_damage: float = 0.0,
 	capture_area_scale: float = 1.0,
 	stop_knockback_duration: float = 0.3,
-	wall_slam_stun_duration: float = 0.0
+	wall_slam_stun_duration: float = 0.0,
+	wall_slam_knockback_speed: float = 0.0,
+	wall_slam_knockback_duration: float = 0.0
 ) -> bool:
 	return _rocket_charge.start(
 		direction, speed, duration, stop_time, slot,
 		acceleration_time, wall_slam_damage, capture_area_scale, stop_knockback_duration,
-		wall_slam_stun_duration)
+		wall_slam_stun_duration, wall_slam_knockback_speed, wall_slam_knockback_duration)
 
 ## 主动停止火箭冲撞：保留当前方向并进入快速惯性减速。
 func request_stop_rocket_charge() -> bool:
@@ -623,7 +625,7 @@ func start_jump(direction: Vector2, speed: float, duration: float, slot: int = -
 	return _jump.start(direction, speed, duration, slot)
 
 ## 受到一次重攻击：跳跃空中阶段不生效；否则扣血并被击退，同时打断站定前摇。
-## 击退期间角色无法行动，但仍可继续受到重攻击；返回本次是否命中。
+## 重攻击同时造成伤害与击退；击退期间角色无法行动，但仍可继续受击；返回本次是否命中。
 func take_heavy_hit(
 	damage: float,
 	direction: Vector2,
@@ -637,14 +639,38 @@ func take_heavy_hit(
 		take_damage(damage)
 	# 即使伤害为 0，这次重攻击仍算“受到攻击”，会打断恢复与解除失衡的等待。
 	_register_hit()
+	_apply_hit_knockback(direction, knockback_speed, knockback_duration)
+	return true
 
-	# 火箭冲撞的前摇、冲撞与惯性阶段都不会被击退打断；被顶住的目标也不会因其他攻击脱离冲撞。
+
+## 受到一次轻攻击：跳跃空中阶段不生效；否则扣血。轻攻击只在目标没有生命值时击退，
+## 包括这一下把生命值打到 0 的情况；受击后生命值仍大于 0 时只扣血，不打断行动。
+func take_light_hit(
+	damage: float,
+	direction: Vector2,
+	knockback_speed: float,
+	knockback_duration: float
+) -> bool:
+	if is_invulnerable() or damage <= 0.0:
+		return false
+
+	take_damage(damage)
+	if health > 0.0:
+		return true
+	_apply_hit_knockback(direction, knockback_speed, knockback_duration)
+	return true
+
+
+## 重攻击与“目标没有生命值时的轻攻击”共用的击退流程：火箭冲撞的前摇、冲撞与惯性阶段
+## 以及被顶住的目标都不会被击退打断；其余情况打断当前行动并进入击退。
+## 失衡时（包括本次把生命值打到 0）按失衡倍率提高击退初速度。
+func _apply_hit_knockback(direction: Vector2, knockback_speed: float, knockback_duration: float) -> void:
 	if (
 		is_rocket_charge_windup_active()
 		or is_rocket_charge_active()
 		or is_rocket_carried()
 	):
-		return true
+		return
 
 	_cancel_skill_action()
 	_finish_jump()
@@ -652,7 +678,7 @@ func take_heavy_hit(
 	_finish_dash()
 	move_direction = Vector2.ZERO
 
-	# 使生命值归零的那次攻击已经在上面结算过，因此这里能同时覆盖“进入失衡的那一下”。
+	# 使生命值归零的那次攻击已经在调用前结算过，因此这里能同时覆盖“进入失衡的那一下”。
 	var effective_knockback_speed := knockback_speed
 	if _imbalanced:
 		effective_knockback_speed *= maxf(imbalance_knockback_multiplier, 1.0)
@@ -670,12 +696,11 @@ func take_heavy_hit(
 		_knockback_start_velocity = Vector2.ZERO
 		_knockback_velocity = Vector2.ZERO
 		_knockback_duration = 0.0
-	_knockback_remaining = 0.0
-	return true
+		_knockback_remaining = 0.0
 
 
 ## 施加一次不扣血的击退：初速度取 direction * speed，在 duration 内线性衰减到零。
-## 用于火箭冲撞提前停止时把顶住的目标沿冲撞方向甩出；不触发伤害、失衡倍率或重攻击标记。
+## 用于火箭冲撞提前停止时把顶住的目标沿冲撞方向甩出；不造成伤害，也不属于重攻击或轻攻击。
 func apply_knockback(direction: Vector2, speed: float, duration: float) -> bool:
 	if is_invulnerable():
 		return false

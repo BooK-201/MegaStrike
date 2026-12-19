@@ -1,7 +1,8 @@
 class_name SkillTurretProjectile
 extends Area2D
 
-## 炮台的慢速射弹：非重攻击，命中敌方角色只造成伤害、不施加击退；命中球时以较低球速重定向。
+## 炮台的慢速射弹：轻攻击。命中敌方角色时，目标有生命值只扣血、不施加击退；
+## 目标没有生命值（含这一下打到 0）时才击退。命中球时以较低球速重定向。
 ## 命中墙体、屏障、球门或跳跃空中的角色时消失；不会命中己方单位与召唤者。
 
 ## 临时技能效果分组；重新开球时由球场统一清理。
@@ -18,6 +19,8 @@ var speed := 0.0
 var max_distance := 0.0
 var _travelled := 0.0
 var damage := 0.0
+var knockback_speed := 0.0
+var knockback_duration := 0.0
 var ball_kick_speed := 0.0
 var _consumed := false
 
@@ -47,7 +50,7 @@ func _on_body_entered(body: Node) -> void:
 		var target := body as Unit
 		if target.team == team or target.is_invulnerable():
 			return
-		target.take_damage(damage)
+		target.take_light_hit(damage, direction, knockback_speed, knockback_duration)
 		_consume()
 		return
 

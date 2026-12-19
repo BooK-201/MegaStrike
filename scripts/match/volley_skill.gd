@@ -15,9 +15,9 @@ extends Skill
 @export var max_distance: float = 300.0
 ## 单枚飞弹命中角色时造成的伤害。
 @export var damage: float = 8.0
-## 单枚飞弹的重攻击击退速度，单位：像素/秒。
+## 单枚飞弹作为轻攻击、在目标没有生命值时的击退速度，单位：像素/秒。
 @export var knockback_speed: float = 160.0
-## 单枚飞弹的重攻击击退持续时间，单位：秒。
+## 单枚飞弹作为轻攻击、在目标没有生命值时的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.15
 ## 单枚飞弹命中球时赋予球的击飞速度，单位：像素/秒。
 @export var ball_kick_speed: float = 220.0

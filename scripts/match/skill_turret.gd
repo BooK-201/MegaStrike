@@ -2,11 +2,11 @@ class_name SkillTurret
 extends StaticBody2D
 
 ## 召唤炮台：部署后先完成一段启动时间，启动期间不索敌、不转动、不射击；
-## 启动完成后持续向范围内最近的敌方单位或球转向并发射慢速射弹（非重攻击）。
-## 炮台有独立生命值与头顶血条，生命值随时间衰减，也会被角色攻击、重攻击与技能命中。
+## 启动完成后持续向范围内最近的敌方单位或球转向并发射慢速射弹（轻攻击）。
+## 炮台有独立生命值与头顶血条，生命值随时间衰减，也会被角色普通击打与其他技能攻击命中。
 ## 重新开球或调试切换来源技能栏位时，由球场/单位通过 dismiss() 清理。
 
-## 炮台分组；重攻击与 AI 可通过该分组找到可攻击的炮台。
+## 炮台分组；范围技能与 AI 可通过该分组找到可攻击的炮台。
 const GROUP_NAME: StringName = &"turrets"
 ## 临时技能效果分组；重新开球时由球场统一清理。
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
@@ -34,6 +34,10 @@ var team: int = Unit.TEAM_OWN
 @export var projectile_speed: float = 170.0
 @export var projectile_max_distance: float = 300.0
 @export var projectile_damage: float = 6.0
+## 射弹轻攻击在目标没有生命值（含这一下打到 0）时的击退初速度，单位：像素/秒。
+@export var projectile_knockback_speed: float = 160.0
+## 射弹轻攻击击退的持续时间，单位：秒。
+@export var projectile_knockback_duration: float = 0.18
 @export var ball_kick_speed: float = 150.0
 ## 炮台本体与射弹发射点相对中心的偏移；仅表现与弹道起点。
 @export var projectile_spawn_padding: float = 12.0
@@ -106,6 +110,8 @@ func _fire() -> void:
 	projectile.speed = maxf(projectile_speed, 0.0)
 	projectile.max_distance = maxf(projectile_max_distance, 0.0)
 	projectile.damage = maxf(projectile_damage, 0.0)
+	projectile.knockback_speed = maxf(projectile_knockback_speed, 0.0)
+	projectile.knockback_duration = maxf(projectile_knockback_duration, 0.0)
 	projectile.ball_kick_speed = maxf(ball_kick_speed, 0.0)
 	field.add_child(projectile)
 	projectile.global_position = global_position + direction * maxf(projectile_spawn_padding, 0.0)
@@ -190,6 +196,16 @@ func take_damage(amount: float) -> void:
 
 ## 受到重攻击：承受伤害但不移动，也不触发失衡；接口与 Unit 保持一致。
 func take_heavy_hit(
+	damage: float, _direction: Vector2, _knockback_speed: float, _knockback_duration: float
+) -> bool:
+	if _removed:
+		return false
+	take_damage(damage)
+	return true
+
+
+## 受到轻攻击：承受伤害但不移动，也不触发失衡；接口与 Unit 保持一致。
+func take_light_hit(
 	damage: float, _direction: Vector2, _knockback_speed: float, _knockback_duration: float
 ) -> bool:
 	if _removed:

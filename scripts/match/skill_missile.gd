@@ -2,7 +2,8 @@ class_name SkillMissile
 extends Area2D
 
 ## 飞弹投射物：由 MissileSkill 生成并配置参数。
-## 命中敌方角色时按重攻击处理；命中球时把球沿飞行方向击飞；命中其他实体（墙、球门、屏障）后消失。
+## 命中角色时按轻攻击处理：目标有生命值只扣血，没有生命值（含这一下打到 0）时才击退。
+## 命中球时把球沿飞行方向击飞；命中其他实体（墙、球门、屏障）后消失。
 ## 队友与跳跃空中的角色不会被命中，飞弹会继续飞行。
 
 ## 临时技能效果分组；重新开球时由球场统一清理。
@@ -20,7 +21,7 @@ var speed := 0.0
 ## 最大飞行距离与已飞行距离。
 var max_distance := 0.0
 var _travelled := 0.0
-## 命中角色时的重攻击参数。
+## 命中角色时的轻攻击参数（目标没有生命值时的击退速度与持续时间）。
 var damage := 0.0
 var knockback_speed := 0.0
 var knockback_duration := 0.0
@@ -55,8 +56,9 @@ func _on_body_entered(body: Node) -> void:
 		var target := body as Unit
 		if owner_unit != null and target.team == owner_unit.team:
 			return
-		if not target.take_heavy_hit(damage, direction, knockback_speed, knockback_duration):
+		if target.is_invulnerable():
 			return
+		target.take_light_hit(damage, direction, knockback_speed, knockback_duration)
 		_consume()
 		return
 
@@ -71,7 +73,7 @@ func _on_body_entered(body: Node) -> void:
 			return
 		if not turret.is_alive():
 			return
-		turret.take_heavy_hit(damage, direction, knockback_speed, knockback_duration)
+		turret.take_light_hit(damage, direction, knockback_speed, knockback_duration)
 		_consume()
 		return
 	_consume()

@@ -73,10 +73,38 @@ func get_max_reach() -> float:
 	if max_distance > 0.0:
 		reach = minf(reach, max_distance)
 	var initial_speed := maxf(projectile_speed, 0.0)
-	if deceleration > 0.0:
-		reach = minf(reach, initial_speed * initial_speed / (2.0 * deceleration))
+	var drop := maxf(deceleration, 0.0)
+	if drop > 0.0:
+		reach = minf(reach, initial_speed * initial_speed / (2.0 * drop))
 	if max_duration > 0.0:
-		reach = minf(reach, initial_speed * max_duration)
+		var stop_time := INF if drop <= 0.0 else initial_speed / drop
+		var flight_time := minf(maxf(max_duration, 0.0), stop_time)
+		reach = minf(reach, initial_speed * flight_time - 0.5 * drop * flight_time * flight_time)
 	if is_inf(reach):
 		return 0.0
 	return maxf(reach, 0.0)
+
+
+## 弹体沿发射方向飞过指定距离所需的时间；超过最大飞行距离、减速停住或超过存在时间时返回 INF。
+## 供 AI 按钩子自身减速飞行的真实用时预判目标命中点，不使用匀速近似。
+func get_travel_time(distance: float) -> float:
+	if distance <= 0.0:
+		return 0.0
+	var initial_speed := maxf(projectile_speed, 0.0)
+	if initial_speed <= 0.0:
+		return INF
+	if max_distance > 0.0 and distance > max_distance:
+		return INF
+	var drop := maxf(deceleration, 0.0)
+	var flight_time := 0.0
+	if drop > 0.0:
+		if distance > initial_speed * initial_speed / (2.0 * drop):
+			return INF
+		flight_time = (
+			initial_speed - sqrt(maxf(initial_speed * initial_speed - 2.0 * drop * distance, 0.0))
+		) / drop
+	else:
+		flight_time = distance / initial_speed
+	if max_duration > 0.0 and flight_time > max_duration:
+		return INF
+	return flight_time

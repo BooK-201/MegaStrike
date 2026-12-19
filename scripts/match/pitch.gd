@@ -132,6 +132,12 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 @export var ai_enemy_prediction_error: float = 0.0
 ## 敌方 AI 射击方向的摆动误差幅度，单位：弧度；0 表示无误差。
 @export var ai_enemy_aim_error_radians: float = 0.0
+## 所有 AI 预判远程投射物目标未来位置时的不确定系数；越大越不信任目标的当前速度。
+@export var ai_projectile_uncertainty: float = 0.35
+## 所有 AI 发射远程投射物时的基础执行误差标准差，单位：弧度；影响瞄准与决策命中率。
+@export var ai_projectile_aim_error_radians: float = 0.025
+## 远程投射物技能使用冷却折算的收益成本系数，单位：收益/秒冷却；用于抑制普通机会也立刻消耗冷却。
+@export var ai_projectile_cooldown_cost_per_second: float = 0.035
 ## 敌方单位生成时对移动速度与攻击力的缩放；1 表示按模板原值。
 @export var ai_enemy_stat_scale: float = 1.0
 
@@ -380,6 +386,9 @@ func _setup_ai_teams() -> void:
 		controller.ball_speed_reference = maxf(ai_ball_speed_reference, 0.001)
 		controller.reaction_time = maxf(ai_reaction_time, 0.0)
 		controller.reaction_spread = maxf(ai_reaction_spread, 0.0)
+		controller.projectile_uncertainty = maxf(ai_projectile_uncertainty, 0.0)
+		controller.projectile_aim_error_radians = maxf(ai_projectile_aim_error_radians, 0.0)
+		controller.projectile_cooldown_cost_per_second = maxf(ai_projectile_cooldown_cost_per_second, 0.0)
 		if controller.team == AiController.Team.ENEMY:
 			controller.prediction_error = clampf(ai_enemy_prediction_error, 0.0, 1.0)
 			controller.aim_error_radians = maxf(ai_enemy_aim_error_radians, 0.0)

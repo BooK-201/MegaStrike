@@ -26,6 +26,10 @@ const WINDUP_PREVIEW_NAME := "RocketChargeWindupPreview"
 @export var stop_knockback_duration: float = 0.3
 ## 被顶住的目标撞墙或撞门结算后进入眩晕的持续时间，单位：秒。
 @export var wall_slam_stun_duration: float = 0.5
+## 撞墙/撞门伤害是轻攻击；目标没有生命值（含这一下打到 0）时的击退初速度，单位：像素/秒。
+@export var wall_slam_knockback_speed: float = 220.0
+## 轻攻击击退的持续时间，单位：秒。
+@export var wall_slam_knockback_duration: float = 0.24
 ## 撞人判定矩形相对体型直径的倍率；同时放大矩形的宽度与长度。
 @export var capture_area_scale: float = 1.2
 
@@ -61,7 +65,7 @@ func _show_windup_preview(unit: Unit, slot: int, token: int, direction: Vector2)
 	preview.follow_windup(self, direction, slot, token)
 
 
-## 等待前摇结束；行动锁被重攻击、重新开球或调试替换取消时不会开始冲锋。
+## 等待前摇结束；行动锁被击退、重新开球或调试替换取消时不会开始冲锋。
 func _begin_charge_after_windup(unit: Unit, token: int, direction: Vector2, slot: int) -> void:
 	var tree := unit.get_tree()
 	if tree == null:
@@ -80,7 +84,8 @@ func _begin_charge_after_windup(unit: Unit, token: int, direction: Vector2, slot
 	unit.start_rocket_charge(
 		direction, maxf(charge_speed, 0.0), total_duration, maxf(stop_time, 0.0), slot,
 		acceleration, maxf(wall_slam_damage, 0.0), maxf(capture_area_scale, 0.01),
-		maxf(stop_knockback_duration, 0.0), maxf(wall_slam_stun_duration, 0.0))
+		maxf(stop_knockback_duration, 0.0), maxf(wall_slam_stun_duration, 0.0),
+		maxf(wall_slam_knockback_speed, 0.0), maxf(wall_slam_knockback_duration, 0.0))
 
 
 ## 最大冲撞距离（含逐渐加速阶段，不计惯性）；供 AI 与预览判断。

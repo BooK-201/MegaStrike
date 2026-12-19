@@ -4,7 +4,8 @@ extends Skill
 ## 摆锤击：短暂前摇后，在指定方向上的固定距离处生成圆形重攻击范围，
 ## 并由一条连接角色与圆形的细长条覆盖两者之间的路径。
 ## 圆形按定向重攻击结算（角色、炮台与球的受击方向统一为施放时指定的方向）；
-## 长条只造成非重攻击的低伤害、不击退，命中球时只给较低的球速。
+## 长条是轻攻击，只造成低伤害；目标有生命值时不击退，没有生命值（含这一下打到 0）时才击退。
+## 长条命中球时只给较低的球速。
 ## 同时落在圆形与长条内的目标只按圆形结算一次。
 
 @export_group("摆锤击")
@@ -26,8 +27,12 @@ extends Skill
 @export var hit_visual_duration: float = 0.14
 ## 连接角色与圆形的长条宽度，单位：像素；长条从角色中心沿指定方向延伸到圆形中心。
 @export var strip_width: float = 8.0
-## 长条命中的非重攻击伤害（不击退）。
+## 长条轻攻击的伤害；目标有生命值时只扣血不击退。
 @export var strip_damage: float = 6.0
+## 长条轻攻击在目标没有生命值（含这一下打到 0）时的击退初速度，单位：像素/秒。
+@export var strip_knockback_speed: float = 200.0
+## 长条轻攻击击退的持续时间，单位：秒。
+@export var strip_knockback_duration: float = 0.2
 ## 长条命中球时赋予球的击飞速度，单位：像素/秒；低于圆形的重攻击球速。
 @export var strip_ball_kick_speed: float = 100.0
 
@@ -83,7 +88,8 @@ func _resolve_after_windup(unit: Unit, token: int, attack_direction: Vector2) ->
 	SkillArea.apply_directional_flail(
 		unit, unit.global_position, attack_direction, maxf(offset_distance, 0.0), maxf(radius, 0.0),
 		maxf(strip_width, 0.0), damage, knockback_speed, knockback_duration, ball_kick_speed,
-		strip_damage, strip_ball_kick_speed)
+		strip_damage, maxf(strip_knockback_speed, 0.0), maxf(strip_knockback_duration, 0.0),
+		strip_ball_kick_speed)
 
 
 ## 圆形范围中心；与预览、AI 预估共用。

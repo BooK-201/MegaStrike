@@ -35,7 +35,7 @@ id = &"heavy_punch"
 name = "重拳"
 cooldown = 5.0
 icon_color = Color(0.62, 0.2, 0.22, 1)
-tags = Array[StringName]([&"近战"])
+tags = Array[StringName]([&"近战", &"重攻击"])
 
 [sub_resource type="Resource" id="Resource_speed_boost"]
 resource_name = "加速"
@@ -71,7 +71,7 @@ id = &"supernova"
 name = "超新星"
 cooldown = 7.0
 icon_color = Color(0.75, 0.45, 0.85, 1)
-tags = Array[StringName]([&"近战"])
+tags = Array[StringName]([&"近战", &"重攻击"])
 
 [sub_resource type="Resource" id="Resource_burst_missile"]
 resource_name = "爆裂飞弹"
@@ -80,7 +80,7 @@ id = &"burst_missile"
 name = "爆裂飞弹"
 cooldown = 5.0
 icon_color = Color(0.85, 0.3, 0.18, 1)
-tags = Array[StringName]([&"投射物"])
+tags = Array[StringName]([&"投射物", &"重攻击"])
 
 [sub_resource type="Resource" id="Resource_hook"]
 resource_name = "钩子"
@@ -89,7 +89,7 @@ id = &"hook"
 name = "钩子"
 cooldown = 5.0
 icon_color = Color(0.3, 0.65, 0.35, 1)
-tags = Array[StringName]([&"投射物"])
+tags = Array[StringName]([&"投射物", &"重攻击"])
 
 [sub_resource type="Resource" id="Resource_volley"]
 resource_name = "连射"
@@ -107,7 +107,7 @@ id = &"flying_kick"
 name = "飞踢"
 cooldown = 4.0
 icon_color = Color(0.9, 0.65, 0.35, 1)
-tags = Array[StringName]([&"位移", &"近战"])
+tags = Array[StringName]([&"位移", &"近战", &"重攻击"])
 
 [sub_resource type="Resource" id="Resource_rocket_charge"]
 resource_name = "火箭冲撞"
@@ -125,7 +125,7 @@ id = &"hammer_swing"
 name = "重锤挥击"
 cooldown = 4.5
 icon_color = Color(0.55, 0.27, 0.2, 1)
-tags = Array[StringName]([&"近战"])
+tags = Array[StringName]([&"近战", &"重攻击"])
 
 [sub_resource type="Resource" id="Resource_overdrive"]
 resource_name = "过载加速"
@@ -152,7 +152,7 @@ id = &"flail_smash"
 name = "摆锤击"
 cooldown = 5.0
 icon_color = Color(0.52, 0.26, 0.5, 1)
-tags = Array[StringName]([&"近战"])
+tags = Array[StringName]([&"近战", &"重攻击"])
 
 [sub_resource type="Resource" id="Resource_shield_bash"]
 resource_name = "盾击"

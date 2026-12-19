@@ -1,7 +1,7 @@
 class_name MissileSkill
 extends Skill
 
-## 飞弹：向前发射一枚投射物，命中角色时按重攻击造成伤害与击退，命中球时把球击飞。
+## 飞弹：向前发射一枚投射物，命中角色时按轻攻击造成伤害，只有目标没有生命值（含这一下打到 0）时才击退；命中球时把球击飞。
 ## 投射物在命中第一个有效目标或地形后消失。
 
 const MISSILE_SCENE: PackedScene = preload("res://scenes/match/skill_missile.tscn")
@@ -13,9 +13,9 @@ const MISSILE_SCENE: PackedScene = preload("res://scenes/match/skill_missile.tsc
 @export var max_distance: float = 600.0
 ## 命中角色时造成的伤害。
 @export var damage: float = 22.0
-## 重攻击的击退速度，单位：像素/秒。
+## 轻攻击在目标没有生命值时的击退速度，单位：像素/秒。
 @export var knockback_speed: float = 240.0
-## 重攻击的击退持续时间，单位：秒。
+## 轻攻击在目标没有生命值时的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.22
 ## 命中球时赋予球的击飞速度，单位：像素/秒。
 @export var ball_kick_speed: float = 320.0

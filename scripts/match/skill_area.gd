@@ -158,7 +158,8 @@ static func apply_directional_circle(
 
 
 ## 摆锤击的复合范围：圆形部分沿用定向重攻击（含伤害、击退与球的定向击飞）；
-## 从施放者连到圆形中心的长条只造成非重攻击伤害，不击退，命中球时以较低的球速沿指定方向击飞。
+## 从施放者连到圆形中心的长条只造成轻攻击伤害：目标有生命值时不击退，
+## 目标没有生命值（含这一下打到 0）时按方向击退；命中球时以较低的球速沿指定方向击飞。
 ## 同一目标同时落在圆形与长条内时只按圆形结算一次，不会再受长条伤害。
 static func apply_directional_flail(
 	caster: Unit,
@@ -172,6 +173,8 @@ static func apply_directional_flail(
 	knockback_duration: float,
 	ball_speed: float,
 	strip_damage: float,
+	strip_knockback_speed: float,
+	strip_knockback_duration: float,
 	strip_ball_speed: float
 ) -> int:
 	if caster == null or not is_instance_valid(caster):
@@ -199,8 +202,9 @@ static func apply_directional_flail(
 		if half_width <= 0.0 or strip_damage <= 0.0:
 			continue
 		if _point_in_strip(target.global_position - origin, body_radius, circle_offset, attack_direction, half_width):
-			target.take_damage(strip_damage)
-			hits += 1
+			if target.take_light_hit(
+				strip_damage, attack_direction, strip_knockback_speed, strip_knockback_duration):
+				hits += 1
 
 	for node in caster.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 		var turret := node as SkillTurret
