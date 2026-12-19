@@ -59,7 +59,7 @@ placeholder_text = "留空则自动生成"
 
 [node name="Hint" type="Label" parent="Center/Content"]
 layout_mode = 2
-text = "列表显示每个角色的右键与 Shift 技能；确认后按种子随机生成两名队友。"
+text = "列表显示每个角色的右键与 Shift 技能；确认后按种子随机生成四名队友，玩家固定为门将。"
 horizontal_alignment = 1
 autowrap_mode = 1
 

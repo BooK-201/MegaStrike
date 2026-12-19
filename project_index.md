@@ -2,75 +2,35 @@
 
 > 本文件只做**路由**：项目有什么、细节在哪。开工只读本文件，再按任务窄读 `docs/` 里相关的小节，**不要整读** `docs/`。
 > 协作规矩见 [project_rules.md](project_rules.md)（冲突时以规矩为准）；代理操作摘要见 [AGENTS.md](AGENTS.md)（会话首次请求自动加载）。
-> **当前阶段以文本框架为主**：默认只写设计文本；已有 `core`、`flow` 与 `match` 的部分实现（明细见第 1 节），其余模块未实现。索引的「现状」与「设计态」严格分开。
+> **当前阶段以文本框架为主**：默认只写设计文本；已有 `core`、`flow`、`run`（数据部分）与 `match` 的部分实现；模块摘要见第 1 节，已实现明细在对应 `docs/<模块>.md` 的“当前实现”小节。
 > **草案与正式版**：`docs/game_framework.md` 与各模块文档是草案；机制以 [docs/design_decisions.md](docs/design_decisions.md) 的 `CONFIRMED` 决策为准，冲突时正式版优先。
 
 ## 0. 怎么读
 
-1. 完整读本文件（唯一允许整读的入口），确认现状、目录与路由。
+1. 完整读本文件（唯一允许整读的入口），确认全局事实、模块摘要、目录与路由。
 2. 读 [docs/design_decisions.md](docs/design_decisions.md) 的当前决策表，只取与任务相关的 `CONFIRMED` 行；触及第 2 节未决项先停。
-3. 按任务到 `docs/<模块>.md` 先 `grep` 小节标题/关键词，再 `read` 命中行前后 20–40 行与父标题；文档头部的状态/效力说明可按需一并读；**不整读模块文档**。
+3. 按任务到 `docs/<模块>.md` 先 `grep` 小节标题/关键词，再 `read` 命中行前后 20–40 行与父标题；模块现状明细在对应文档的 `## 0. 当前实现` 小节，按需窄读；**不整读模块文档**。
 4. 需要边界/中断/文档同步规则时按小节读 [project_rules.md](project_rules.md)；需要总体设计时按小节读 [docs/game_framework.md](docs/game_framework.md)。
 5. [docs/history.md](docs/history.md) 只在回溯或排错时读，实现任务开工不读；需要时只读尾部或 `grep` 命中段。
 6. 除本文件外，单任务文档读取累计默认不超过 200 行；超过时先说明原因。
 7. 本文件与实际结构对不上时停下问，不要猜；正式版与草案冲突时以正式版为准。
 
-## 1. 当前状态
+## 1. 当前状态（摘要）
 
-> 本节是全项目唯一的现状清单；其他文档只链接本节，不复述。
+> 本节只维护全局事实与各模块一句话摘要；**每个模块的已实现明细只在对应 `docs/<模块>.md` 的“当前实现”小节维护**，本索引不复制明细。
 
 - 引擎：Godot 4.7.2.stable
-- 阶段：**文本框架为主 + 按授权实现**。游戏方向已确认，机制细则仍在讨论；`run` 已有部分实现，`meta` 未实现，`core`、`flow`、`match` 已有部分实现，明细见下。
+- 阶段：**文本框架为主 + 按授权实现**。游戏方向已确认，机制细则仍在讨论；`run` 已有部分实现，`meta` 未实现，`core`、`flow`、`match` 已有部分实现。
 - 游戏方向【已确认】：**肉鸽弹球（踢球）游戏**。玩家是教练兼守门员，培养球员，与队友、对手一起踢球。
 - 核心循环【已确认】：比赛获得奖励 → 招募、训练升级球员 → 布置战术 → 比赛。
-- 已实现（逐项）：
-  - `core` 框架外壳：`World`/`UILayer` 挂载点、外壳显隐与退出。
-  - `flow` 流程骨架：主界面 → 角色选择 → 比赛准备 → 比赛 → 结算 → 下一场准备（`scenes/flow/`）。
-  - `flow` 角色选择：种子输入框（留空自动生成）、角色列表（所有角色可选，列表显示每个角色的右键/Shift 技能）、确认后进入比赛准备。
-  - `flow` 比赛准备：三栏界面，左侧只显示队员头像与名字；中间按地图预设绘制地图略缩图并显示可点击的双方角色重生点与角色名；右侧显示选中球员（含对方）的名字、等级与经验（我方）、血量、速度、力量、体型与两个技能，并可点击“上场”把预览中的我方队员放到地图上选中的位置；显示本轮随机种子、当前地图名称与对手队伍。
-  - `run` 数据（部分）：`RunState` 持有随机种子、队伍、各位置上场队员（`lineup`）、独立地图随机流与独立对手队伍随机流，`UnitProfile` 保存个体快照、等级与经验；选角确认时由 `RunState` 生成玩家个体，再按种子随机抽取 2 名队友；每场准备前由流程层用地图随机流抽取地图索引、用对手队伍随机流抽取对手队伍索引。
-  - `match` 基础球场 `scenes/match/pitch.tscn`：以世界原点为中心、居中的 `Camera2D`、`CanvasLayer` 计分板、左侧我方成员列表与屏幕中央开球倒计时、进球后回位、任一方先到 3 分时结束并发出 `match_finished`；场地尺寸、外围墙、球门与重生点由当前地图预设决定。
-  - `match` 开球倒计时：每场开场与进球回位完成后，屏幕中央显示 3→2→1（`UILayer/Countdown`，白色大字加黑色描边）；倒计时结束前球与角色冻结、玩家不能移动；每档时长由 `Pitch.countdown_step` 控制。
-  - `match` 开场镜头：仅每场开场倒计时期间，`Camera2D.zoom` 由 `Pitch.intro_zoom_start` 平滑过渡到正常取景（由远到近）；进球后的开球不触发。
-  - `match` 进球演出：球门每次被球击中触发镜头震动；击破球门的那一下球不反弹，球门暂时关闭碰撞、不再阻挡球；随后进入 1.5 秒逐渐变慢的慢动作，期间球与场内所有物体按缩放时间继续运动、镜头推近被击破球门；慢动作不影响计时，结束后在复位阶段同时完成球与角色回位和镜头回位，再进入开球倒计时；终局进球按先到 3 分规则直接结束。
-  - `match` 双方重生点：我方 3 个槽位按 `RunState.lineup`（门将、前锋上、前锋下）在对应重生点生成队员，空位置不生成；敌方 3 个（与我方镜像、按本场预设队伍的角色顺序每个重生点生成 1 名单位）；单位在运行时由重生点生成，敌方用红色占位区分；地图配置了手动角色重生点格时，左半场填入我方槽位、右半场填入敌方槽位，不足的槽位回退默认位置。
-  - 球 `scenes/match/ball.tscn`：纯白圆形（尺寸见 D-035）、固定减速、撞墙/球门完全反弹、撞弹力墙反射后按 `bounce_wall_speed_bonus` 固定加速、`redirect()`/`respawn()`。
-  - 球重生点 `scenes/match/ball_spawn.tscn`：默认位于球场正中心，图案与球一致；运行时生成球并作为球的重生点；地图有手动球重生点格时改为每次开球随机选一个。
-  - 球员模板 `scenes/match/unit.tscn`：20×20 圆形、八方向移动、攻击力与击球初速成正比（基准见 D-029）、体型倍率（见 D-035）与按体型换算的攻击范围（已绘制）、攻击范围与球重合时击打踢球（攻击时闪白并按冷却时长渐变恢复，见 D-037）、击打冷却、生命值（基础值见 D-022）与头顶血条（我方队员蓝、敌方红、玩家绿）。
-  - `match` 生命恢复与失衡（D-066）：受击后一段时间没有再次扣血时缓慢恢复生命值；生命值降到 0 时进入失衡，角色仍可正常比赛，但受到攻击时击退距离按倍率增大（包括使生命值归零的那一次）；失衡期间持续一段时间不受攻击则退出失衡并快速恢复生命值；生命值下限为 0。进球后角色开始回位时恢复满血并清除失衡与恢复计时，不等到开球倒计时结束（D-067）。
-  - 玩家 `scenes/match/player.tscn`：继承 `Unit`，WASD/方向键移动、鼠标左键朝鼠标方向击打，头顶血条为绿色。
-  - `match` 经验与升级（D-070、D-071）：比赛中我方球员普通击打命中球加 1 经验（技能命中球不加经验），球击中球门时最后攻击球的我方球员加 10 经验，我方进球得分时 Run 队伍全体成员加 20 经验；玩家与队友初始 1 级、0 经验，1→2 级需 100 经验，之后每级所需经验比上一级多 50；经验与等级保存在 `UnitProfile` 并跨比赛保留，升级不改变球员数值；左侧成员列表显示等级，赛前详情显示等级与当前经验；比赛结束后的结算界面显示本场每名队员获得的经验、升级前后等级与当前经验进度。
-  - `match` 技能系统：每个角色两个技能栏位；技能定义独立存于 `scenes/match/skill_table.tres`，角色模板按 id 引用、生成球员时解析；已实现飞弹、重拳、加速、跳跃、屏障、超新星、爆裂飞弹、钩子、连射、飞踢、火箭冲锋、重锤挥击、过载加速、召唤炮台、摆锤击、盾击十六个技能；重攻击命中敌方角色会造成伤害并击退，队友不会被技能命中，队友与跳跃空中角色不受新技能影响；击退期间无法行动但仍可被攻击，跳跃空中不受攻击且可普通击打；加速在效果结束后开始冷却；跳跃可越过墙体，落点卡墙时沿跳跃方向调整到最近的可站立位置；飞弹撞墙消失；重拳范围显示半透明纯色覆盖；加速生效期间显示体型外占位环，跳跃空中显示起点轨迹与落点圈。超新星站定蓄力、范围随蓄力增长、松开立刻爆炸；爆裂飞弹命中墙/角色/球时在命中点爆炸；钩子是逐渐减速、撞墙停止的椭圆投射物并把目标拉向施放者；连射朝固定方向连发 6 枚小飞弹；飞踢冲刺并对碰到的球与敌方角色各攻击一次（D-062）。玩家按住技能键时显示该技能的半透明预览，冷却或持续生效中预览为灰色、就绪后恢复彩色，松开时释放，所有技能都有预览，超新星预览随蓄力扩大；AI 蓄力超新星时也显示当前与最大爆炸范围。所有角色均已装备两个技能：Alex 为飞弹+重拳，Ben 为重拳+加速，Chris 为加速+跳跃，David 为屏障+钩子，Emma 为超新星+连射，Frank 为爆裂飞弹+超新星，Grace 为钩子+飞踢，Henry 为连射+屏障，Ivy 为飞踢+飞弹，Jack 为爆裂飞弹+跳跃，原十个技能每个都恰好被两名角色引用（D-064）；重锤队：莱因哈特为火箭冲锋+重锤挥击，托比昂为过载加速+召唤炮台，布丽吉塔为摆锤击+盾击（D-079）；AI 已接入全部十六个技能；技能冷却不随开球/进球重置；调试显示开启时可用 Alt+滚轮循环切换玩家第一技能栏。
-  - `match` 左侧我方成员列表：`UILayer/TeamList` 自上而下显示玩家与准备阶段队友；每行左侧纯色方形头像占位，右侧上方名字与等级、下方血条，随单位生命值、等级与经验刷新；三行血条宽度为原来的一半，玩家行血条右侧有两个方形技能图标，按技能底色与名字首字占位，冷却时中央显示向上取整的整数倒计时，冷却结束隐藏数字。
-  - `match` 重锤队与新增技能：火箭冲锋具备前摇、锁向冲锋、撞墙停止、主动停止与惯性减速，冲锋期间不受击退；重锤挥击为前摇后扇形重攻击；摆锤击在前方固定距离生成圆形重攻击且击退方向为指定方向；过载加速按技能栏位独立积攒与消耗热量，并在血条下方显示热量；召唤炮台在限定距离内放置可攻击、生命随时间衰减、持续发射慢速非重攻击射弹的炮台；盾击生成紧贴并跟随自身的挡球屏障后短距离突进（D-079）。六技能均接入玩家按住预览与 AI 决策。
-- 角色模板库 `scenes/match/character_table.tres`：`CharacterTable` 持有 `CharacterTemplate` 行，记录角色 `id`/`name`/`tag` 与可调数值；已实现按 `id` 查表与校验，已被选角界面与敌方重生点引用；当前含 Alex、Ben、Chris、David、Emma、Frank、Grace、Henry、Ivy、Jack、莱因哈特、托比昂、布丽吉塔 13 名角色。
-  - 球门 `scenes/match/goal.tscn`：左右各一，1×5 格封闭矩形占位，生命值归零触发得分。
-  - `match` 地图预设：`MapPreset`（`scripts/match/map_preset.gd`）自带 `width_cells`、`height_cells`、`tags`，三种材质（墙/屏障/弹力墙）各自的方块格、四向斜面格、圆柱格与四向圆角墙格，以及手动球重生点格与角色重生点格；`tags` 用于组成地图池，一张地图可填多个；共享 `scenes/match/map_table.tres` 与 `scenes/match/maps/` 下的 5 张独立预设（标准球场、中央石墙、屏障走廊、紧凑球场、开阔球场）。每张地图的尺寸与障碍布局一起定义，不做尺寸与布局的排列组合。
-  - `match` 预设队伍：`TeamPreset`（`scripts/match/team_preset.gd`）按敌方重生点槽位顺序记录角色 id；共享 `scenes/match/team_table.tres` 与 `scenes/match/teams/` 下的预设队伍（铁壁队、疾风队、烈焰队、全能队、重锤队；重锤队为门将布丽吉塔、前锋莱因哈特与托比昂）。每场准备前由 `flow` 用 Run 的独立对手队伍随机流抽取一支，开赛时交给球场按预设队伍生成敌方 3 名单位；准备界面显示对手队伍名与成员。
-  - 作者工具（独立运行，不参与比赛加载）：地图编辑器 `scenes/tools/map_editor.tscn`（`scripts/tools/map_editor.gd`）与 AI 观察场 `scenes/tools/ai_observation.tscn`（`scripts/tools/ai_observation.gd`）；两者统一放在 `tools` 目录，便于直接打开。
-  - `match` 地图编辑工具（作者用）：`scenes/tools/map_editor.tscn`（`scripts/tools/map_editor.gd`）单独运行后从地图表选择地图，在“类型”行下方选形状（方块/斜面/圆柱/圆角），选中斜面或圆角后用滚轮切换方向；另有擦除、球重生点与角色重生点工具，角色重生点显示每方独立的槽位编号（1 为门将，我方 1 为玩家），保存时每方只保留前 3 个。鼠标所在格及镜像格显示当前笔刷的半透明预览。地图信息行可编辑 ID、名称；标签按钮打开窗口逐个添加/删除多个标签；提供新增地图（写入 `scenes/match/maps/` 并追加到地图表）与删除地图（从地图表和磁盘移除，至少保留一张）。默认开启中心对称镜像，绘制与擦除同步作用于绕地图中心旋转 180° 的对应格，斜面与圆角朝向随之翻转；修改尺寸时以左半边为准重建镜像；保存写回所选地图的 `.tres`。工具不参与比赛加载。
-  - `match` 地形层：`MapTerrain` 运行时按预设尺寸生成外围墙环、内部墙、斜面、圆角墙、圆柱、屏障与弹力墙的可见形状和碰撞；墙类（方块/斜面/圆角/圆柱）在碰撞层 1 同时阻挡球员与球，屏障的所有形状在碰撞层 4 只阻挡球，弹力墙同时位于碰撞层 1 与 4 并阻挡球员与球；球碰撞掩码为 9。屏障为半透明占位色、墙为黑色、弹力墙为粉色；方块为整格、斜面为三角形、圆角墙为四分之一圆、圆柱为圆形，均只生成对应形状的碰撞；球撞弹力墙后反射并按固定值加速。`Pitch` 会同步重算内部场地与球门，并按地图手动重生点重建球与六个角色重生点位置（缺少时回退默认），同时清空/隐藏场景里的旧固定外墙层；`Pitch.configure_map()` 接收当前预设，直接打开球场时使用调试默认地图。
-  - `match` 地图选图：每场进入准备阶段前，`flow` 按 `RunState.map_pool_tag` 从 `MapTable.get_maps_by_tag()` 过滤地图池（空标签退回全部地图），再通过独立地图随机流抽取；准备界面显示地图名称与略缩图，开始比赛时把同一预设交给球场。
-  - `match` 地形寻路与踢球：`TerrainMap` 按当前预设尺寸提供球员可走层与球可通层查询；AI 用 `AStarGrid2D` 绕墙类与弹力墙障碍寻路，含墙类或弹力墙斜面/圆角/圆柱的地图使用细分导航网格，踢球候选按含斜面/圆角/圆柱几何的球路线过滤，拦截预测按内部墙/屏障/弹力墙近似并处理斜面边与圆柱法线。
-- 当前没有完整比赛状态机（`KICKOFF`/`PLAYING`/`GOAL`）与完整结算数据；结算界面已显示本场经验与升级，但比分、胜负、金币与战绩仍未展示或写回。
-- 球员已具备生命值、头顶血条、成员列表血条与生命恢复/失衡规则；生命值归零按 D-066 进入失衡且不触发离场或结算，目前仍无球员离场机制。
-- 玩家已可直接操控；队友与敌方由重生点生成并由 AI 控制；球与球员按 D-030 不做实体碰撞，触球只靠攻击范围内的击打。
-- 队伍已进入比赛：球场按 `RunState.lineup` 的 3 个位置生成我方队员（玩家本人的单位被选入时由键鼠操控，空位置不生成）与 3 名本场预设队伍的敌方单位。
-- `match` 基础 AI 已实现：非玩家单位按重生点槽位挂接门将/前锋职责；`AiController` 读取 `WorldView` 输出 `AiIntent`，`Pitch` 施加意图并管理冻结/重置生命周期（见 `docs/match.md` 7.11）。
-- AI 行为：`TeamAI` 在各队前锋中选择主追球者；主追球者预测球路并追球，副前锋按前插接应、抢二点/抢点、回收保护三种职责选位，门将按球距与威胁动态选择前压或回收，并封住球门到球的连线、预判射门退到门线拦截点；短距离可接到的球会优先主动接球，能提前接时不沿球路向球门倒追；球远离球门时在防守边界保持稳定，目标按距离比例平滑接近。
-- AI 反应：球被踢中时记录球事件与踢球者；各队 AI 按自己的反应延迟加确定性错开量响应新球路，反应期间沿用上一帧移动方向且不重新选位或击打；踢球者本人不进入反应延迟。
-- AI 踢球方向：进入攻击范围后按局面在射门、传球、边路空当（解围/推进）与强突（朝对手所在方向推进/射门，利用对方冷却或失误）间评分选择；射门评分随靠近对方球门而提高，前锋更倾向在门前起脚；守门员不选择射门候选，但其传球/解围方向可直指对方球门（D-039），且出球时优先考虑线路与落点安全度，在上下侧向、斜向与回撤方向中选择出口，任何 AI 不选择直指本方球门的方向（D-038、D-039、`docs/match.md` 7.11）。
-- AI 出脚时机与触球质量：球进入攻击范围后 AI 会短暂等待舒适击球点，再按球路稳定度、球速与球在范围中的位置计算触球质量；质量低时方向误差变大、击球力量降低，球刚反弹或被踢后稳定度恢复需要时间；玩家不经过此层。
-- AI 调试：`Pitch.ai_debug_enabled` 默认关闭；运行中按 O 键切换，打开时在左下角显示玩家当前两个技能，以及各 AI 的职责、状态、主追球者、目标点与技能栏位可用性；装备技能的 AI 行下方显示按技能拼接的当前技能判断；调试开启时 Alt+鼠标滚轮循环切换玩家第一技能栏（不新增输入映射）。
-- AI 技能接口（S0）：`AiIntent` 可携带技能栏位、方向、蓄力释放标记与主动停止冲锋标记，`WorldView` 单位快照含技能栏位（id/名称/冷却/生效中/蓄力中/已蓄力时间/热量）、行动锁定、跳跃空中、火箭冲锋状态、炮台数量与技能定义，`Pitch` 统一经 `Unit.try_use_skill()` 施加，蓄力技能经 `Unit.release_skill_hold()` 松开，并在尝试后清空意图；S0 接口本身不含技能策略；AI 调试显示各技能栏位是否就绪或不可用原因（见 `docs/match.md` 7.13）。
-- AI 飞弹（S1）：有可用飞弹栏位的 AI 在球不在本机攻击范围、队友未在击球范围时，先按基础球路评分评估“飞弹击球”，未达阈值再评估“飞弹击贴近球的敌方角色”；复用现有球路/目标预测、反应延迟与敌方难度参数，不使用随机数（见 `docs/match.md` 7.14）。
-- AI 其余技能（S2）：AI 在可用时按局面释放重拳（争球敌人进入重拳矩形）、屏障（球朝本方球门运动且屏障能挡住来球线路）、跳跃（步行路线被墙/斜面阻挡且落点能明显拉近目标）、加速（到当前移动目标足够远）；每帧最多一个技能意图，评估顺序为飞弹→屏障→重拳→跳跃→加速；每次评估写入决策摘要与事件（见 `docs/match.md` 7.17）。
-- AI 新技能策略：AI 评估超新星（蓄力并在范围覆盖目标或蓄满时松开）、爆裂飞弹（按球路/敌方目标评分）、钩子（拉球或拉离球门方向的敌人）、连射（固定方向连发）与飞踢（冲刺攻击距离内目标），复用现有快照、反应延迟、瞄准误差与决策日志（见 `docs/match.md` 7.18）。
-- AI 技能决策日志：装备技能的 AI 的当前判断与事件（按技能分别去重，成功释放或未发原因分类变化时记录，含评分、阈值与原因）由 `AiController` 生成、`Pitch` 收集并保留最近若干条；`Pitch.get_ai_skill_observation_lines()` 与 `get_ai_skill_events()` 供观察场读取（见 `docs/match.md` 7.15）。
-- AI 观察场（作者工具）：`scenes/tools/ai_observation.tscn` 单独运行，默认标准球场；可在“对局配置”浮层的地图下拉中选定地图表中的任意地图（“应用并重开”按新地图与新阵容重建，重开沿用当前地图）；我方与对手各 3 个槽位可从角色模板表换人（允许重复），对手可套用预设队伍后再逐槽修改；全部由 AI 控制；右上角暂停/继续、单步、调速与重开，右侧实时技能判断，底部最近技能决策日志与对局配置浮层；提供“隐藏 UI”开关，隐藏观察界面与球场 HUD 后保留“显示 UI”按钮恢复；打开期间按窗口等比缩放画面与界面（保持宽高比，多余区域留空）；不参与 `flow`/`run`（见 `docs/match.md` 7.16）。
-- AI 难度（P3，仅敌方）：`Pitch.ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale` 已接入；默认中性，我方 AI 队友不随难度变弱。
-- AI 当前仍缺：战术接入（P4）、难度曲线（与 Run 场次挂钩）与自动批量对战评估/统计（当前只有手动观察场）；球路预测按网格近似内部墙/屏障反弹，忽略球门击破与球门开口，实际效果待试玩调参。
-- 球场由 `flow` 在比赛阶段挂到 `Main.World`；球、双方球员、球门、计分板与成员列表随球场一起加载。
+
+| 模块 | 现状摘要 | 明细文档 |
+| --- | --- | --- |
+| core | 框架外壳已实现：`World`/`UILayer` 挂载点、外壳显隐与退出 | [docs/core.md](docs/core.md) 第 0 节 |
+| flow | 流程骨架已实现：主界面 → 角色选择 → 比赛准备（把队友拖到前锋位） → 比赛 → 结算 → 下一场准备 | [docs/flow.md](docs/flow.md) 第 0 节 |
+| run（部分） | Run 数据已实现：随机种子、队伍、上场位置、经验与独立随机流；金币/战术/战绩/招募/训练/结算未实现 | [docs/run.md](docs/run.md) 第 0 节 |
+| match（部分） | 球场、球、球员、玩家、十六个带词条标签的技能、球门、HUD、开球倒计时与进球演出、基础 AI 与技能决策、地图地形、角色/队伍表、作者工具、先到 3 分已实现；AI 技能按目的与收益与普通击打统一择优，不再仅为碰到球而释放（D-103）；火箭冲撞 AI 优先撞敌、提前停止改为击退且不伤害、冲撞不阻挡无位移词条的近战技能，重拳/重锤挥击/摆锤击范围跟随施放者（D-094、D-095、D-097、D-098）；火箭冲撞统一识别围墙/开口/球门，撞门扣门血并令被撞目标眩晕（D-099）；球门直接占据边界开口格并绘制剩余血量数字，地图预设可配置球门长度、上下偏移与血量（D-101、D-102）；完整比赛状态机与结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
+
 - 主场景：`res://scenes/flow/game_flow.tscn`；由 `flow` 在运行时实例化 `scenes/core/main.tscn` 作为框架外壳。
 - 输入映射：玩家移动 `player_move_up/down/left/right`（WASD 与方向键）、击打 `player_strike`（鼠标左键）、第一技能 `player_skill_1`（鼠标右键）与第二技能 `player_skill_2`（Shift）；两个技能均为按住显示预览、松开释放；核心外壳只用内置 `ui_cancel`（Esc）退出，外壳隐藏后 Esc 归玩法，当前流程未实现返回或退出。
 - 渲染呈现：`rendering/rendering_device/vsync/swapchain_image_count` 使用双缓冲，降低窗口拖动时的呈现延迟；未关闭 V-Sync。
@@ -78,139 +38,52 @@
 - 第三方插件：无。
 - 正式决策：见 [docs/design_decisions.md](docs/design_decisions.md)；草案文档与正式决策冲突时，以正式决策为准。
 - 版本管理：Git 已初始化；`main` 分支跟踪 `origin`（`git@github.com:BooK-201/MegaStrike.git`）。
+- 已知未实现（摘要）：完整比赛状态机与完整结算、`meta` 模块、`run` 的养成与结算、AI 战术接入与难度曲线、存档；明细以各模块文档的“未实现/设计态”小节为准，设计态不得视为现状。
 
 ## 2. 目录结构（现状）
 
-```
+> 只列路径帮助定位；每个文件的职责与实现细节见对应模块文档的“当前实现”小节与代码本身。
+
+```text
 E:\Godot\MegaStrike\
-├── .gitignore / .gitattributes   # 忽略引擎缓存与导出产物；文本统一 LF
-├── AGENTS.md                     # AI 代理操作摘要（自动加载）
-├── project.godot                 # 工程配置：名称、主场景、窗口尺寸、特性版本与呈现设置
-├── project_index.md              # 本文件：路由表
-├── project_rules.md              # 项目与协作规矩
+├── AGENTS.md / project_rules.md / project_index.md / project.godot
 ├── docs\
-│   ├── design_decisions.md       # 正式决策记录（机制以这里为准）
-│   ├── game_framework.md         # 草案：总体框架、循环、模块、数据、比赛/AI/经济/验收
-│   ├── run.md                    # 草案 + 已实现：Run 数据与养成
-│   ├── meta.md                   # 草案：俱乐部 Hub 的信息架构与交互
-│   ├── match.md                  # 草案：比赛、球物理、操控、AI、计分
-│   ├── core.md                   # 已实现：框架外壳
-│   ├── flow.md                   # 已实现：流程骨架（主界面/选角/准备/结算）
-│   └── history.md                # 建立记录与教训（开工不读）
+│   ├── design_decisions.md / game_framework.md / history.md
+│   └── core.md / flow.md / run.md / meta.md / match.md
 ├── scenes\
-│   ├── core\main.tscn            # 框架外壳：World + UILayer + Shell
-│   ├── flow\
-│   │   ├── game_flow.tscn        # 流程入口（主场景）：实例化 core 与流程界面
-│   │   ├── main_menu.tscn        # 主界面：开始游戏
-│   │   ├── character_select.tscn # 角色选择：全部角色列表（显示技能）+ 随机种子输入 + 确认
-│   │   ├── match_prepare.tscn    # 比赛准备：头像名字列表/可点击重生点的地图略缩图/球员预览与上场按钮 + 开始比赛
-│   │   └── match_result.tscn     # 结算：本场经验与升级 + 下一场
+│   ├── core\main.tscn
+│   ├── flow\ game_flow.tscn, main_menu.tscn, character_select.tscn, match_prepare.tscn, match_result.tscn
 │   ├── match\
-│   │   ├── pitch.tscn            # 基础球场：墙/球门/球重生点/双方 3 个重生点/计分板/开球倒计时/结束判定
-│   │   ├── goal.tscn             # 球门：1×5 格封闭矩形占位、碰撞、3 点生命值
-│   │   ├── ball.tscn             # 球：纯白圆形、减速、撞墙/球门反弹、重定向
-│   │   ├── ball_spawn.tscn       # 球重生点：正中心，运行时生成球，图案与球一致
-│   │   ├── ball_visual.tscn      # 球与重生点共用的白色圆形图案
-│   │   ├── unit.tscn             # 球员模板：圆形碰撞、八方向移动、攻击范围、击打踢球
-│   │   ├── unit_visual.tscn      # 球员圆形占位图案
-│   │   ├── character_table.tres  # 角色模板库：CharacterTable，行是具体角色
-│   │   ├── skill_table.tres      # 技能表：SkillTable，含十六个技能（含火箭冲锋/重锤挥击/过载加速/召唤炮台/摆锤击/盾击）
-│   │   ├── skill_missile.tscn    # 飞弹投射物：命中角色/球/地形/屏障
-│   │   ├── skill_turret.tscn     # 召唤炮台：固定炮台，独立血量与血条，持续射击
-│   │   ├── skill_turret_projectile.tscn # 炮台射弹：慢速非重攻击
-│   │   ├── skill_burst_missile.tscn # 爆裂飞弹投射物：命中点在墙/角色/球上爆炸
-│   │   ├── skill_hook_projectile.tscn # 钩子投射物：椭圆、减速、撞墙停止、触发拉回目标
-│   │   ├── skill_barrier.tscn    # 临时屏障：只阻挡球，到时间或重置时消失
-│   │   ├── map_table.tres        # 地图预设表：MapTable
-│   │   ├── maps\                 # 地图预设资源（每张独立定义尺寸与布局）
-│   │   │   ├── map_standard.tres # 标准球场
-│   │   │   ├── map_central_walls.tres # 中央石墙
-│   │   │   ├── map_barrier_lanes.tres # 屏障走廊
-│   │   │   ├── map_compact_court.tres # 紧凑球场（不同尺寸）
-│   │   │   └── map_wide_court.tres # 开阔球场（不同尺寸）
-│   │   ├── team_table.tres        # 预设队伍表：TeamTable
-│   │   ├── teams\                 # 预设队伍资源（每支独立定义角色组成与槽位顺序）
-│   │   │   ├── team_iron_wall.tres # 铁壁队
-│   │   │   ├── team_gale.tres     # 疾风队
-│   │   │   ├── team_blaze.tres    # 烈焰队
-│   │   │   ├── team_allround.tres # 全能队
-│   │   │   └── team_hammer.tres   # 重锤队：布丽吉塔、莱因哈特、托比昂
-│   │   ├── team_member_row.tscn  # 成员列表行：头像 + 名字 + 半宽血条 + 玩家技能图标
-│   │   └── player.tscn           # 玩家：继承 Unit，键鼠操控、朝鼠标击打
-│   └── tools\
-│       ├── map_editor.tscn        # 作者用地图编辑工具：镜像网格画笔修改地图预设与重生点并写回 .tres
-│       └── ai_observation.tscn    # 作者用 AI 观察场：可选定地图与双方阵容、时间控制与技能决策面板
+│   │   ├── pitch.tscn, goal.tscn, ball.tscn, ball_spawn.tscn, ball_visual.tscn
+│   │   ├── unit.tscn, unit_visual.tscn, player.tscn, team_member_row.tscn
+│   │   ├── character_table.tres, skill_table.tres, map_table.tres, team_table.tres
+│   │   ├── skill_missile.tscn, skill_burst_missile.tscn, skill_hook_projectile.tscn, skill_barrier.tscn
+│   │   ├── skill_turret.tscn, skill_turret_projectile.tscn
+│   │   ├── maps\ map_standard.tres, map_central_walls.tres, map_barrier_lanes.tres, map_compact_court.tres, map_wide_court.tres
+│   │   └── teams\ team_iron_wall.tres, team_gale.tres, team_blaze.tres, team_allround.tres, team_hammer.tres
+│   └── tools\ map_editor.tscn, ai_observation.tscn
 ├── scripts\
-│   ├── core\main.gd              # 核心外壳脚本：挂载点与外壳开关
-│   ├── flow\
-│   │   ├── game_flow.gd          # 流程：界面切换、种子解析、Run 创建、地图与对手队伍抽取、比赛挂载与回收、经验摘要传递
-│   │   ├── flow_screen.gd        # 流程界面通用脚本：按钮点击发出 advanced
-│   │   ├── match_result.gd       # 结算：显示本场每名队员获得的经验与升级结果
-│   │   ├── character_select.gd   # 角色选择：填全部角色与技能列表、发出确认
-│   │   ├── match_prepare.gd      # 比赛准备：头像名字列表、双方球员预览、点击重生点选位与上场
-│   │   └── map_preview.gd        # 地图略缩图：按地图预设绘制地形、球门、可点击的双方重生点与名字
-│   ├── run\
-│   │   ├── run_state.gd          # Run 数据：随机种子、队伍、种子随机流、独立地图随机流与独立对手队伍随机流
-│   │   └── unit_profile.gd       # 球员个体：从角色模板拷贝的数值快照、等级与经验
+│   ├── core\main.gd
+│   ├── flow\ game_flow.gd, flow_screen.gd, match_result.gd, character_select.gd, match_prepare.gd, map_preview.gd, prepare_drag_avatar.gd
+│   ├── run\ run_state.gd, unit_profile.gd
 │   ├── match\
-│   │   ├── ai_controller.gd      # AI 控制器：门将/前锋职责、追球/副前锋选位/击打、地形感知踢球方向、技能栏位可用性观测与全部技能决策
-│   │   ├── ai_intent.gd          # AI 意图：移动方向、是否击打、击打方向、技能栏位与方向
-│   │   ├── team_ai.gd            # 队伍 AI：主追球者选择与保持
-│   │   ├── world_view.gd         # AI 只读世界快照（含单位技能栏位、速度与行动状态）、地形直线/寻路查询与球路位置/拦截预测
-│   │   ├── map_preset.gd         # 地图预设资源：id、名称、tags、尺寸、三种材质方块/斜面/圆柱/圆角格与手动重生点格
-│   │   ├── map_table.gd          # 地图预设表：按 id 查预设、按标签筛地图池、汇总全部标签
-│   │   ├── team_preset.gd        # 预设队伍资源：id、名称、按槽位顺序的角色 id
-│   │   ├── team_table.gd         # 预设队伍表：按 id 查队伍
-│   │   ├── map_terrain.gd        # 运行时地形节点：按尺寸生成外围墙/内部墙/斜面/圆角/圆柱/屏障/弹力墙及碰撞
-│   │   ├── terrain_map.gd        # 地形查询层：整格墙/屏障、斜面几何、跳跃落点、细分导航寻路与球路检查
-│   │   ├── ball.gd               # 球物理与 redirect()/respawn()、攻击命中信号、球门命中通知、半径查询
-│   │   ├── ball_spawn.gd         # 球重生点：运行时生成球并绑定重生位置
-│   │   ├── ball_visual.gd        # 生成圆形多边形图案
-│   │   ├── goal.gd               # 球门生命值、hit/depleted 信号与破门期碰撞开关
-│   │   ├── pitch.gd              # 比分、经验结算、球门命中编排、地形装配、开球倒计时、进球慢动作与镜头反馈、成员列表接入、AI 装配与生命周期
-│   │   ├── team_hud.gd           # 左侧我方成员列表：按单位生成成员行并绑定
-│   │   ├── team_member_row.gd    # 成员行：头像、名字与等级、血条、玩家技能图标与冷却倒计时
-│   │   ├── unit.gd               # 球员模板：移动、击打冷却、重攻击与击退、跳跃越墙与空中击打、生命值、血条与等级显示
-│   │   ├── unit_visual.gd        # 生成球员圆形多边形图案
-│   │   ├── character_table.gd    # 角色模板表：按 id 查表、校验（含两个技能栏位）
-│   │   ├── character_template.gd # 角色模板：单个具体角色的只读数值与技能 id
-│   │   ├── skill.gd              # 技能定义：独立共享资源、冷却与释放入口
-│   │   ├── skill_table.gd        # 技能表：按 id 查找、校验
-│   │   ├── missile_skill.gd      # 飞弹技能：发射投射物
-│   │   ├── heavy_punch_skill.gd  # 重拳技能：站定前摇后矩形重攻击与范围覆盖
-│   │   ├── speed_boost_skill.gd  # 加速技能：限时移动速度增益，结束后进冷却
-│   │   ├── jump_skill.gd         # 跳跃技能：越墙位移、落点校验、空中免伤与可击打
-│   │   ├── barrier_skill.gd      # 屏障技能：面前生成临时屏障
-│   │   ├── supernova_skill.gd    # 超新星：站定蓄力、范围增长、松开爆炸
-│   │   ├── burst_missile_skill.gd # 爆裂飞弹技能：发射命中点爆炸的飞弹
-│   │   ├── hook_skill.gd         # 钩子技能：投出减速椭圆投射物并拉回目标
-│   │   ├── volley_skill.gd       # 连射技能：固定方向连续发射小飞弹
-│   │   ├── flying_kick_skill.gd  # 飞踢技能：冲刺并对碰到的目标攻击一次
-│   │   ├── skill_area.gd         # 范围爆炸公共结算：圆形范围内的球与敌方角色
-│   │   ├── skill_area_visual.gd  # 范围爆炸视觉：半透明圆形淡出
-│   │   ├── skill_missile.gd      # 飞弹投射物：移动、队伍过滤、命中判定与撞墙消失
-│   │   ├── skill_burst_missile.gd # 爆裂飞弹投射物：命中点爆炸与消失
-│   │   ├── skill_hook_projectile.gd # 钩子投射物：减速、撞墙停止、触发拉回
-│   │   ├── skill_volley.gd       # 连射发射器：按固定方向间隔生成小飞弹
-│   │   ├── skill_barrier.gd      # 临时屏障节点：碰撞与存活时间
-│   │   ├── skill_punch_visual.gd # 重拳范围视觉：半透明纯色覆盖与短时命中提示
-│   │   ├── skill_preview.gd      # 技能预览：玩家按住瞄准、新技能范围与 AI 蓄力超新星范围绘制
-│   │   ├── skill_turret.gd       # 炮台：生命衰减、最近目标索敌、持续射击与受击
-│   │   ├── skill_turret_projectile.gd # 炮台射弹：慢速非重攻击，命中球重定向
-│   │   ├── skill_telegraph_visual.gd # 前摇范围视觉：扇形与定向圆形
-│   │   ├── rocket_charge_skill.gd # 火箭冲锋技能：前摇后锁向冲锋
-│   │   ├── hammer_swing_skill.gd # 重锤挥击技能：前摇后扇形重攻击
-│   │   ├── overdrive_skill.gd    # 过载加速技能：消耗技能热量获得速度增益
-│   │   ├── deploy_turret_skill.gd # 召唤炮台技能：限定距离内寻找落点并生成炮台
-│   │   ├── flail_smash_skill.gd  # 摆锤击技能：指定方向固定距离圆形重攻击
-│   │   ├── shield_bash_skill.gd  # 盾击技能：跟随屏障与短距离突进
-│   │   └── player.gd             # 玩家：读取 WASD/方向键、鼠标左键与右键/Shift 技能输入，管理按住预览与松开释放
-│   └── tools\
-│       ├── map_editor.gd         # 作者用地图编辑工具：地图增删与标签、三材质×方块/斜面/圆柱/圆角、重生点笔刷、预览、镜像与保存
-│       └── ai_observation.gd     # 作者用 AI 观察场：可选定地图与双方阵容、时间控制与技能决策面板
-├── assets\
-│   └── match\wall_black.png      # 基础球场墙图块（32×32 纯黑，含 .import）
-└── addons\                       # 第三方资源与插件（暂空）
+│   │   ├── pitch.gd, ball.gd, ball_spawn.gd, ball_visual.gd, goal.gd
+│   │   ├── unit.gd, unit_visual.gd, player.gd, team_hud.gd, team_member_row.gd
+│   │   ├── rocket_charge_runtime.gd, jump_runtime.gd, fly_kick_runtime.gd, dash_runtime.gd
+│   │   ├── speed_boost_runtime.gd, skill_action_runtime.gd, skill_loadout_runtime.gd
+│   │   ├── ai_controller.gd, ai_intent.gd, team_ai.gd, world_view.gd
+│   │   ├── ai\ ai_skill_evaluator.gd, ai_move_policy.gd, ai_kick_policy.gd, 十六个 ai_*_evaluator.gd
+│   │   ├── map_preset.gd, map_table.gd, team_preset.gd, team_table.gd, map_terrain.gd, terrain_map.gd
+│   │   ├── character_table.gd, character_template.gd
+│   │   ├── skill.gd, skill_table.gd, skill_area.gd, skill_area_visual.gd, skill_preview.gd, skill_telegraph_visual.gd, skill_punch_visual.gd
+│   │   ├── missile_skill.gd, heavy_punch_skill.gd, speed_boost_skill.gd, jump_skill.gd, barrier_skill.gd, supernova_skill.gd
+│   │   ├── burst_missile_skill.gd, hook_skill.gd, volley_skill.gd, flying_kick_skill.gd, rocket_charge_skill.gd, hammer_swing_skill.gd
+│   │   ├── overdrive_skill.gd, deploy_turret_skill.gd, flail_smash_skill.gd, shield_bash_skill.gd
+│   │   ├── skill_missile.gd, skill_burst_missile.gd, skill_hook_projectile.gd, skill_volley.gd, skill_barrier.gd
+│   │   └── skill_turret.gd, skill_turret_projectile.gd
+│   └── tools\ map_editor.gd, ai_observation.gd
+├── assets\match\wall_black.png (+ .import)
+└── addons\（暂空，保留 .gitkeep）
 ```
 
 `meta` 等未实现模块与 `scenes/run/` 尚未创建，按需再建；**设计文档不等于已实现模块**。
@@ -254,17 +127,17 @@ E:\Godot\MegaStrike\
 3. 场景、脚本按 3.2 命名；入口场景保持单一、可独立实例化。
 4. 需要玩法输入时，在 `project.godot` 的 `[input]` 中按模块增加，不覆盖其他模块的映射。
 5. 由接入点实例化入口场景并挂到 `Main.World`；HUD/菜单挂到 `Main.UILayer`，随后隐藏框架外壳。当前接入点是 `flow`：它作为主场景在运行时实例化 `core/main.tscn`，再挂载自己的界面与比赛。
-6. 新建 `docs/<module>.md`，在本文件第 5 节路由表登记，并同步目录树。
+6. 新建 `docs/<module>.md`（含“当前实现”小节），在本文件第 5 节路由表登记，并同步目录树与第 1 节摘要行。
 7. 跨场景共享的只读数据才建 `.tres`，并在模块文档里注明引用方。
 
 ## 5. 模块路由表（已实现）
 
-| 模块 | 入口 | 细节文档 | 一句话职责 |
+| 模块 | 入口 | 文档 | 一句话职责 |
 | --- | --- | --- | --- |
-| core | `scenes/core/main.tscn` | [docs/core.md](docs/core.md) | 框架外壳：World/UILayer 挂载点、外壳显隐与退出 |
-| flow | `scenes/flow/game_flow.tscn`（主场景） | [docs/flow.md](docs/flow.md) | 流程骨架：主界面 → 选角（全部角色 + 技能显示 + 种子）→ 准备（头像名字列表/可点击重生点的地图略缩图/球员预览与上场按钮）→ 比赛 → 结算（本场经验与升级）→ 下一场准备 |
-| run（部分） | `scripts/run/run_state.gd` | [docs/run.md](docs/run.md) | Run 数据（数据部分）：随机种子、队伍、各位置上场队员（`lineup`）、`UnitProfile` 个体、地图与对手队伍随机流；金币/战术/战绩/结算未实现 |
-| match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 基础球场 + 球门 + 球重生点（运行时生成球） + 双方重生点（玩家、准备阶段队友、本场预设队伍敌方） + 球员模板（生命值与头顶血条） + 角色模板库 + 预设队伍表 + 双技能栏位与十六个技能（含重锤队六技能与炮台） + 地图预设与墙/屏障/斜面地形 + 计分板与我方成员列表 + 开球倒计时与进球演出 + 基础 AI（门将/前锋职责、主追球者、预测追球、按局面选踢球方向、副前锋三态选位/门将、地形寻路、敌方难度参数） + 经验与升级（D-070、D-071） + 先到 3 分结束；无完整比赛状态 |
+| core | `scenes/core/main.tscn` | [docs/core.md](docs/core.md) | 框架外壳与挂载点 |
+| flow | `scenes/flow/game_flow.tscn`（主场景） | [docs/flow.md](docs/flow.md) | 流程界面切换与比赛挂载 |
+| run（部分） | `scripts/run/run_state.gd` | [docs/run.md](docs/run.md) | Run 数据与养成（仅数据部分已实现） |
+| match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 单场比赛运行时、技能、AI 与地图地形 |
 
 ## 6. 设计态模块（未建，勿当现状）
 
@@ -279,11 +152,11 @@ E:\Godot\MegaStrike\
 
 ## 7. 文档维护规则
 
-- **小风险改动 → 自动更新文档**：文件增删/移动后的路径、新增 `@export` 参数、节点改名、措辞修正、补全引用关系。改对应 `docs/<模块>.md` 的小节与本文件的目录树/路由表，**不顺手改代码**。
-- **小改动快速通道**：已授权的单场景/单资源视觉改动，只更新本文件的现状/目录树/路由表与对应 `docs/<模块>.md` 的“当前实现”；其他文档的阶段状态文案留到阶段切换时批量同步。范围与例外见 [project_rules.md](project_rules.md) 第 8 节。
+- **小风险改动 → 自动更新文档**：文件增删/移动后的路径、新增 `@export` 参数、节点改名、措辞修正、补全引用关系。改对应 `docs/<模块>.md` 的小节与本文件的目录树/路由表/摘要行，**不顺手改代码**。
+- **小改动快速通道**：已授权的单场景/单资源视觉改动，只更新本文件的摘要/目录树/路由表与对应 `docs/<模块>.md` 的“当前实现”；其他文档的阶段状态文案留到阶段切换时批量同步。范围与例外见 [project_rules.md](project_rules.md) 第 8 节。
 - **大风险改动 → 先确认再写文档**：模块拆分/合并/改名、新增或删除功能子目录、新增 Autoload、改变跨模块依赖方向、改动“参数 vs `.tres`”归属结论、牵涉玩法/视觉/手感数值的改动。
 - **同步按窄读**：用 `grep` 定位旧状态短语，只读命中行附近并局部修改；不为同步整读模块文档或跨模块通读。
-- **现状只维护一处**：已实现清单只在本文件第 1 节维护；其他文档用链接引用，不复述。新增/删除实现时只改本节 + 模块文档的“当前实现”。
+- **现状分两层维护**：本文件第 1 节只维护全局事实与每个模块一句话摘要 + 链接；**各模块的已实现明细只在 `docs/<模块>.md` 的“当前实现”小节（第 0 节）维护**。新增/删除实现时同步模块文档“当前实现”与本文件第 1 节摘要行，不把明细抄回索引；其他文档不复述。
 - **长条目拆短行**：状态与接口条目按实体/参数拆分，避免单行数百字；便于 `grep` 与局部 `edit`。
 - **不记录可调参数的具体数值**：只写名字、作用与所在节点，不写默认值或调参值；结构性常量（碰撞层、视口基准尺寸、数据格式等）可以保留。
 - 文档按模块拆分，较长文档开头有小节目录；新增文档要能让 `grep` 直接定位小节。
@@ -291,10 +164,10 @@ E:\Godot\MegaStrike\
 
 ## 8. 跨模块注意事项
 
-- **默认不写代码**：`meta` 目前只有文档；`run` 已有数据部分，`core`、`flow`、`match` 已有部分实现（见第 1 节）。新增任何实现需用户当轮明确授权，不要因为“先搭个空场景”就创建目录、Autoload 或输入映射。
+- **默认不写代码**：`meta` 目前只有文档；`run` 已有数据部分，`core`、`flow`、`match` 已有部分实现（摘要见第 1 节）。新增任何实现需用户当轮明确授权，不要因为“先搭个空场景”就创建目录、Autoload 或输入映射。
 - **草案不是实施依据**：`docs/game_framework.md` 与 `run/meta/match` 都是草案；实施时机制有变，以 [docs/design_decisions.md](docs/design_decisions.md) 的正式决策为准。正式版未覆盖的机制仍是未决项。
 - **方向已确认，细则未定**：肉鸽弹球足球、教练兼守门员、养成循环已确认；视角、操控范围、比赛形式、Run 终止条件等仍是待定项，先读 [docs/game_framework.md](docs/game_framework.md) 第 16 节。
-- **不要让设计文档变成现状**：`docs/meta.md` 标注为设计态；`run.md`、`match.md` 中已实现的小节以“已实现”标注，其余仍是设计态。现状判断只以本文件第 1 节为准。
+- **不要让设计文档变成现状**：`docs/meta.md` 标注为设计态；`run.md`、`match.md` 中已实现的小节以“已实现”标注，其余仍是设计态。现状摘要以本文件第 1 节为准，已实现明细以对应 `docs/<模块>.md` 的“当前实现”小节为准；两者冲突时停下核对。
 - **数据归属**：Run 级数据（金币/阵容/战术/战绩）归 `run`；比赛瞬时数据归 `match`；Hub 本地 UI 状态归 `meta`。任何实现都必须保持这个边界。
 - **比赛结算只一次**：奖励、战绩、场次只能由 `run` 的结算接口写入一次；UI 不重复结算。
 - **无 Autoload/事件总线/存档**：目前没有；是否需要、何时加，要在实现前确认并登记。

@@ -150,8 +150,8 @@ const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
 ## 临时技能效果（飞弹、屏障等）的分组；开球重置时统一清理。
 const SKILL_EFFECT_GROUP: StringName = &"skill_effects"
 
-## 球门中心相对球场内侧边缘的外移距离：一格外墙 + 半个球门宽度。
-const GOAL_OUTSET := MapPreset.CELL_SIZE + 16.0
+## 球门中心相对场地内侧边缘的外移距离：半个球门宽度；球门本体直接占据外围墙环的开口格。
+const GOAL_OUTSET := MapPreset.CELL_SIZE * 0.5
 ## 我方门将/前锋槽位相对场地半宽、半高的比例；敌方左右镜像。
 const KEEPER_SPAWN_X_FRACTION := 0.8
 const FORWARD_SPAWN_X_FRACTION := 4.0 / 15.0
@@ -399,6 +399,8 @@ func _build_world_view() -> WorldView:
 	view.field_bounds = field_bounds
 	view.left_goal_position = left_goal.global_position
 	view.right_goal_position = right_goal.global_position
+	view.goal_center_y = right_goal.global_position.y
+	view.goal_half_height = left_goal.get_half_length()
 	view.prediction_horizon = maxf(ai_prediction_horizon, 0.0)
 	view.prediction_step = maxf(ai_prediction_step, 0.001)
 	view.elapsed_time = _ai_clock
@@ -417,11 +419,22 @@ func _build_world_view() -> WorldView:
 		snapshot.attack_radius = unit.get_attack_radius()
 		snapshot.strike_ready = unit.get_strike_cooldown_left() <= 0.0
 		snapshot.ball_in_range = unit.has_ball_in_attack_range()
+		snapshot.health = unit.get_health()
+		snapshot.max_health = unit.max_health
+		snapshot.stunned = unit.is_stunned()
+		snapshot.imbalanced = unit.is_imbalanced()
 		snapshot.action_locked = unit.is_action_locked()
+		snapshot.skill_use_blocked = unit.is_skill_use_locked()
 		snapshot.invulnerable = unit.is_invulnerable()
 		snapshot.rocket_charge_active = unit.is_rocket_charge_active()
 		snapshot.rocket_charging = unit.is_rocket_charging()
 		snapshot.rocket_charge_direction = unit.get_rocket_charge_direction()
+		snapshot.rocket_charge_carrying = unit.is_rocket_charge_carrying()
+		snapshot.rocket_charge_capture_start = unit.get_rocket_charge_capture_start_position()
+		snapshot.rocket_charge_capture_distance = unit.get_rocket_charge_capture_remaining_distance()
+		var rocket_capture_rect := unit.get_rocket_charge_capture_rect()
+		snapshot.rocket_charge_capture_half_width = rocket_capture_rect.size.y * 0.5
+		snapshot.rocket_charge_capture_length = rocket_capture_rect.size.x
 		snapshot.active_turret_count = unit.get_active_turret_count()
 		for slot in range(unit.get_skill_slot_count()):
 			var skill := unit.get_skill(slot)
@@ -794,9 +807,20 @@ func _clear_legacy_walls() -> void:
 func _apply_map_geometry() -> void:
 	var half_width := field_bounds.size.x * 0.5
 	var half_height := field_bounds.size.y * 0.5
+	var goal_length_cells := MapPreset.GOAL_OPENING_CELLS
+	var goal_health := MapPreset.GOAL_DEFAULT_HEALTH
+	var goal_center_offset := 0.0
+	if _active_map != null:
+		goal_length_cells = _active_map.get_goal_length_cells()
+		goal_health = _active_map.get_goal_health()
+		goal_center_offset = _active_map.get_goal_center_offset()
 
-	left_goal.position = Vector2(field_bounds.position.x - GOAL_OUTSET, 0.0)
-	right_goal.position = Vector2(field_bounds.end.x + GOAL_OUTSET, 0.0)
+	var goal_y := field_bounds.position.y + half_height + goal_center_offset
+	left_goal.position = Vector2(field_bounds.position.x - GOAL_OUTSET, goal_y)
+	right_goal.position = Vector2(field_bounds.end.x + GOAL_OUTSET, goal_y)
+	var goal_length_px := float(goal_length_cells) * MapPreset.CELL_SIZE
+	left_goal.configure(goal_health, goal_length_px)
+	right_goal.configure(goal_health, goal_length_px)
 
 	_rebuild_ball_spawn_positions()
 	_choose_ball_spawn()
@@ -1073,6 +1097,7 @@ func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
 	unit.terrain_map = _terrain_map
 	add_child(unit)
 	unit.struck.connect(_on_unit_struck)
+	unit.rocket_charge_wall_hit.connect(_on_rocket_charge_wall_hit)
 	_units.append(unit)
 	if is_own:
 		_own_units.append(unit)
@@ -1201,20 +1226,27 @@ func _on_goal_depleted(goal: Goal) -> void:
 
 ## 球击中球门：立即给最后攻击球的我方单位 +10 经验（D-070）。
 ## 同步连接，保证终局进球在比赛结束前也能结算这次命中。
-func _on_goal_hit_experience() -> void:
-	if _is_finished:
+func _on_goal_hit_experience(by_ball: bool) -> void:
+	if _is_finished or not by_ball:
 		return
 	_award_unit_experience(_ball_last_attacker, 10)
 
 
-## 球门每次被球击中（包括未击破的命中）：播放镜头震动。
-func _on_goal_hit() -> void:
+## 球门每次被球或火箭冲撞带人击中（包括未击破的命中）：播放镜头震动。
+func _on_goal_hit(_by_ball: bool) -> void:
 	if _is_finished:
 		return
-	_play_goal_hit_shake()
+	_play_camera_shake()
 
 
-func _play_goal_hit_shake() -> void:
+## 火箭冲撞顶着目标撞墙或自己撞墙时播放镜头震动；带不带目标都会触发。
+func _on_rocket_charge_wall_hit(_striker: Unit, _carried_target: bool) -> void:
+	if _is_finished:
+		return
+	_play_camera_shake()
+
+
+func _play_camera_shake() -> void:
 	if _shake_tween != null and _shake_tween.is_valid():
 		_shake_tween.kill()
 
@@ -1271,6 +1303,8 @@ func _finish_goal_reaction() -> void:
 		_is_slow_motion = false
 
 	_freeze_entities()
+	# 开球重置时球会被移回重生点，旧位置的拖尾不应继续保留。
+	ball.clear_trail()
 	# 角色回位开始时立即重置生命、失衡与恢复状态，不再等到开球倒计时结束。
 	for unit in _units:
 		unit.reset_health()
@@ -1346,6 +1380,7 @@ func _finish_kickoff() -> void:
 
 	ball.global_position = ball_spawn.global_position
 	ball.velocity = Vector2.ZERO
+	ball.clear_trail()
 	ball.set_physics_process(true)
 
 	for unit in _units:

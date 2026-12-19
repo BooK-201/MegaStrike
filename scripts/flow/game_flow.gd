@@ -148,7 +148,7 @@ func _on_main_menu_advanced() -> void:
 	_show_character_select()
 
 
-## 选角确认：按种子创建 Run，生成玩家本人与两名随机队友，再进入比赛准备。
+## 选角确认：按种子创建 Run，生成玩家本人与四名随机队友，再进入比赛准备。
 func _on_character_select_confirmed(character_id: StringName, seed_text: String) -> void:
 	var run := RunState.new()
 	if not run.start_new_run(_resolve_seed(seed_text), character_id, CHARACTER_TABLE):

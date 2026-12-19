@@ -5,7 +5,7 @@ extends Control
 
 signal confirmed(player_character_id: StringName, seed_text: String)
 
-## 角色模板表与技能表；全部角色可选，技能名按技能表解析。
+## 角色模板表与技能表；全部角色可选，技能名与词条按技能表解析。
 const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
 const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
 ## 进入界面时默认选中的角色。
@@ -21,7 +21,7 @@ func _ready() -> void:
 	confirm_button.pressed.connect(_on_confirm_pressed)
 
 
-## 用角色模板表填列表；每个条目显示角色名与两个技能名，全部角色可选。
+## 用角色模板表填列表；每个条目显示角色名与两个技能的“技能名（词条）”，全部角色可选。
 func _fill_character_list() -> void:
 	for character in CHARACTER_TABLE.characters:
 		if character == null:
@@ -38,12 +38,12 @@ func _fill_character_list() -> void:
 			character_list.select(index)
 
 
-## 技能 id 转显示名；缺失时显示短横线或原 id。
+## 技能 id 转显示文本（技能名附词条）；缺失时显示短横线或原 id。
 func _skill_name(skill_id: StringName) -> String:
 	if skill_id == &"":
 		return "—"
 	var skill := SKILL_TABLE.get_by_id(skill_id)
-	return skill.name if skill != null else String(skill_id)
+	return skill.get_display_text() if skill != null else String(skill_id)
 
 
 func _on_confirm_pressed() -> void:

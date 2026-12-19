@@ -25,7 +25,7 @@ var skill_direction := Vector2.ZERO
 ## 本次技能意图是否为“松开蓄力技能”；true 时由 Pitch 调用 Unit.release_skill_hold()。
 var skill_release := false
 
-## 本帧是否主动停止火箭冲锋；true 时由 Pitch 调用 Unit.request_stop_rocket_charge()。
+## 本帧是否主动停止火箭冲撞；true 时由 Pitch 调用 Unit.request_stop_rocket_charge()。
 var stop_charge := false
 
 

@@ -5,9 +5,9 @@ extends Skill
 
 @export_group("跳跃")
 ## 跳跃位移速度，单位：像素/秒。
-@export var jump_speed: float = 400.0
+@export var jump_speed: float = 200.0
 ## 跳跃位移持续时间，单位：秒。
-@export var jump_duration: float = 0.325
+@export var jump_duration: float = 0.625
 
 
 ## 开始跳跃并立即开始冷却。

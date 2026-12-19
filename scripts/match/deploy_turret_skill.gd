@@ -18,17 +18,19 @@ const TURRET_SCENE: PackedScene = preload("res://scenes/match/skill_turret.tscn"
 ## 同时存在的炮台上限；小于等于 0 表示不限制。
 @export var max_active_turrets: int = 1
 ## 炮台最大生命值。
-@export var turret_max_health: float = 80.0
+@export var turret_max_health: float = 200.0
 ## 炮台每秒自然损失的生命值。
-@export var turret_health_decay_per_second: float = 4.0
+@export var turret_health_decay_per_second: float = 40.0
+## 炮台部署后的启动时间，单位：秒；期间不索敌、不转向也不射击。
+@export var turret_startup_time: float = 1.0
 ## 炮台射击间隔，单位：秒。
-@export var turret_fire_interval: float = 0.9
+@export var turret_fire_interval: float = 0.25
 ## 炮台索敌与射击范围，单位：像素。
 @export var turret_fire_range: float = 260.0
 ## 炮台射弹速度，单位：像素/秒。
 @export var turret_projectile_speed: float = 170.0
 ## 炮台射弹最大飞行距离，单位：像素。
-@export var turret_projectile_max_distance: float = 300.0
+@export var turret_projectile_max_distance: float = 150.0
 ## 炮台射弹命中角色造成的伤害（非重攻击，不击退）。
 @export var turret_projectile_damage: float = 6.0
 ## 炮台射弹命中球时赋予球的速度。
@@ -62,6 +64,7 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	turret.team = unit.team
 	turret.max_health = maxf(turret_max_health, 1.0)
 	turret.health_decay_per_second = maxf(turret_health_decay_per_second, 0.0)
+	turret.startup_time = maxf(turret_startup_time, 0.0)
 	turret.fire_interval = maxf(turret_fire_interval, 0.01)
 	turret.fire_range = maxf(turret_fire_range, 0.0)
 	turret.projectile_speed = maxf(turret_projectile_speed, 0.0)

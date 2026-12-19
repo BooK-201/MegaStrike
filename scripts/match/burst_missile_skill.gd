@@ -12,7 +12,7 @@ const MISSILE_SCENE: PackedScene = preload("res://scenes/match/skill_burst_missi
 ## 最大飞行距离，单位：像素；到达后消失。
 @export var max_distance: float = 520.0
 ## 命中点爆炸半径，单位：像素。
-@export var explosion_radius: float = 54.0
+@export var explosion_radius: float = 44.0
 ## 爆炸命中角色时造成的伤害。
 @export var damage: float = 14.0
 ## 爆炸重攻击的击退速度，单位：像素/秒。

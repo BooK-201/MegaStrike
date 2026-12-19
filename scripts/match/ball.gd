@@ -18,17 +18,39 @@ signal attacked(attacker: Node)
 ## 撞到弹力墙并完成反射后，在球速上增加的固定速度，单位：像素/秒。
 @export var bounce_wall_speed_bonus: float = 80.0
 
+## 是否显示运动拖尾。
+@export var trail_enabled: bool = true
+
+## 拖尾保留时长，单位：秒。
+@export var trail_duration: float = 0.18
+
+## 拖尾颜色；Alpha 为靠近球一端的最大不透明度。
+@export var trail_color: Color = Color(1, 1, 1, 0.6)
+
+## 拖尾靠近球一端的宽度相对球直径的比例。
+@export var trail_width_scale: float = 0.85
+
 ## 当前重生点；由 BallSpawn 在生成球后绑定。
 var spawn_point: Node2D
+
+## 拖尾采样点的世界坐标与已存在时长；按时间从新到旧渐细、渐淡。
+var _trail_positions: Array[Vector2] = []
+var _trail_ages: Array[float] = []
 
 @onready var body_shape: CollisionShape2D = $CollisionShape2D
 
 
 func _physics_process(delta: float) -> void:
+	if trail_enabled:
+		_age_trail(delta)
+	elif not _trail_positions.is_empty():
+		clear_trail()
 	_slow_down(delta)
 	if velocity.is_zero_approx():
 		return
 	_move_and_bounce(delta)
+	if trail_enabled:
+		_record_trail_point()
 
 
 ## 按固定减速度降低速度，速度降到 0 时停住。
@@ -79,6 +101,80 @@ func _apply_bounce_wall_bonus() -> void:
 	velocity = velocity.normalized() * (speed + maxf(bounce_wall_speed_bonus, 0.0))
 
 
+## 推进拖尾采样点的存在时长；超时的采样点被移除，球停下后尾迹自然淡出。
+func _age_trail(delta: float) -> void:
+	var changed := false
+	for index in range(_trail_ages.size() - 1, -1, -1):
+		_trail_ages[index] += delta
+		if _trail_ages[index] >= trail_duration:
+			_trail_ages.remove_at(index)
+			_trail_positions.remove_at(index)
+			changed = true
+	if changed or not _trail_positions.is_empty():
+		queue_redraw()
+
+
+## 记录球移动后的位置；位置几乎不变时不重复追加采样点。
+func _record_trail_point() -> void:
+	if trail_duration <= 0.0:
+		return
+	if not _trail_positions.is_empty() and _trail_positions[_trail_positions.size() - 1].distance_squared_to(global_position) < 0.01:
+		return
+	_trail_positions.append(global_position)
+	_trail_ages.append(0.0)
+	queue_redraw()
+
+
+## 清空拖尾并请求重绘；由回重生点、开球重置等位置跳转调用。
+func clear_trail() -> void:
+	if _trail_positions.is_empty():
+		return
+	_trail_positions.clear()
+	_trail_ages.clear()
+	queue_redraw()
+
+
+## 在球本体图案下方绘制分段渐细、渐淡的拖尾；逐段取方向，碰墙折返时不会扭结。
+func _draw() -> void:
+	if not trail_enabled or trail_duration <= 0.0 or trail_color.a <= 0.0:
+		return
+	var count := _trail_positions.size()
+	var max_width := get_radius() * 2.0 * maxf(trail_width_scale, 0.0)
+	if count < 2 or max_width <= 0.0:
+		return
+
+	var local_points := PackedVector2Array()
+	var factors: Array[float] = []
+	for index in range(count):
+		local_points.append(to_local(_trail_positions[index]))
+		factors.append(clampf(1.0 - _trail_ages[index] / trail_duration, 0.0, 1.0))
+
+	for index in range(count - 1):
+		var start := local_points[index]
+		var end := local_points[index + 1]
+		var tangent := end - start
+		if tangent.is_zero_approx():
+			continue
+		tangent = tangent.normalized()
+		var normal := Vector2(-tangent.y, tangent.x)
+		var start_fade := factors[index]
+		var end_fade := factors[index + 1]
+		var start_half_width := max_width * 0.5 * lerpf(0.12, 1.0, start_fade)
+		var end_half_width := max_width * 0.5 * lerpf(0.12, 1.0, end_fade)
+		var start_left := start + normal * start_half_width
+		var start_right := start - normal * start_half_width
+		var end_left := end + normal * end_half_width
+		var end_right := end - normal * end_half_width
+		var start_color := Color(trail_color.r, trail_color.g, trail_color.b, trail_color.a * pow(start_fade, 1.6))
+		var end_color := Color(trail_color.r, trail_color.g, trail_color.b, trail_color.a * pow(end_fade, 1.6))
+		# draw_primitive 每次最多接受 4 个点，所以每段用 4 点四边形单独绘制。
+		draw_primitive(
+			PackedVector2Array([start_left, start_right, end_right, end_left]),
+			PackedColorArray([start_color, start_color, end_color, end_color]),
+			PackedVector2Array()
+		)
+
+
 ## 重定向球：速度设为 speed，方向设为 direction。
 ## speed <= 0 或 direction 为零向量时停球。
 ## 传入 attacker 时发出 attacked 信号，供球场结算攻击命中球的经验（D-070）。
@@ -106,5 +202,6 @@ func set_spawn_point(point: Node2D) -> void:
 ## 回到重生点并清空速度；未配置重生点时只清空速度。
 func respawn() -> void:
 	velocity = Vector2.ZERO
+	clear_trail()
 	if is_instance_valid(spawn_point):
 		global_position = spawn_point.global_position

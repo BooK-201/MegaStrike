@@ -11,9 +11,9 @@ extends Skill
 ## 矩形从角色中心向前延伸的长度，单位：像素。
 @export var reach: float = 72.0
 ## 矩形垂直于攻击方向的宽度，单位：像素。
-@export var width: float = 56.0
+@export var width: float = 46.0
 ## 每个目标受到的伤害。
-@export var damage: float = 20.0
+@export var damage: float = 30.0
 ## 重攻击的击退速度，单位：像素/秒。
 @export var knockback_speed: float = 300.0
 ## 重攻击的击退持续时间，单位：秒。
@@ -42,12 +42,9 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	return true
 
 
-## 在施放位置生成与判定矩形一致的半透明范围覆盖，并绑定本次行动锁以便打断时同步消失。
+## 在施放者身上生成与判定矩形一致的半透明范围覆盖；作为子节点随角色移动，
+## 并绑定本次行动锁以便打断时同步消失。
 func _spawn_range_visual(unit: Unit, slot: int, token: int, attack_direction: Vector2) -> void:
-	var field := unit.get_parent()
-	if field == null:
-		return
-
 	var visual := HeavyPunchVisual.new()
 	visual.owner_unit = unit
 	visual.source_slot = slot
@@ -57,8 +54,8 @@ func _spawn_range_visual(unit: Unit, slot: int, token: int, attack_direction: Ve
 	visual.punch_width = maxf(width, 0.0)
 	visual.windup_time = maxf(windup_time, 0.0)
 	visual.impact_duration = maxf(hit_visual_duration, 0.0)
-	field.add_child(visual)
-	visual.global_position = unit.global_position
+	unit.add_child(visual)
+	visual.position = Vector2.ZERO
 	visual.rotation = attack_direction.angle()
 
 

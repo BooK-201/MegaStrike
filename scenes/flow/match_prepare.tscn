@@ -1,7 +1,21 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/flow/match_prepare.gd" id="1_screen"]
 [ext_resource type="Script" path="res://scripts/flow/map_preview.gd" id="2_map_preview"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_exp_bg"]
+bg_color = Color(0.08, 0.1, 0.14, 0.9)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_exp_fill"]
+bg_color = Color(0.2, 0.7, 1, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
 
 [node name="MatchPrepare" type="Control"]
 layout_mode = 3
@@ -47,11 +61,6 @@ horizontal_alignment = 1
 layout_mode = 2
 theme_override_constants/separation = 32
 alignment = 1
-
-[node name="SeedLabel" type="Label" parent="Margin/Root/InfoRow"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "随机种子：—"
 
 [node name="MapLabel" type="Label" parent="Margin/Root/InfoRow"]
 unique_name_in_owner = true
@@ -99,13 +108,6 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 6
 
-[node name="HintLabel" type="Label" parent="Margin/Root/Columns/LeftPanel/LeftMargin/LeftContent"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.68, 0.76, 1)
-theme_override_font_sizes/font_size = 12
-text = "点击队员查看详情；点击地图上的我方重生点选择位置。"
-autowrap_mode = 3
-
 [node name="CenterPanel" type="PanelContainer" parent="Margin/Root/Columns"]
 layout_mode = 2
 size_flags_horizontal = 3
@@ -125,7 +127,7 @@ theme_override_constants/separation = 10
 [node name="MapTitle" type="Label" parent="Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
-text = "地图略缩图（点击重生点）"
+text = "地图略缩图（拖动队友到前锋位）"
 
 [node name="MapPreview" type="Control" parent="Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent"]
 unique_name_in_owner = true
@@ -140,7 +142,7 @@ script = ExtResource("2_map_preview")
 layout_mode = 2
 theme_override_colors/font_color = Color(0.62, 0.68, 0.76, 1)
 theme_override_font_sizes/font_size = 12
-text = "黑：墙　灰：屏障　粉：弹力墙　白点：球　蓝/红：我方/敌方重生点　黄框：球门　黄圈：已选位置"
+text = "黑：墙　灰：屏障　粉：弹力墙　白点：球　蓝/红：我方/敌方重生点　黄框：球门　绿圈：可放置位置"
 horizontal_alignment = 1
 autowrap_mode = 3
 
@@ -181,13 +183,38 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 24
 text = "未选择队员"
 
-[node name="DetailLevel" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent/NameRow"]
+[node name="ExperienceRow" type="HBoxContainer" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DetailLevel" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent/ExperienceRow"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 4
 theme_override_colors/font_color = Color(0.75, 0.85, 1, 1)
 theme_override_font_sizes/font_size = 14
-horizontal_alignment = 2
+text = "Lv.1"
+
+[node name="ExperienceBar" type="ProgressBar" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent/ExperienceRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 12)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_styles/background = SubResource("StyleBoxFlat_exp_bg")
+theme_override_styles/fill = SubResource("StyleBoxFlat_exp_fill")
+max_value = 100.0
+show_percentage = false
+
+[node name="ExperienceValue" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent/ExperienceRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.75, 0.85, 1, 1)
+theme_override_font_sizes/font_size = 12
+text = "0/100"
 
 [node name="DetailStats" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
 unique_name_in_owner = true
@@ -203,22 +230,9 @@ autowrap_mode = 3
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.95, 0.85, 0.45, 1)
-text = "上场位置：未选择"
+text = "上场位置：未选择队员"
 clip_text = true
 text_overrun_behavior = 3
-
-[node name="AssignButton" type="Button" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
-unique_name_in_owner = true
-layout_mode = 2
-disabled = true
-text = "上场"
-
-[node name="AssignHint" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.68, 0.76, 1)
-theme_override_font_sizes/font_size = 12
-text = "点击地图上的我方重生点选择位置，再点“上场”把预览中的我方队员放到该位置。"
-autowrap_mode = 3
 
 [node name="BottomBar" type="HBoxContainer" parent="Margin/Root"]
 layout_mode = 2

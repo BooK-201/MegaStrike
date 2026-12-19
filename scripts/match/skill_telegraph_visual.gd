@@ -1,18 +1,26 @@
 class_name SkillTelegraphVisual
 extends Node2D
 
-## 带前摇的范围技能占位视觉：支持扇形与指定方向上的圆形。
+## 带前摇的范围技能占位视觉：支持扇形、指定方向上的圆形与摆锤击的圆形加连接长条。
+## 作为施放者的子节点，前摇与命中高亮始终跟随施放者当前位置。
 ## 前摇期间显示较淡覆盖层与攻击范围，命中生效时短暂变亮，然后消失。
+## 我方使用蓝色、敌方使用红色，敌方的不透明度略高。
 ## 行动锁被打断、重新开球或调试切换时由自身检查或球场效果清理移除。
 
 ## 临时技能效果分组；重新开球时由球场统一清理。
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
 
-enum Shape { FAN, CIRCLE }
+enum Shape { FAN, CIRCLE, FLAIL }
 
-const WINDUP_ALPHA := 0.22
-const IMPACT_ALPHA := 0.46
-const OUTLINE_ALPHA := 0.85
+## 我方与敌方的范围配色；敌方填充和描边的不透明度都略高。
+const OWN_RANGE_COLOR := Color(0.2, 0.65, 1.0, 1.0)
+const ENEMY_RANGE_COLOR := Color(1.0, 0.3, 0.3, 1.0)
+const OWN_WINDUP_ALPHA := 0.11
+const ENEMY_WINDUP_ALPHA := 0.15
+const OWN_IMPACT_ALPHA := 0.22
+const ENEMY_IMPACT_ALPHA := 0.26
+const OWN_OUTLINE_ALPHA := 0.425
+const ENEMY_OUTLINE_ALPHA := 0.475
 const LINE_WIDTH := 1.5
 
 ## 施放者与来源栏位；供调试切换技能和球场清理使用。
@@ -28,35 +36,66 @@ var arc_radians := 0.0
 ## 圆形中心的前向偏移与半径；只用于 CIRCLE。
 var offset_distance := 0.0
 var radius := 0.0
+## 摆锤击连接角色与圆形的长条宽度；只用于 FLAIL。
+var strip_width := 0.0
 var windup_time := 0.0
 var impact_duration := 0.0
-var color := Color(1.0, 0.55, 0.2, 1.0)
+var color := OWN_RANGE_COLOR
 
 var _elapsed := 0.0
 var _impact_started := false
+var _impact_elapsed := 0.0
 var _dismissed := false
 
 
 func _ready() -> void:
-	z_index = 1
+	z_index = -1
+	if owner_unit != null and is_instance_valid(owner_unit):
+		color = SkillTelegraphVisual.get_team_range_color(owner_unit.team)
 	add_to_group(EFFECT_GROUP_NAME)
 	queue_redraw()
+
+
+## 指定队伍的范围基础色；我方蓝色，敌方红色。
+static func get_team_range_color(team: int) -> Color:
+	return ENEMY_RANGE_COLOR if team == Unit.TEAM_ENEMY else OWN_RANGE_COLOR
+
+
+## 前摇阶段填充的不透明度；敌方略高于我方。
+static func get_windup_fill_alpha(team: int) -> float:
+	return ENEMY_WINDUP_ALPHA if team == Unit.TEAM_ENEMY else OWN_WINDUP_ALPHA
+
+
+## 命中生效阶段填充的不透明度；敌方略高于我方。
+static func get_impact_fill_alpha(team: int) -> float:
+	return ENEMY_IMPACT_ALPHA if team == Unit.TEAM_ENEMY else OWN_IMPACT_ALPHA
+
+
+## 范围描边的不透明度；敌方略高于我方。
+static func get_outline_alpha(team: int) -> float:
+	return ENEMY_OUTLINE_ALPHA if team == Unit.TEAM_ENEMY else OWN_OUTLINE_ALPHA
 
 
 func _physics_process(delta: float) -> void:
 	if _dismissed:
 		return
 
+	if _impact_started:
+		_impact_elapsed += delta
+		if _impact_elapsed >= maxf(impact_duration, 0.0):
+			dismiss()
+		return
+
 	_elapsed += delta
 	if _elapsed < windup_time:
 		if not _has_valid_action():
 			dismiss()
-			return
-	elif not _impact_started:
-		_impact_started = true
-		queue_redraw()
+		return
 
-	if _elapsed >= windup_time + maxf(impact_duration, 0.0):
+	_impact_started = true
+	_impact_elapsed = 0.0
+	queue_redraw()
+	if maxf(impact_duration, 0.0) <= 0.0:
 		dismiss()
 
 
@@ -78,14 +117,28 @@ func dismiss() -> void:
 
 
 func _draw() -> void:
-	var alpha := IMPACT_ALPHA if _impact_started else WINDUP_ALPHA
+	var team := Unit.TEAM_OWN
+	if owner_unit != null and is_instance_valid(owner_unit):
+		team = owner_unit.team
+	color = SkillTelegraphVisual.get_team_range_color(team)
+	var alpha := (
+		SkillTelegraphVisual.get_impact_fill_alpha(team)
+		if _impact_started
+		else SkillTelegraphVisual.get_windup_fill_alpha(team)
+	)
 	var fill := color
 	fill.a = alpha
 	var outline := color
-	outline.a = OUTLINE_ALPHA
+	outline.a = SkillTelegraphVisual.get_outline_alpha(team)
 
-	if shape == Shape.CIRCLE:
+	if shape == Shape.CIRCLE or shape == Shape.FLAIL:
 		var center := Vector2(maxf(offset_distance, 0.0), 0.0)
+		if shape == Shape.FLAIL:
+			var strip_width_resolved := maxf(strip_width, 0.0)
+			if strip_width_resolved > 0.0:
+				var strip_rect := Rect2(0.0, -strip_width_resolved * 0.5, maxf(offset_distance, 0.0), strip_width_resolved)
+				draw_rect(strip_rect, fill)
+				draw_rect(strip_rect, outline, false, LINE_WIDTH, true)
 		draw_circle(center, maxf(radius, 0.0), fill)
 		draw_arc(center, maxf(radius, 0.0), 0.0, TAU, 36, outline, LINE_WIDTH, true)
 		draw_line(center, center + Vector2(maxf(radius, 0.0) * 0.9, 0.0), outline, LINE_WIDTH + 0.5, true)

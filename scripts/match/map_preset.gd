@@ -6,8 +6,10 @@ extends Resource
 
 ## 场地格子的像素边长。
 const CELL_SIZE := 32.0
-## 球门开口占用的格子数（左右墙中央开口高度）。
+## 球门开口与球门本体沿纵向的默认长度（格数）；每张地图用 goal_length_cells 覆盖。
 const GOAL_OPENING_CELLS := 5
+## 球门默认最大生命值；每张地图用 goal_health 覆盖。
+const GOAL_DEFAULT_HEALTH := 3
 
 ## 斜面墙朝向：按墙在格内占据的角区分；三角形直角位于对应角落。
 enum SlopeOrientation { TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
@@ -36,6 +38,15 @@ const ROUND_WALL_SEGMENTS := 16
 
 ## 场地内部高度（格数）；当前球门开口按中央居中计算，预设应使用奇数高度。
 @export var height_cells: int = 9
+
+## 球门开口与球门本体的纵向长度（格数）；球门宽度固定为 1 格，不能超过场地高度。
+@export_range(1, 40, 1) var goal_length_cells: int = GOAL_OPENING_CELLS
+
+## 球门中心相对场地中心的纵向偏移（格数）；正值向下、负值向上，必须让整段开口留在场地高度内。
+@export_range(-40, 40, 1) var goal_offset_cells: int = 0
+
+## 球门最大生命值；每次开球两个球门都恢复到该值。
+@export_range(1, 99, 1) var goal_health: int = GOAL_DEFAULT_HEALTH
 
 ## 内部墙格：同时阻挡球员与球。
 @export var wall_cells: Array[Vector2i] = []
@@ -189,9 +200,103 @@ func get_barrier_round_wall_cells(orientation: int) -> Array[Vector2i]:
 	return empty
 
 
+## 本地图实际使用的球门长度（格数），受场地高度限制。
+func get_goal_length_cells() -> int:
+	return clampi(goal_length_cells, 1, maxi(height_cells, 1))
+
+
+## 本地图球门开口的起始行（从 0 开始）；先按高度居中，再叠加上下偏移并限制在场地内。
+func get_goal_opening_start() -> int:
+	return goal_opening_start(height_cells, goal_length_cells, goal_offset_cells)
+
+
+## 当前球门长度与高度下允许的偏移范围（格数，含边界）。
+func get_goal_offset_bounds() -> Vector2i:
+	var height := maxi(height_cells, 1)
+	var length := get_goal_length_cells()
+	var centered_start := (height - length) / 2
+	return Vector2i(-centered_start, height - length - centered_start)
+
+
+## 球门中心相对场地中心的纵向像素偏移；正值向下。
+func get_goal_center_offset() -> float:
+	var height := maxi(height_cells, 1)
+	var centered_cell := float(get_goal_opening_start()) + float(get_goal_length_cells()) * 0.5
+	return (centered_cell - float(height) * 0.5) * CELL_SIZE
+
+
+## 本地图实际使用的球门最大生命值。
+func get_goal_health() -> int:
+	return clampi(goal_health, 1, 99)
+
+
+## 把球门参数修正到当前高度的合法范围；返回是否做了修正。
+func clamp_goal_settings() -> bool:
+	var original_length := goal_length_cells
+	var original_offset := goal_offset_cells
+	var original_health := goal_health
+	goal_length_cells = clampi(goal_length_cells, 1, maxi(height_cells, 1))
+	var bounds := get_goal_offset_bounds()
+	goal_offset_cells = clampi(goal_offset_cells, bounds.x, bounds.y)
+	goal_health = clampi(goal_health, 1, 99)
+	return (
+		goal_length_cells != original_length
+		or goal_offset_cells != original_offset
+		or goal_health != original_health
+	)
+
+
+## 本预设的外围墙环格；左右墙的球门开口按本预设的球门长度与上下偏移生成。
+func get_perimeter_wall_cells() -> Array[Vector2i]:
+	return perimeter_wall_cells(
+		Vector2i(maxi(width_cells, 1), maxi(height_cells, 1)),
+		goal_length_cells,
+		goal_offset_cells
+	)
+
+
 ## 格子绕地图中心旋转 180° 后的对应格（中心对称镜像）。
 static func mirror_cell(cell: Vector2i, grid_size: Vector2i) -> Vector2i:
 	return Vector2i(grid_size.x - 1 - cell.x, grid_size.y - 1 - cell.y)
+
+
+## 球门开口/本体的纵向长度（格数），限制在场地高度内。
+static func goal_opening_length(height_cells: int, length_cells: int = GOAL_OPENING_CELLS) -> int:
+	return clampi(length_cells, 1, maxi(height_cells, 1))
+
+
+## 球门开口起始行：先按场地高度居中，再叠加偏移（正向下），并限制整段开口留在场地内。
+static func goal_opening_start(
+	height_cells: int,
+	length_cells: int = GOAL_OPENING_CELLS,
+	offset_cells: int = 0
+) -> int:
+	var height := maxi(height_cells, 1)
+	var length := goal_opening_length(height, length_cells)
+	var centered_start := (height - length) / 2
+	return clampi(centered_start + offset_cells, 0, height - length)
+
+
+## 外围墙环格：四周各一格，左右墙按球门长度与上下偏移留出球门开口；坐标以内部网格为基准向外多出一圈。
+static func perimeter_wall_cells(
+	grid_size: Vector2i,
+	goal_length: int = GOAL_OPENING_CELLS,
+	goal_offset: int = 0
+) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	var size := Vector2i(maxi(grid_size.x, 1), maxi(grid_size.y, 1))
+	var opening_start := goal_opening_start(size.y, goal_length, goal_offset)
+	var opening_end := opening_start + goal_opening_length(size.y, goal_length)
+
+	for x in range(-1, size.x + 1):
+		cells.append(Vector2i(x, -1))
+		cells.append(Vector2i(x, size.y))
+	for y in range(0, size.y):
+		if y >= opening_start and y < opening_end:
+			continue
+		cells.append(Vector2i(-1, y))
+		cells.append(Vector2i(size.x, y))
+	return cells
 
 
 ## 斜面经中心对称镜像后的朝向。

@@ -136,7 +136,6 @@ name = "布丽吉塔"
 tag = &"guardian"
 move_speed = 92
 attack_power = 44
-body_scale = 1.0
 skill_ids = Array[StringName]([&"flail_smash", &"shield_bash"])
 
 [resource]

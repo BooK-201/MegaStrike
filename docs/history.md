@@ -619,6 +619,132 @@
 - 文档同步：`docs/design_decisions.md`（D-079）、`docs/match.md`（3.3.3、3.5.2、7.19）、`project_index.md`（第 1、2、5 节）、`docs/history.md`。
 - 只读验证：`--import` 成功；新增六个技能脚本、炮台/射弹、前摇视觉、`skill_area.gd`、`skill_barrier.gd`、`unit.gd`、`ai_controller.gd`、`skill_preview.gd`、`player.gd`、`world_view.gd`、`ai_intent.gd`、`pitch.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn`、`game_flow.tscn`、`ai_observation.tscn` headless smoke 无项目脚本错误；未做窗口试玩与视觉验收。
 
+## 2026-12-19：技能增加词条标签
+
+- 用户要求：给技能加上标签/词条进行分类，例如投射物、召唤、屏障、加速、位移、近战。追加正式决策 D-088。
+- `skill.gd`：新增可多选的 `tags: Array[StringName]` 与六个标准词条常量 `TAG_PROJECTILE`、`TAG_SUMMON`、`TAG_BARRIER`、`TAG_SPEED_UP`、`TAG_MOVEMENT`、`TAG_MELEE`；新增 `has_tag()`、`get_tags_text()` 与 `get_display_text()`。
+- `skill_table.gd`：新增 `get_skills_by_tag()`（空词条返回全部、保持表内顺序）与 `get_all_tags()`（去重、按字符串排序）；`validate()` 增加词条非空与不重复校验。
+- `skill_table.tres`：十六个技能补齐词条；飞踢、火箭冲撞、盾击为双词条，其余为单词条；位移只归施放者自身产生位移的技能（钩子拉拽目标不算）。
+- 界面：`character_select.gd` 与 `match_prepare.gd` 的技能显示改用 `Skill.get_display_text()`，在技能名后以“（词条）”显示，多个词条用顿号分隔；不改 HUD、布局与视觉样式。
+- 文档同步：`docs/design_decisions.md`（D-088）、`docs/match.md`（3.5.2 与技能接口表）、`docs/flow.md`（第 0、3、4、8 节相关行）、`project_index.md`（第 1 节摘要行）、`docs/history.md`。
+- 只读验证：`--import` 成功；`skill.gd`、`skill_table.gd`、`character_select.gd`、`match_prepare.gd` 的 `--check-only` 退出码均为 0；`character_select.tscn`、`match_prepare.tscn`、`pitch.tscn` 各 60 帧 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与视觉验收。
+
+## 2026-12-19：赛前准备拖动上场与四名随机队友
+
+- 用户要求：准备阶段的上场方式从确认按钮改为拖动放置；玩家固定在门将位置；开局再多随机给玩家两名队友。追加正式决策 D-089。
+- `run_state.gd`：`TEAMMATE_COUNT` 改为四，队伍仍由种子随机流不重复抽取；新 Run 的 `lineup` 预置门将位为玩家、两个前锋位留空；`set_lineup_slot()` 锁定门将位只能为玩家、前锋位只能为队友，同一队友改放另一前锋位时清空原位置。
+- `match_prepare.gd`：移除“上场”按钮及选中位置逻辑；左栏 `PrepareMemberRow` 仅队友行可拖动并生成拖动预览；玩家行仅可点击预览；地图落下队友后调用 `RunState.set_lineup_slot()` 并刷新地图与右栏状态。
+- `map_preview.gd`：新增队友拖动数据校验、`member_dropped(profile_id, slot)` 信号与前端落点高亮；仅接受我方两个前锋位，门将位、敌方位置与其他区域均非落点；移除旧的选中位置高亮接口。
+- `match_prepare.tscn` / `character_select.tscn`：移除 `%AssignButton`，新增 `%DragHint` 并同步标题、图例、提示文案；角色选择提示改为四名队友且玩家固定门将。
+- 文档同步：`docs/design_decisions.md`（D-089）、`docs/flow.md`（第 0、2、3、4、5、8 节相关行）、`docs/run.md`（第 0、3.1、11 节）、`docs/match.md`（第 0、2.2、3.3.2、3.5.1、7.7 节）、`project_index.md`（第 1 节 flow 摘要行）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0；`run_state.gd`、`match_prepare.gd`、`map_preview.gd`、`game_flow.gd` 的 `--check-only` 退出码均为 0；`match_prepare.tscn`、`game_flow.tscn`、`pitch.tscn` 120 帧 headless smoke 退出码均为 0，无项目脚本错误；窗口确认准备界面显示玩家与四名随机队友，拖动队友上场可写入前锋位并刷新地图与右栏状态。用户要求停止继续操作窗口。
+
+## 2026-12-19：赛前准备拖动细化与详情栏重排
+
+- 用户要求：略缩图里的我方队员也可拖动、换位、拖到空白处下场；拖动时显示角色图而不是说明文字；去掉准备界面的随机种子、左栏与右栏注释小字；等级与经验条移到名字下方，敌方也显示等级但无经验条。追加正式决策 D-090。
+- `run_state.gd`：新增 `swap_lineup_slots()` 交换两个前锋位（允许空位，门将位不参与，失败不改状态）；场上下场通过 `set_lineup_slot(原前锋位, &"")` 清空该位。
+- `match_prepare.gd` / `prepare_drag_avatar.gd`：`PrepareMemberRow` 拖动预览改为与列表一致的纯色方形首字头像；新增共用头像预览脚本；`_on_member_dropped(profile_id, from_slot, target_slot)` 以阵容中的实际来源为准，已上场队友拖到另一前锋位时换位、拖到 `target_slot = -1` 时下场，未上场队友拖入前锋位时上场并替换目标位原队员。
+- `map_preview.gd`：新增 `_get_drag_data`，只让非空我方前锋标记作为拖动来源；`set_roster_names()` 增加 `own_ids` 参数；`member_dropped` 改为 `(profile_id, from_slot, target_slot)`；`_can_drop_data()` / `_drop_data()` 支持名单拖入、另一前锋位换位与无重生点标记的空白处下场。
+- `match_prepare.tscn`：移除 `%SeedLabel`、`%HintLabel`、`%DragHint`；`%DetailLevel` 从 `NameRow` 移到名字下方的新 `%ExperienceRow`，新增 `%ExperienceBar`（ProgressBar）与 `%ExperienceValue`；我方显示等级、经验条和当前数值，敌方只显示等级。`match_prepare.gd` 同步移除随机种子显示。
+- 文档同步：`docs/design_decisions.md`（D-090）、`docs/flow.md`（第 0、2、3、4、8 节相关行）、`docs/run.md`（第 0 节）、`docs/match.md`（第 0、3.5.3 节相关行）、`project_index.md`（目录树）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0；`prepare_drag_avatar.gd`、`run_state.gd`、`match_prepare.gd`、`map_preview.gd` 的 `--check-only` 退出码均为 0；`match_prepare.tscn` 120 帧 headless smoke 退出码为 0，无项目脚本错误；未操作游戏窗口。
+
+## 2026-12-19：门将接身后滚向球门的球
+
+- 用户反馈：球到了守门员身后靠近球门的敌方处，守门员不会去接，仍在前面站着。
+- 原因：门将主动接球判断中，只要球朝本方球门运动且接球点比当前位置更靠近球门，就一律放弃接球；球在门将身后慢慢滚向球门时也被当成射门交给门线退防，于是去接球的机会被否掉。
+- `scripts/match/ai/ai_move_policy.gd`：新增 `_ball_time_to_goal_line()` 计算球按当前速度与减速越过本方球门线的用时，并让 `_predict_goal_line_shot_y()` 复用它；`_keeper_challenge_target()` 在“球在门将身后且朝球门运动”的分支改为比较门将按预测触到接球点的用时与球越线用时，只有来不及在越线前触到才放弃接球、转为门线退防；预测时限内不会越线的慢球或停球、越线前能赶到的球仍优先接球。未新增或改动可调参数。
+- 文档同步：`docs/match.md` 7.11 门将站位与接球预判、`docs/match.md` 第 0 节 AI 行为摘要、`docs/history.md`。
+- 只读验证：`--check-only` 与 `pitch.tscn` headless smoke；未做弹窗试玩与实战手感验收。
+
+## 2026-12-19：普通击打球速增加绝对下限
+
+- 用户反馈：低攻击力打球时球速太慢，经常出现球还没角色跑得快；随后明确要求“不要让球和跑速直接相关”。
+- 原因：普通击打初速只按攻击力线性换算，AI 低质量触球还会再乘力量倍率；低攻击力或低质量出脚时初速可能接近甚至低于击球者跑速，球一开始减速就更追不上角色。
+- `scripts/match/unit.gd`：新增独立的 `min_kick_speed`；`get_kick_speed(power_scale = 1.0)` 先按原公式换算并乘触球质量倍率，再与绝对球速下限取较大值；`_kick()` 把触球力量倍率传入换算。下限不读取 `move_speed`、移速倍率或加速状态。只改普通击打，不改技能击球、球减速、角色移速和 AI 方向误差。
+- 文档同步：`docs/design_decisions.md`（D-091 标为被取代，新增 D-092）、`docs/match.md`（第 0 节、3.5、6.1）、`docs/history.md`。
+- 只读验证：`pitch.tscn` 的 120 帧 headless smoke 退出码 0、无项目脚本错误；复跑 `unit.gd` 的 `--check-only` 时进程以访问冲突退出，没有项目脚本错误；未做弹窗试玩与实战手感验收。
+
+## 2026-12-19：球增加运动拖尾
+
+- 用户要求：给球加一个拖尾。
+- `scripts/match/ball.gd`：在 `Ball` 自身的 `_draw()` 中绘制白色半透明拖尾，位于球图案下方；物理帧记录世界坐标轨迹并按存在时长渐细、渐淡，球停下后只淡出已有尾迹，`respawn()` 立即清空。拖尾不参与碰撞、减速、反弹或 AI。
+- 新增 `trail_enabled`、`trail_duration`、`trail_color`、`trail_width_scale`；未新增场景节点或素材。
+- 文档同步：`docs/design_decisions.md`（D-093）、`docs/match.md`（第 0 节与 3.4）、`docs/history.md`。
+- 只读验证：`ball.gd` 的 `--check-only` 退出码 0；`pitch.tscn` 的 120 帧 headless smoke 退出码 0、无项目脚本错误；未做弹窗运行与拖尾视觉效果验收。
+
+## 2026-12-19：火箭冲撞 AI 优先撞人、近战范围跟随施放者
+
+- 用户要求：火箭冲撞相比位移更擅长干扰敌人与造成伤害，角色使用时应更注重撞到人而不是单纯调整站位（并非绝对不可以）；近战技能的预览和生效范围要始终跟随释放角色，移动中释放或释放时出现移动都不能把预览留在原地。追加正式决策 D-094、D-095。
+- `scripts/match/ai/ai_rocket_charge_evaluator.gd`：起手先按目标速度预判前摇、加速与全速接触位置，在放大后的撞人矩形与实际地形可通约束下选择可撞到敌方角色的方向，优先于旧的接近球用法；没有任何可撞目标时仍保留旧接近逻辑。冲撞中的撞人判断同样预判目标移动，并用快照中的预计起点、剩余全速路程反推加速等待时间；已顶住目标仍直接视为能撞到。
+- `scripts/match/heavy_punch_skill.gd`、`scripts/match/hammer_swing_skill.gd`、`scripts/match/flail_smash_skill.gd`：重拳、重锤挥击、摆锤击的前摇范围覆盖与命中高亮改挂为施放者子节点，随其当前位置移动；实际命中结算沿用结算时的施放者位置。超新星、飞踢、火箭冲撞原有预览与判定已随施放者，不改范围、方向、数值、配色或输入。
+- 文档同步：`docs/design_decisions.md`（D-094、D-095）、`docs/match.md`（第 0 节、3.5.2、7.19）、`project_index.md`（第 1 节 match 摘要）、`docs/history.md`。
+- 只读验证：`--import` 与 `pitch.tscn` 180 帧 smoke 退出码均为 0 且无项目脚本错误；`ai_observation.tscn` 600 帧退出码 0，但复现了既有球拖尾的绘制报错（`ball.gd:174` 的 `canvas_item_add_primitive`），不是本次改动引入；未做弹窗运行与视觉验收。
+
+## 2026-12-19：火箭冲撞主动停止伤害的误读（D-096，已取代）
+
+- 用户反馈“撞到人以后手动停止没有伤害，一定要撞到墙停止才有伤害”被误解为要求主动停止也造成伤害，曾追加 D-096；随后用户澄清手动停止不应有伤害，D-096 已标记 SUPERSEDED，由 D-097 取代，以下为当时的错误改动记录。
+- `scripts/match/rocket_charge_runtime.gd`：`start_deceleration(deal_carry_damage = false)` 在手动停止传入 true 且当前顶着有效目标时，先按 `wall_slam_damage` 对目标结算一次伤害，再解除顶撞并照常进入惯性减速；不发出 `rocket_charge_wall_hit`，不触发镜头震动。撞墙仍未走惯性入口，只按原撞墙伤害结算一次；满速持续时间到点的自然结束仍不造成额外伤害。
+- `scripts/match/unit.gd`：冲撞中改用其他技能、开始蓄力或普通攻击所调用的减速入口默认按手动停止处理；`request_stop()` 明确走手动停止结算。重复停止请求不会重复造成伤害。
+- 文档同步：`docs/design_decisions.md`（D-096）、`docs/match.md`（第 0 节、3.5.2 火箭冲撞）、`project_index.md`（第 1 节 match 摘要）、`docs/history.md`。
+- 只读验证：`--import` 与 `pitch.tscn` 180 帧 headless smoke 退出码均为 0，无项目脚本错误；`git diff --check` 通过；未做弹窗运行与实际血量验收。
+
+## 2026-12-19：火箭冲撞提前停止改为不扣血击退，近战释放不受冲撞影响
+
+- 用户更正：手动提前停止不应该有伤害，只有撞到墙停止才有伤害；提前停止时给被顶住的目标一个击退效果，初速度与冲撞速度相同。追加正式决策 D-097，取代 D-096。随后要求“火箭冲撞改为不影响近战技能释放，但是如果有位移标签，则不能释放该近战技能”，追加 D-098。
+- `scripts/match/rocket_charge_runtime.gd`、`scripts/match/rocket_charge_skill.gd`：移除 D-096 的主动停止伤害；`request_stop()` 与手动减速入口改为在解除顶撞后调用 `Unit.apply_knockback()`，方向沿冲撞方向，速度取本次冲撞最高速度，持续时间取新增 `stop_knockback_duration`；仅带目标撞墙按 `wall_slam_damage` 扣血，自然到点结束仍不伤害也不击退。新增 `Unit.apply_knockback(direction, speed, duration)`，不扣血、不套用失衡倍率；撞墙信号与镜头震动仍只在撞墙时触发。
+- `scripts/match/unit.gd`、`scripts/match/player.gd`、`scripts/match/skill_action_runtime.gd`：冲撞期间释放无位移词条的近战技能不再停止冲撞，可直接瞄准/蓄力/进入前摇；近战且带位移词条的技能被硬门槛拒绝且不改变冲撞；按冲撞键本身仍是主动停止；非近战技能保留先减速再尝试释放的旧规则。
+- `scripts/match/heavy_punch_skill.gd`、`scripts/match/hammer_swing_skill.gd`、`scripts/match/flail_smash_skill.gd`、`scripts/match/skill_action_runtime.gd`、`scripts/match/skill_telegraph_visual.gd`、`scripts/match/skill_punch_visual.gd`：重拳、重锤挥击、摆锤击、超新星不再等待火箭冲撞惯性减速结束，按原时长结算；范围提示同步按原前摇时长转入命中高亮，因挂为施放者子节点而继续跟随移动中的角色。
+- `scripts/match/ai_controller.gd` 与 `scripts/match/ai/`：冲撞中能继续撞人时仍评估无位移词条的近战技能（重拳、超新星、重锤挥击、摆锤击）并可与冲撞并行；飞踢等近战+位移技能显示禁用原因；不能撞人或减速期间仍按原逻辑停止/评估其他技能。`has_melee_skill()` 用于区分近战评估器，未改 AI 参数。
+- 文档同步：`docs/design_decisions.md`（D-096 标为 SUPERSEDED，新增 D-097、D-098）、`docs/match.md`（第 0 节、3.5.2、技能参数与接口、7.19）、`project_index.md`（第 1 节 match 摘要）、`docs/history.md`。
+- 只读验证：`--import` 与 `pitch.tscn` 180 帧 headless smoke 退出码均为 0，无项目脚本错误；`git diff --check` 通过；未做弹窗运行、实际击退距离与实战手感验收。
+
+## 2026-12-19：修复球拖尾绘制报错
+
+- 用户反馈：运行 AI 观察时 `ball.gd` 的 `_draw()` 报 `Condition "pc == 0 || pc > 4" is true`（`canvas_item_add_primitive`）。
+- 原因：`CanvasItem.draw_primitive()` 每次只接受 1～4 个点；原实现把整条拖尾的所有三角形拼成一个大数组一次传入，有两段以上时点数超过 4，没有可绘制线段时点数为 0。
+- `scripts/match/ball.gd`：`_draw()` 改为每个有效线段用 4 点四边形（原渐细渐淡的顶点色不变）单独调用 `draw_primitive()`；不改拖尾参数、样式或玩法。
+- 只读验证：`--import` 与 `ai_observation.tscn` 600 帧 headless 退出码均为 0，无项目脚本错误、无 `ball.gd` 绘制报错；`git diff --check` 通过；未做弹窗视觉验收。
+
+## 2026-12-19：火箭冲撞统一边界判定、撞门与撞墙眩晕
+
+- 用户反馈：火箭冲撞顶人撞向球门时总在球门前一格停下，技能也不把外围边框识别成墙。追加正式决策 D-099；用户确认撞到球门也触发冲撞结算，球门受一次等同于球击中的伤害，被撞的人撞墙后眩晕。
+- 根因：物理外围墙与球门只存在于 `MapTerrain` 节点；`TerrainMap` 只登记内部墙，并用 `field_bounds` 整矩形当作不可出界的硬边界。带人落点走 `is_standable_circle()`，在球门开口仍被内部边界拦下，实际位于球门面前一格，还会被当作撞墙结算；预览与 AI 走 `has_clear_line()`，既不识别外围墙，也不受该矩形边界约束。
+- `scripts/match/map_preset.gd`、`map_terrain.gd`、`terrain_map.gd`：外围墙环格由同一函数生成并登记进地形查询，保留球门开口；`TerrainMap` 增加外围墙环外缘的 `outer_bounds`，`is_standable_circle()` 改用该边界并识别外围墙格。球员直线查询把外围墙与球门正面作为阻挡；球路查询仍可把球门中心作为终点，避免破坏射门线路判断。
+- `scripts/match/rocket_charge_runtime.gd`、`rocket_charge_skill.gd`、`unit.gd`：带人落点被阻挡时用实际物理球形查询判断是否碰到球门；撞门仍触发冲撞结束、目标伤害与撞墙信号，并调用 `Goal.take_hit(false)` 使球门扣 1 点生命值。新增 `wall_slam_stun_duration` 与 `Unit.apply_stun()/is_stunned()`，撞墙或撞门后只让被顶住的目标眩晕，期间禁止移动、击打与技能，仍可受击和击退；重新开球清除眩晕。
+- `scripts/match/goal.gd`、`pitch.gd`：`Goal.hit` 携带 `by_ball`，球撞门仍给最后击球者加经验；火箭冲撞带人撞门不结算该经验，仍触发命中与归零得分逻辑。
+- 文档同步：`docs/design_decisions.md`（D-099）、`docs/match.md`（第 0 节、技能参数与接口）、`project_index.md`（第 1 节 match 摘要）、`docs/history.md`。
+- 只读验证：`--import` 与 `pitch.tscn` 120 帧 headless smoke 退出码均为 0，无项目脚本错误；`git diff --check` 通过。未做弹窗运行与实际撞墙/撞门手感验收。
+
+## 2026-12-19：开球重置时清除球拖尾
+
+- 用户要求：“球的拖尾在重置的时候要消除掉”。
+- 原因：`Ball.respawn()` 会清拖尾，但进球后的开球重置走 `Pitch` 的回位补间（`global_position` 被直接移动）与倒计时结束后的落位，未调用清拖尾；冻结期间旧尾迹既不老化也不重绘消失。
+- `scripts/match/ball.gd`：将清拖尾入口改为公开方法 `clear_trail()`，`respawn()` 与禁用拖尾时仍调用。
+- `scripts/match/pitch.gd`：`_finish_goal_reaction()` 冻结实体、开始回位时立即 `ball.clear_trail()`；`_finish_kickoff()` 落位后再清除一次。不改拖尾参数、样式或玩法。
+- 文档同步：`docs/design_decisions.md`（D-100）、`docs/match.md` 3.4 与接口表、`docs/history.md`。
+- 只读验证：`--import` 与 `ai_observation.tscn` 600 帧 headless 退出码均为 0，无项目脚本错误；`git diff --check` 通过；未做弹窗试玩与重置视觉验收。
+
+## 2026-12-19：球门血量显示与地图级球门参数（D-101）
+
+- 用户要求：“增加球门血量显示，在球门上绘制数字。不同的地图可以调整球门长度、球门位置（上下偏移）、球门血量”。
+- `scripts/match/map_preset.gd`：新增 `goal_length_cells`、`goal_offset_cells`（格数，正向下）、`goal_health`；新增开口起点、偏移范围、中心偏移、合法性修正与预设外围墙环的统一入口，外围墙开口按这些参数生成。
+- `scripts/match/goal.gd`、`scenes/match/goal.tscn`：球门负责绘制灰色矩形与居中生命值数字（白字深色描边，多位数超宽时缩小字号）；移除独立 `Visual` 占位多边形。新增 `configure(max_health, length_px)` 按地图重建碰撞形状与上限，命中扣血与开球重置都会重绘数字。
+- `scripts/match/pitch.gd`：按当前地图的球门长度、上下偏移与血量配置左右球门并写入 `WorldView`。`map_terrain.gd`、`terrain_map.gd` 的外围墙开口改用预设配置；`world_view.gd`、`ai_controller.gd` 与 AI 移动/踢球/飞弹评估统一按实际球门中心与半高判断开口。
+- `scripts/flow/map_preview.gd`、`scripts/tools/map_editor.gd`：准备阶段略缩图按地图预设绘制球门长度与偏移；地图编辑器新增“球门”行（长度、上下偏移、血量）并同步开口标记，修改尺寸或长度时自动把越界参数夹回合法范围。
+- 文档同步：`docs/design_decisions.md`（D-101）、`docs/match.md`（第 0 节、3.6、3.7、3.10）、`project_index.md` 第 1 节 match 摘要、`docs/history.md`。
+- 只读验证：`--import`、`pitch.tscn` 120 帧与 `map_editor.tscn` 10 帧 headless smoke 退出码均为 0，无项目脚本错误；`git diff --check` 通过。另用临时改值的 `map_wide_court.tres`（长度 3、偏移 2、血量 6）弹出球场窗口确认左右球门显示“6”、本体为 3 格且整体下移，随后已恢复原文件并确认哈希一致。
+
+## 2026-12-19：球门改为直接占据边界开口格（D-102）
+
+- 用户要求：“修改，球门不用自动往场外挖一格，图示在哪就是那里”。
+- `scripts/match/pitch.gd`：`GOAL_OUTSET` 由“一格外墙 + 半球门宽”改为半个球门宽；球门中心落在场地内侧边缘外的边界环开口格中心，球门本体紧贴场地内侧边界，不再额外向场外占一格。
+- `scripts/match/terrain_map.gd`：`outer_bounds` 改为与 `field_bounds` 相同，球员可站立与寻路边界不再向场外扩一格；球门正面与场地边界齐平。
+- `scripts/flow/map_preview.gd`：略缩图的球门矩形从外围墙外一格移入外围墙环开口格。
+- `scripts/tools/map_editor.gd`：绿色球门标记改为直接绘制在左右边界格内的球门矩形，并在矩形中央显示该地图的球门血量；网格左右各预留一格宽度避免球门被裁切；保留原纵向余量，避免窗口初始绘制阶段小尺寸三角形退化。
+- 文档同步：`docs/design_decisions.md`（D-102，并注明 D-012、D-101 的位置规则被修订）、`docs/match.md`（第 0 节、3.1.1、技能段、接口表、3.6、3.10）、`project_index.md` 第 1 节 match 摘要、`docs/history.md`。
+- 只读验证：`--import`、`pitch.tscn` 120 帧与 `map_editor.tscn` 10 帧 headless smoke 退出码均为 0，无项目脚本错误；`git diff --check` 通过。弹出球场窗口确认球门直接嵌入左右边界开口格、紧贴场地内侧且显示剩余血量数字；弹出地图编辑器确认左右边界格内的绿色球门矩形与血量数字位置一致。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
@@ -637,7 +763,7 @@
 14. **TileMapLayer 碰撞挂在 TileSet 上**：给墙加碰撞时，在 `TileSet` 定义 `physics_layer_0/collision_layer`，在 `TileSetAtlasSource` 的 tile 数据写 `0:0/0/physics_layer_0/polygon_0/points`；球用 `CharacterBody2D` + `move_and_collide()` 手动反射，可同时满足“完全反弹”和“固定减速度”。`RigidBody2D` 的阻尼是指数衰减，不适合固定减速。
 15. **文档读取要预算**：先路由、再 `grep`、只读命中段；除 `project_index.md` 外单任务累计默认 ≤ 200 行。通读整份模块文档通常不提高正确率，只放大上下文。
 16. **查工具路径禁止递归扫盘**：先看 `AGENTS.local.md`，再用 MCP、`Get-Command` 与少量候选目录；找不到就问用户。递归遍历整盘既慢，又会用巨量文件列表吃掉上下文。
-17. **现状只维护一处**：`project_index.md` 第 1 节是唯一已实现清单，其他文档只链接；长状态条目拆成短行，让 `grep` 和局部 `edit` 只碰一行。
+17. **现状摘要与明细分层**（2026-12-19 修订）：`project_index.md` 第 1 节只保留全局事实与每个模块一句话摘要 + 链接，已实现明细迁入各 `docs/<模块>.md` 的“当前实现”小节；索引不再复制明细，避免每个任务开工都重复读大段状态。
 18. **headless 合并验证**：一次 `--import` + 一次目标场景 smoke load 就能覆盖被引用的全部脚本；`--check-only` 只给新增或大改脚本，重复跑不增加信息。
 19. **输入映射与玩家瞄准**：Godot 4 输入映射可手写最小 `Object(InputEventKey,"device":-1,"physical_keycode":...)` 与 `Object(InputEventMouseButton,...,"button_index":1)`；单位与玩家的击球方向差异用 `_get_kick_direction()` 覆盖，不复制整套踢球逻辑。
 20. **沙箱下 user:// 写入失败**：把 `APPDATA` 指向临时目录再跑 headless 即可；这类日志/证书错误属于环境，不要因此改项目设置。
@@ -649,3 +775,5 @@
 26. **新增 `class_name` 后先导入再检查**：新脚本尚未被编辑器/导入注册时，其他脚本引用它会报 “Could not find type”；先跑一次 `--import` 再 `--check-only`，不是引用写错。
 27. **动态文本不要撑开整屏布局**：容器内会随选中项变化的文本会改变最小高度；默认窗口下多一行就可能把整屏顶出边界，点击后才“跳回正确”。把可变内容放进滚动容器，并让状态标签保持单行，避免布局随选中状态重排。
 28. **改地形材质的阻挡对象要全链路同步**：除了物理碰撞层，还要同步 `TerrainMap` 的球员可走层、可站立圆、直线可达、A* 导航网格、跳跃落点与编辑器提示；只改碰撞层会让 AI 和跳跃逻辑仍把该材质当可通行。
+29. **token 的大头常是轮次而不是单次读取**：独立读取/检索同轮合并，跨文件补丁一次发出，验证固定命令一次跑完并只筛错误行；不要全量 diff 无关文件，也不要在大仓库脏工作区里把别人的改动塞进上下文。
+30. **`draw_primitive()` 每次最多 4 个点**：传整块三角形数组会触发 `canvas_item_add_primitive` 的 `pc == 0 || pc > 4`；按段画四边形，或改用支持任意三角形数组的接口。

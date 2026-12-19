@@ -1,4 +1,4 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=2 format=3]
 
 [ext_resource type="Script" path="res://scripts/match/goal.gd" id="1_goal"]
 
@@ -12,7 +12,3 @@ script = ExtResource("1_goal")
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="."]
 shape = SubResource("RectangleShape2D_goal")
-
-[node name="Visual" type="Polygon2D" parent="."]
-color = Color(0.6, 0.6, 0.6, 1)
-polygon = PackedVector2Array(-16, -80, 16, -80, 16, 80, -16, 80)

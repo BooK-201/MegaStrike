@@ -19,6 +19,12 @@ class UnitSnapshot extends RefCounted:
 	var attack_radius: float
 	var strike_ready: bool
 	var ball_in_range: bool
+	## 当前生命值与上限；技能 AI 用它们评估打残、打失衡的价值。
+	var health: float
+	var max_health: float
+	## 目标当前是否处于眩晕 / 失衡；两者都是值得追击或打伤害的窗口。
+	var stunned: bool
+	var imbalanced: bool
 
 	## 技能栏位快照：每个栏位一项，索引与 Unit 的技能栏位一致；空栏位的 id 为空字符串。
 	var skill_ids: Array[StringName] = []
@@ -38,14 +44,24 @@ class UnitSnapshot extends RefCounted:
 
 	## 当前是否因前摇、击退、跳跃、冲锋或突进而无法行动；跳跃空中同时为 true。
 	var action_locked: bool = false
+	## 是否已有其他行动锁阻止使用技能；火箭冲撞可被技能打断，因此不计入。
+	var skill_use_blocked: bool = false
 	## 当前是否为跳跃空中免伤状态。
 	var invulnerable: bool = false
-	## 是否处于火箭冲锋（含惯性减速）中。
+	## 是否处于火箭冲撞（含惯性减速）中。
 	var rocket_charge_active: bool = false
-	## 是否仍处于火箭冲锋的正常位移阶段（不含惯性减速）。
+	## 是否仍处于火箭冲撞的正常位移阶段（不含惯性减速）。
 	var rocket_charging: bool = false
-	## 火箭冲锋的固定方向；未冲锋时为单位朝向。
+	## 火箭冲撞的固定方向；未冲锋时为单位朝向。
 	var rocket_charge_direction: Vector2 = Vector2.ZERO
+	## 火箭冲撞是否已经顶住目标。
+	var rocket_charge_carrying: bool = false
+	## 全速撞人阶段的预计起点与剩余全速路程；供 AI 判断这次冲撞能否撞到人。
+	var rocket_charge_capture_start := Vector2.ZERO
+	var rocket_charge_capture_distance := 0.0
+	## 当前冲撞的撞人矩形半宽与长度（含体型与技能倍率）；供 AI 与实际判定保持一致。
+	var rocket_charge_capture_half_width := 0.0
+	var rocket_charge_capture_length := 0.0
 	## 当前仍存活的己方炮台数量。
 	var active_turret_count: int = 0
 
@@ -58,6 +74,9 @@ var ball_bounce_wall_speed_bonus := 0.0
 var field_bounds := Rect2()
 var left_goal_position := Vector2.ZERO
 var right_goal_position := Vector2.ZERO
+## 球门开口中心的纵向位置与半高；由当前地图的球门长度与上下偏移决定。
+var goal_center_y := 0.0
+var goal_half_height := MapPreset.CELL_SIZE * float(MapPreset.GOAL_OPENING_CELLS) * 0.5
 var units: Array[UnitSnapshot] = []
 
 ## 当前地图的只读地形查询层；没有地形时相关查询退化为空场地。
@@ -143,8 +162,7 @@ func _ball_goal_exit_clear(from: Vector2, to: Vector2, side_x: float) -> bool:
 		return false
 
 	var y_at_edge := from.y + (to.y - from.y) * scale
-	var mouth_half_height := MapPreset.CELL_SIZE * MapPreset.GOAL_OPENING_CELLS * 0.5 - ball_radius
-	return absf(y_at_edge) <= mouth_half_height
+	return absf(y_at_edge - goal_center_y) <= goal_half_height - ball_radius
 
 
 ## 估算单位按恒定速度去拦截球时，最早能抵达的球位置。

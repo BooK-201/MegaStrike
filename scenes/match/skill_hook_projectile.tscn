@@ -1,6 +1,6 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene format=3 uid="uid://b2pf3vm22klcd"]
 
-[ext_resource type="Script" path="res://scripts/match/skill_hook_projectile.gd" id="1_hook_projectile"]
+[ext_resource type="Script" uid="uid://bbs0by53tetpb" path="res://scripts/match/skill_hook_projectile.gd" id="1_hook_projectile"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_hook_body"]
 radius = 6.0
@@ -8,20 +8,20 @@ radius = 6.0
 [sub_resource type="CircleShape2D" id="CircleShape2D_hook_trigger"]
 radius = 6.0
 
-[node name="SkillHookProjectile" type="CharacterBody2D"]
+[node name="SkillHookProjectile" type="CharacterBody2D" unique_id=1553397589]
 z_index = 1
 collision_layer = 0
 collision_mask = 9
 motion_mode = 1
 script = ExtResource("1_hook_projectile")
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=838908210]
 shape = SubResource("CircleShape2D_hook_body")
 
-[node name="Trigger" type="Area2D" parent="."]
+[node name="Trigger" type="Area2D" parent="." unique_id=2080091195]
 collision_layer = 0
 collision_mask = 6
 monitorable = false
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="Trigger"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Trigger" unique_id=1998277066]
 shape = SubResource("CircleShape2D_hook_trigger")

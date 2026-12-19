@@ -1,0 +1,39 @@
+extends AiSkillEvaluator
+
+## 连射的 AI 评估：按多发总伤害估算打人收益，与击球路线收益比较后择优提交。
+func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var skill_name := "连射"
+	var has_slot := false
+	var reason_code := "no_slot"
+	var reason_text := "无连射栏位"
+	for slot in range(self_state.skills.size()):
+		var volley := self_state.skills[slot] as VolleySkill
+		if volley == null:
+			continue
+		has_slot = true
+		var block_reason := ai._skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var volley_damage := volley.damage * float(maxi(volley.shot_count, 1)) * 0.6
+		var option := ai._choose_projectile_target(
+			world, self_state, volley.projectile_speed, volley.max_distance,
+			SkillMissile.RADIUS, volley_damage, ai.missile_enemy_ball_range)
+		if not option.has("direction"):
+			reason_code = String(option.get("reason_code", "no_target"))
+			reason_text = String(option.get("reason_text", "没有合适目标"))
+			continue
+		var value := float(option["score"])
+		var purpose := String(option["purpose"])
+		var target_label := String(option["target_label"])
+		var action_text := "连射·%s·%s(%.2f)" % [purpose, target_label, value]
+		ai._offer_skill(
+			slot, ai._apply_aim_error(world, option["direction"], 1.0), skill_name,
+			target_label, purpose, value, action_text, float(option["floor"]),
+			String(option["target_kind"]) == "ball")
+		return
+	if not has_slot:
+		ai._clear_skill_decision(skill_name)
+		return
+	ai._report_skill_decision(world, skill_name, false, "", 0.0, 0.0, reason_code, reason_text)

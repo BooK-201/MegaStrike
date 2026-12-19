@@ -1,8 +1,10 @@
 extends Control
 
 ## 比赛准备：
-## 左栏只显示队伍全部队员的头像与名字；中栏地图略缩图显示可点击的双方重生点与角色名；
-## 右栏预览选中的球员（含对方），点击“上场”把预览中的我方队员放到地图上选中的位置。
+## 左栏只显示队伍全部队员的头像与名字，队友可拖到地图上的我方前锋重生点；
+## 队友也可从地图拖动换位或拖到空白处下场；玩家固定为门将，不能拖动；
+## 中栏地图略缩图显示可点击的双方重生点与角色名；右栏预览选中的球员（含对方），
+## 名字下方显示等级与经验条（敌方仅显示等级），并显示其上场状态。
 ## 位置选择直接写入 RunState.lineup，下一场准备阶段自动沿用上一场的选人。
 
 signal advanced
@@ -12,17 +14,35 @@ const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
 const PLAYER_AVATAR_COLOR := Color(0.35, 1.0, 0.55, 1.0)
 const TEAMMATE_AVATAR_COLOR := Color(0.35, 0.65, 1.0, 1.0)
 
-@onready var seed_label: Label = %SeedLabel
+
+## 左栏队员行：点击预览；非玩家行可拖动，拖到地图的我方前锋位完成上场。
+class PrepareMemberRow extends Button:
+	const DRAG_AVATAR := preload("res://scripts/flow/prepare_drag_avatar.gd")
+
+	var profile_id: StringName = &""
+	var drag_display_name := ""
+	var avatar_color := Color.WHITE
+	var draggable := false
+
+	func _get_drag_data(_at_position: Vector2) -> Variant:
+		if not draggable or profile_id == &"":
+			return null
+		set_drag_preview(DRAG_AVATAR.create(drag_display_name, avatar_color))
+		return {"kind": &"prepare_member", "profile_id": profile_id, "from_slot": -1}
+
+
 @onready var map_label: Label = %MapLabel
 @onready var enemy_label: Label = %EnemyLabel
 @onready var member_list: VBoxContainer = %MemberList
 @onready var map_preview: MapPreview = %MapPreview
 @onready var detail_name: Label = %DetailName
+@onready var experience_row: HBoxContainer = %ExperienceRow
 @onready var detail_level: Label = %DetailLevel
+@onready var experience_bar: ProgressBar = %ExperienceBar
+@onready var experience_value: Label = %ExperienceValue
 @onready var detail_stats: Label = %DetailStats
 @onready var detail_skills: Label = %DetailSkills
 @onready var target_label: Label = %TargetLabel
-@onready var assign_button: Button = %AssignButton
 @onready var button: Button = %Button
 
 ## 当前 Run；选择上场队员时直接写回它的 lineup。
@@ -35,14 +55,12 @@ var _member_buttons := {}
 var _preview_profile_id: StringName = &""
 var _preview_is_enemy := false
 var _preview_enemy_slot := -1
-## 当前选中的我方上场位置；-1 表示尚未在地图上选择位置。
-var _selected_position := -1
 
 
 func _ready() -> void:
 	button.pressed.connect(_on_button_pressed)
-	assign_button.pressed.connect(_on_assign_pressed)
 	map_preview.spawn_pressed.connect(_on_spawn_pressed)
+	map_preview.member_dropped.connect(_on_member_dropped)
 
 
 ## 由流程层在挂载后调用，显示本轮摘要、当前场地图略缩图、对手队伍与上场选人。
@@ -54,7 +72,6 @@ func show_run(
 ) -> void:
 	_run = run
 	_enemy_team = enemy_team
-	seed_label.text = "随机种子：%d" % run.run_seed
 	map_label.text = "地图：%s" % (map_preset.display_name if map_preset != null else "—")
 	enemy_label.text = "对手：%s" % enemy_text
 	map_preview.show_map(map_preset)
@@ -86,13 +103,21 @@ func _fill_member_list() -> void:
 	for profile in _run.roster:
 		if profile == null:
 			continue
-		var row := Button.new()
+		var avatar_color := PLAYER_AVATAR_COLOR if profile.is_user else TEAMMATE_AVATAR_COLOR
+		var row := PrepareMemberRow.new()
+		row.profile_id = profile.id
+		row.drag_display_name = profile.display_name
+		row.avatar_color = avatar_color
+		row.draggable = not profile.is_user
 		row.custom_minimum_size = Vector2(0, 46)
 		row.toggle_mode = true
 		row.focus_mode = Control.FOCUS_NONE
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.clip_contents = true
-		row.tooltip_text = profile.display_name
+		if profile.is_user:
+			row.tooltip_text = "玩家固定为门将，不能拖动"
+		else:
+			row.tooltip_text = "点击预览；拖到地图上的我方前锋重生点即可上场"
 		row.pressed.connect(_on_member_pressed.bind(profile.id))
 
 		var margin := MarginContainer.new()
@@ -118,7 +143,7 @@ func _fill_member_list() -> void:
 		avatar.add_theme_font_size_override("font_size", 16)
 		avatar.add_theme_color_override("font_color", Color.WHITE)
 		var avatar_style := StyleBoxFlat.new()
-		avatar_style.bg_color = PLAYER_AVATAR_COLOR if profile.is_user else TEAMMATE_AVATAR_COLOR
+		avatar_style.bg_color = avatar_color
 		avatar_style.set_corner_radius_all(4)
 		avatar.add_theme_stylebox_override("normal", avatar_style)
 		content.add_child(avatar)
@@ -149,14 +174,12 @@ func _set_preview_own(profile_id: StringName) -> void:
 	_show_preview()
 
 
-## 地图重生点被点击：我方点选位置并预览该位置队员（空位保留当前预览），敌方只切换预览。
+## 地图重生点被点击：我方预览该位置队员（空位保留当前预览），敌方只切换预览。
 func _on_spawn_pressed(is_own: bool, slot: int) -> void:
 	if _run == null or slot < 0 or slot >= RunState.POSITION_COUNT:
 		return
 
 	if is_own:
-		_selected_position = slot
-		map_preview.set_selected_own_slot(slot)
 		var profile := _run.get_lineup_profile(slot)
 		if profile != null:
 			_set_preview_own(profile.id)
@@ -176,37 +199,56 @@ func _on_spawn_pressed(is_own: bool, slot: int) -> void:
 	_show_preview()
 
 
-func _on_assign_pressed() -> void:
-	if not _can_assign():
+## 地图收到队友拖放：左侧名单拖入前锋位、场上队友拖到另一前锋位换位，拖到空白处下场。
+func _on_member_dropped(profile_id: StringName, _from_slot: int, target_slot: int) -> void:
+	if _run == null:
 		return
-	if not _run.set_lineup_slot(_selected_position, _preview_profile_id):
+	var profile := _run.get_profile_by_id(profile_id)
+	if profile == null or profile.is_user:
+		return
+	var source_slot := _find_forward_slot(profile_id)
+	var changed := false
+	if target_slot < 0:
+		if source_slot > 0:
+			changed = _run.set_lineup_slot(source_slot, &"")
+	else:
+		if target_slot <= 0 or target_slot >= RunState.POSITION_COUNT:
+			return
+		if source_slot > 0 and source_slot != target_slot:
+			changed = _run.swap_lineup_slots(source_slot, target_slot)
+		elif source_slot != target_slot:
+			changed = _run.set_lineup_slot(target_slot, profile_id)
+		else:
+			changed = true
+	if not changed:
 		return
 	_update_map_roster()
-	_show_preview()
+	_set_preview_own(profile_id)
 
 
-func _can_assign() -> bool:
-	return (
-		_run != null
-		and not _preview_is_enemy
-		and _selected_position >= 0
-		and _preview_profile_id != &""
-		and _run.get_profile_by_id(_preview_profile_id) != null
-	)
+## 当前阵容中该队友占用的前锋位；未上场返回 -1。
+func _find_forward_slot(profile_id: StringName) -> int:
+	if _run == null:
+		return -1
+	for slot in range(1, RunState.POSITION_COUNT):
+		if _run.lineup[slot] == profile_id:
+			return slot
+	return -1
 
 
 ## 把 RunState.lineup 与对手队伍的角色名同步到地图略缩图。
 func _update_map_roster() -> void:
+	var own_ids: Array[StringName] = []
 	var own_names: Array[String] = []
-	for position in range(RunState.POSITION_COUNT):
-		var profile := _run.get_lineup_profile(position)
+	for slot in range(RunState.POSITION_COUNT):
+		var profile := _run.get_lineup_profile(slot)
+		own_ids.append(profile.id if profile != null else &"")
 		own_names.append(profile.display_name if profile != null else "")
 	var enemy_names: Array[String] = []
-	for position in range(RunState.POSITION_COUNT):
-		var template := _enemy_template_for_slot(position)
+	for slot in range(RunState.POSITION_COUNT):
+		var template := _enemy_template_for_slot(slot)
 		enemy_names.append(template.name if template != null else "")
-	map_preview.set_roster_names(own_names, enemy_names)
-	map_preview.set_selected_own_slot(_selected_position)
+	map_preview.set_roster_names(own_names, enemy_names, own_ids)
 
 
 func _sync_member_buttons() -> void:
@@ -215,7 +257,7 @@ func _sync_member_buttons() -> void:
 		row.set_pressed_no_signal(not _preview_is_enemy and profile_id == _preview_profile_id)
 
 
-## 刷新右栏预览与“上场”按钮状态；预览对象可以是任意我方队员或对方槽位角色。
+## 刷新右栏预览与当前上场状态；预览对象可以是任意我方队员或对方槽位角色。
 func _show_preview() -> void:
 	var profile: UnitProfile
 
@@ -226,18 +268,22 @@ func _show_preview() -> void:
 
 	if profile == null:
 		detail_name.text = "未选择队员"
+		experience_row.visible = false
 		detail_level.text = ""
 		detail_stats.text = ""
 		detail_skills.text = ""
 	else:
 		detail_name.text = profile.display_name
-		detail_level.text = ""
-		if _run != null and _run.roster.has(profile):
-			detail_level.text = "Lv.%d  经验 %d/%d" % [
-				profile.level,
-				profile.experience,
-				profile.get_experience_to_next_level(),
-			]
+		experience_row.visible = true
+		detail_level.text = "Lv.%d" % profile.level
+		var is_own := _run != null and _run.roster.has(profile)
+		experience_bar.visible = is_own
+		experience_value.visible = is_own
+		if is_own:
+			var experience_to_next := profile.get_experience_to_next_level()
+			experience_bar.max_value = float(experience_to_next)
+			experience_bar.value = float(clampi(profile.experience, 0, experience_to_next))
+			experience_value.text = "%d/%d" % [profile.experience, experience_to_next]
 		detail_stats.text = "\n".join(PackedStringArray([
 			"血量：%.0f" % Unit.BASE_MAX_HEALTH,
 			"速度：%.0f" % profile.move_speed,
@@ -249,29 +295,29 @@ func _show_preview() -> void:
 			_skill_name(profile.skill_ids[1]),
 		]
 
-	_update_assign_state()
+	_update_lineup_status()
 
 
-func _update_assign_state() -> void:
-	if _selected_position >= 0:
-		target_label.text = "上场位置：%s" % RunState.POSITION_NAMES[_selected_position]
-	else:
-		target_label.text = "上场位置：未选择"
-
-	var can_assign := _can_assign()
-	assign_button.disabled = not can_assign
-	if can_assign:
-		var profile := _run.get_profile_by_id(_preview_profile_id)
-		assign_button.tooltip_text = "把 %s 放到%s" % [
-			profile.display_name,
-			RunState.POSITION_NAMES[_selected_position],
-		]
-	elif _preview_is_enemy:
-		assign_button.tooltip_text = "对方球员不能上场"
-	elif _selected_position < 0:
-		assign_button.tooltip_text = "先点击地图上的我方重生点选择位置"
-	else:
-		assign_button.tooltip_text = "先从左侧选择我方队员"
+## 右栏状态行：显示预览球员实际占用的位置，未上场队友提示需要拖到前锋位。
+func _update_lineup_status() -> void:
+	if _preview_is_enemy:
+		target_label.text = "对方球员（仅预览）"
+		return
+	if _run == null or _preview_profile_id == &"":
+		target_label.text = "上场位置：未选择队员"
+		return
+	var profile := _run.get_profile_by_id(_preview_profile_id)
+	if profile == null:
+		target_label.text = "上场位置：未上场"
+		return
+	if profile.is_user:
+		target_label.text = "上场位置：门将（固定）"
+		return
+	for slot in range(1, RunState.POSITION_COUNT):
+		if _run.lineup[slot] == profile.id:
+			target_label.text = "上场位置：%s" % RunState.POSITION_NAMES[slot]
+			return
+	target_label.text = "上场位置：未上场"
 
 
 ## 当前预览的敌方槽位对应角色；缺失时返回 null。
@@ -292,7 +338,7 @@ func _skill_name(skill_id: StringName) -> String:
 	if skill_id == &"":
 		return "—"
 	var skill := SKILL_TABLE.get_by_id(skill_id)
-	return skill.name if skill != null else String(skill_id)
+	return skill.get_display_text() if skill != null else String(skill_id)
 
 
 func _on_button_pressed() -> void:

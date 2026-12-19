@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="MapPreset" format=3 uid="uid://rd2dbhmss2nj"]
+[gd_resource type="Resource" script_class="MapPreset" format=3 uid="uid://beu3bhcq5lony"]
 
 [ext_resource type="Script" uid="uid://c2trxrr56xhdd" path="res://scripts/match/map_preset.gd" id="1_preset"]
 
@@ -8,6 +8,8 @@ id = &"wide_court"
 display_name = "开阔球场"
 width_cells = 23
 height_cells = 13
+goal_length_cells = 7
+goal_health = 2
 wall_cells = Array[Vector2i]([Vector2i(0, 0), Vector2i(22, 0), Vector2i(0, 12), Vector2i(22, 12)])
 slope_top_left_cells = Array[Vector2i]([Vector2i(1, 0), Vector2i(0, 1)])
 slope_top_right_cells = Array[Vector2i]([Vector2i(21, 0), Vector2i(22, 1)])

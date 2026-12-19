@@ -3,9 +3,14 @@ extends Control
 
 ## 比赛准备阶段的地图略缩图：按 MapPreset 绘制地形、球门与双方角色重生点。
 ## 重生点显示当前分配的角色名字，可点击并发出 spawn_pressed；
+## 我方前锋标记可拖动，也可接收队友拖动：拖到另一前锋位换位、拖到空白处下场、从名单拖入上场。
 ## 重生点位置与 Pitch 的规则一致：手动格优先，不足时使用默认槽位。
 
 signal spawn_pressed(is_own: bool, slot: int)
+signal member_dropped(profile_id: StringName, from_slot: int, target_slot: int)
+
+const DRAG_KIND := &"prepare_member"
+const DRAG_AVATAR := preload("res://scripts/flow/prepare_drag_avatar.gd")
 
 const BACKGROUND_COLOR := Color(0.08, 0.095, 0.125, 1.0)
 const FIELD_COLOR := Color(0.11, 0.19, 0.15, 1.0)
@@ -18,7 +23,7 @@ const GOAL_COLOR := Color(0.95, 0.8, 0.35, 1.0)
 const OWN_SPAWN_COLOR := Color(0.35, 0.65, 1.0, 1.0)
 const ENEMY_SPAWN_COLOR := Color(1.0, 0.4, 0.4, 1.0)
 const EMPTY_SPAWN_COLOR := Color(0.6, 0.66, 0.74, 0.8)
-const SELECTED_RING_COLOR := Color(1.0, 0.9, 0.35, 1.0)
+const DROP_TARGET_RING_COLOR := Color(0.55, 1.0, 0.62, 1.0)
 const BALL_SPAWN_COLOR := Color(1, 1, 1, 1)
 const LABEL_COLOR := Color(0.94, 0.97, 1.0, 1.0)
 const LABEL_BG_COLOR := Color(0.04, 0.05, 0.07, 0.85)
@@ -35,8 +40,10 @@ var _map: MapPreset
 ## 我方/敌方各槽位显示的角色名字；空字符串显示为“空”。
 var _own_names: Array[String] = ["", "", ""]
 var _enemy_names: Array[String] = ["", "", ""]
-## 当前选中的我方上场位置；-1 表示尚未选择。
-var _selected_own_slot := -1
+## 我方各槽位的队员 profile id，供地图上的己方前锋标记作为拖动来源。
+var _own_ids: Array[StringName] = [&"", &"", &""]
+## 当前拖动悬停的我方前锋位置；-1 表示没有有效落点。
+var _drop_target_slot := -1
 ## 最近一次绘制得到的可点击重生点：position、radius、is_own、slot。
 var _spawn_markers: Array[Dictionary] = []
 
@@ -44,6 +51,7 @@ var _spawn_markers: Array[Dictionary] = []
 func _ready() -> void:
 	resized.connect(queue_redraw)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_exited.connect(_on_mouse_exited)
 	queue_redraw()
 
 
@@ -53,17 +61,119 @@ func show_map(map_preset: MapPreset) -> void:
 	queue_redraw()
 
 
-## 更新双方重生点上方显示的角色名字；由比赛准备界面在选人变化后调用。
-func set_roster_names(own_names: Array[String], enemy_names: Array[String]) -> void:
+## 更新双方重生点上方显示的角色名字与我方槽位队员 id；由比赛准备界面在选人变化后调用。
+func set_roster_names(
+	own_names: Array[String],
+	enemy_names: Array[String],
+	own_ids: Array[StringName] = []
+) -> void:
 	_own_names = _names_of_size(own_names)
 	_enemy_names = _names_of_size(enemy_names)
+	_own_ids = _ids_of_size(own_ids)
 	queue_redraw()
 
 
-## 高亮当前选中的我方上场位置。
-func set_selected_own_slot(slot: int) -> void:
-	_selected_own_slot = slot
+## 从我方前锋标记开始拖动：只有已上场队友可拖动，玩家门将位不可拖动。
+func _get_drag_data(at_position: Vector2) -> Variant:
+	var slot := _own_forward_slot_at(at_position)
+	if slot < 0 or _own_ids[slot] == &"":
+		return null
+	set_drag_preview(DRAG_AVATAR.create(_own_names[slot], OWN_SPAWN_COLOR))
+	return {"kind": DRAG_KIND, "profile_id": _own_ids[slot], "from_slot": slot}
+
+
+## 拖动悬停在地图上时判定落点：名单拖入只能放到空/已有前锋位；
+## 场上队友可拖到另一前锋位换位或上场；拖到无任何重生点标记的空白处表示下场。
+func _can_drop_data(at_position: Vector2, data: Variant) -> bool:
+	if not _is_member_drag(data):
+		_set_drop_target_slot(-1)
+		return false
+	var payload: Dictionary = data
+	var target_slot := _own_forward_slot_at(at_position)
+	var from_slot := int(payload.get("from_slot", -1))
+	var accepted := false
+	if from_slot >= 0:
+		accepted = _can_drop_from_map(payload, from_slot, target_slot, at_position)
+	else:
+		accepted = target_slot >= 0
+	_set_drop_target_slot(target_slot if accepted else -1)
+	return accepted
+
+
+func _drop_data(at_position: Vector2, data: Variant) -> void:
+	var accepted := _can_drop_data(at_position, data)
+	_set_drop_target_slot(-1)
+	if not accepted:
+		return
+	var payload: Dictionary = data
+	var slot := _own_forward_slot_at(at_position)
+	member_dropped.emit(
+		StringName(payload.get("profile_id", &"")),
+		int(payload.get("from_slot", -1)),
+		slot
+	)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_DRAG_END:
+		_set_drop_target_slot(-1)
+
+
+func _on_mouse_exited() -> void:
+	_set_drop_target_slot(-1)
+
+
+func _set_drop_target_slot(slot: int) -> void:
+	if _drop_target_slot == slot:
+		return
+	_drop_target_slot = slot
 	queue_redraw()
+
+
+func _is_member_drag(data: Variant) -> bool:
+	if not (data is Dictionary):
+		return false
+	var payload: Dictionary = data
+	return (
+		payload.get("kind", &"") == DRAG_KIND
+		and StringName(payload.get("profile_id", &"")) != &""
+	)
+
+
+func _can_drop_from_map(
+	payload: Dictionary,
+	from_slot: int,
+	target_slot: int,
+	at_position: Vector2
+) -> bool:
+	if from_slot <= 0 or from_slot >= SPAWN_SLOT_COUNT:
+		return false
+	if _own_ids[from_slot] == &"":
+		return false
+	if StringName(payload.get("profile_id", &"")) != _own_ids[from_slot]:
+		return false
+	if target_slot >= 0:
+		return target_slot != from_slot
+	return _marker_at(at_position).is_empty()
+
+
+## 找到鼠标位置对应的我方前锋落点；门将位与敌方位置均不是落点。
+func _own_forward_slot_at(at_position: Vector2) -> int:
+	var marker := _marker_at(at_position)
+	if marker.is_empty() or not bool(marker.get("is_own", false)):
+		return -1
+	var slot := int(marker.get("slot", -1))
+	return slot if slot > 0 else -1
+
+
+## 找到鼠标位置下任意一方的重生点标记；空白处返回空字典。
+func _marker_at(at_position: Vector2) -> Dictionary:
+	for marker in _spawn_markers:
+		var center: Vector2 = marker.get("position", Vector2.ZERO)
+		var radius: float = marker.get("radius", 0.0)
+		if at_position.distance_to(center) <= radius + 10.0:
+			return marker
+	return {}
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -87,6 +197,13 @@ func _names_of_size(source: Array[String]) -> Array[String]:
 	var result: Array[String] = []
 	for index in range(SPAWN_SLOT_COUNT):
 		result.append(source[index] if index < source.size() else "")
+	return result
+
+
+func _ids_of_size(source: Array[StringName]) -> Array[StringName]:
+	var result: Array[StringName] = []
+	for index in range(SPAWN_SLOT_COUNT):
+		result.append(source[index] if index < source.size() else &"")
 	return result
 
 
@@ -133,29 +250,20 @@ func _draw_center_line(field_rect: Rect2) -> void:
 	)
 
 
-## 外围墙环：四周各一格，左右墙中央留出球门开口。
+## 外围墙环：四周各一格，左右墙按当前地图的球门长度与上下偏移留出球门开口。
 func _draw_outer_walls(grid: Vector2i, origin: Vector2, cell: float) -> void:
-	var opening_start := maxi((grid.y - MapPreset.GOAL_OPENING_CELLS) / 2, 0)
-	var opening_end := opening_start + MapPreset.GOAL_OPENING_CELLS
-
-	for x in range(-1, grid.x + 1):
-		draw_rect(_cell_rect(Vector2i(x, -1), origin, cell), WALL_COLOR)
-		draw_rect(_cell_rect(Vector2i(x, grid.y), origin, cell), WALL_COLOR)
-
-	for y in range(0, grid.y):
-		if y >= opening_start and y < opening_end:
-			continue
-		draw_rect(_cell_rect(Vector2i(-1, y), origin, cell), WALL_COLOR)
-		draw_rect(_cell_rect(Vector2i(grid.x, y), origin, cell), WALL_COLOR)
+	for cell_coord in _map.get_perimeter_wall_cells():
+		draw_rect(_cell_rect(cell_coord, origin, cell), WALL_COLOR)
 
 
-## 球门：左右各一个 1 格宽 × 5 格高的矩形，位于外围墙外一格。
+## 球门：左右各一个 1 格宽、长度由地图预设决定的矩形，直接占据外围墙环的开口格并按预设上下偏移。
 func _draw_goals(grid: Vector2i, origin: Vector2, cell: float) -> void:
-	var opening_start := maxi((grid.y - MapPreset.GOAL_OPENING_CELLS) / 2, 0)
-	for x in [-2, grid.x + 1]:
+	var opening_start := _map.get_goal_opening_start()
+	var goal_length := float(_map.get_goal_length_cells())
+	for x in [-1, grid.x]:
 		var rect := Rect2(
 			origin + Vector2(x + 1, opening_start + 1) * cell,
-			Vector2(cell, cell * float(MapPreset.GOAL_OPENING_CELLS))
+			Vector2(cell, cell * goal_length)
 		)
 		draw_rect(rect, GOAL_COLOR, false, 2.0)
 
@@ -267,7 +375,7 @@ func _draw_ball_spawn(grid: Vector2i, origin: Vector2, cell: float, field_rect: 
 		draw_circle(field_rect.get_center(), cell * 0.16, BALL_SPAWN_COLOR)
 
 
-## 双方 3 个角色重生点：显示角色名字，选中我方位置时画高亮环。
+## 双方 3 个角色重生点：显示角色名字，拖动悬停在我方前锋位时画落点高亮环。
 func _draw_spawns(grid: Vector2i, field_rect: Rect2, cell: float) -> void:
 	var positions := _spawn_world_positions(grid)
 	var radius := maxf(cell * 0.32, 6.0)
@@ -293,8 +401,8 @@ func _draw_spawns(grid: Vector2i, field_rect: Rect2, cell: float) -> void:
 			else:
 				draw_arc(screen_position, radius, 0.0, TAU, 24, EMPTY_SPAWN_COLOR, 2.0)
 
-			if is_own and slot == _selected_own_slot:
-				draw_arc(screen_position, radius + 4.0, 0.0, TAU, 28, SELECTED_RING_COLOR, 2.0)
+			if is_own and slot == _drop_target_slot:
+				draw_arc(screen_position, radius + 4.0, 0.0, TAU, 28, DROP_TARGET_RING_COLOR, 3.0)
 
 			_draw_spawn_name(screen_position, radius, name_text if has_player else "空", cell)
 

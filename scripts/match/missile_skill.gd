@@ -12,7 +12,7 @@ const MISSILE_SCENE: PackedScene = preload("res://scenes/match/skill_missile.tsc
 ## 最大飞行距离，单位：像素；到达后消失。
 @export var max_distance: float = 600.0
 ## 命中角色时造成的伤害。
-@export var damage: float = 12.0
+@export var damage: float = 22.0
 ## 重攻击的击退速度，单位：像素/秒。
 @export var knockback_speed: float = 240.0
 ## 重攻击的击退持续时间，单位：秒。

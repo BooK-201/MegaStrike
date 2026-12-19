@@ -50,10 +50,20 @@ func _update_skill_aim() -> void:
 	if Input.is_action_just_pressed("player_skill_2"):
 		pressed_slot = 1
 	if pressed_slot >= 0:
-		# 冲锋中按技能键：先主动停止冲锋（惯性减速），本次不开始瞄准或释放技能。
 		if is_rocket_charge_active():
-			request_stop_rocket_charge()
-		else:
+			var pressed_skill := get_skill(pressed_slot)
+			if pressed_skill is RocketChargeSkill:
+				# 按冲撞键本身只主动停止当前冲撞，不开始重新瞄准。
+				request_stop_rocket_charge()
+				pressed_slot = -1
+			elif pressed_skill != null and pressed_skill.has_tag(Skill.TAG_MELEE):
+				if pressed_skill.has_tag(Skill.TAG_MOVEMENT):
+					# 带位移词条的近战技能在冲撞期间不可释放，也不影响当前冲撞。
+					pressed_slot = -1
+				# 其余近战技能可直接瞄准，冲撞继续。
+			else:
+				request_stop_rocket_charge()
+		if pressed_slot >= 0:
 			_begin_skill_aim(pressed_slot)
 
 	if _aim_slot < 0:
@@ -61,7 +71,7 @@ func _update_skill_aim() -> void:
 	if get_skill(_aim_slot) == null:
 		_clear_skill_aim()
 		return
-	if is_action_locked() and not is_skill_charging(_aim_slot):
+	if is_skill_use_locked() and not is_skill_charging(_aim_slot):
 		_clear_skill_aim()
 		return
 
@@ -90,13 +100,14 @@ func _update_skill_aim() -> void:
 	if aim_skill != null and aim_skill.uses_hold() and not is_skill_charging(_aim_slot) and skill_available:
 		begin_skill_hold(_aim_slot, aim_direction)
 	_skill_preview.show_preview(
-		aim_skill, aim_direction, get_skill_charge_elapsed(_aim_slot), skill_available)
+		aim_skill, aim_direction, get_skill_charge_elapsed(_aim_slot), skill_available,
+		is_skill_charging(_aim_slot))
 
 
 ## 开始瞄准指定技能栏位；空栏位或行动锁定时忽略。
 ## 需要按住蓄力的技能在按下的瞬间开始蓄力，方向在松开时按当前瞄准方向结算。
 func _begin_skill_aim(slot: int) -> void:
-	if is_action_locked() or get_skill(slot) == null:
+	if is_skill_use_locked() or get_skill(slot) == null:
 		return
 	_aim_slot = slot
 	var skill := get_skill(slot)

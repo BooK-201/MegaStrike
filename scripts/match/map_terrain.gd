@@ -217,20 +217,12 @@ func _has_bounce_shapes() -> bool:
 
 ## 外围墙环与内部墙格（外围墙的格子坐标以内部网格为基准，向外多出一圈）。
 func _wall_cells() -> Array[Vector2i]:
-	var cells: Array[Vector2i] = []
 	var size := _grid_size()
-	var opening_start := maxi((size.y - MapPreset.GOAL_OPENING_CELLS) / 2, 0)
-	var opening_end := opening_start + MapPreset.GOAL_OPENING_CELLS
-
-	for x in range(-1, size.x + 1):
-		cells.append(Vector2i(x, -1))
-		cells.append(Vector2i(x, size.y))
-
-	for y in range(0, size.y):
-		if y >= opening_start and y < opening_end:
-			continue
-		cells.append(Vector2i(-1, y))
-		cells.append(Vector2i(size.x, y))
+	var cells: Array[Vector2i]
+	if map_preset != null:
+		cells = map_preset.get_perimeter_wall_cells()
+	else:
+		cells = MapPreset.perimeter_wall_cells(size)
 
 	if map_preset != null:
 		for cell in map_preset.wall_cells:

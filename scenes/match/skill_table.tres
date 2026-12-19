@@ -12,12 +12,12 @@
 [ext_resource type="Script" uid="uid://cva436h6n3o4s" path="res://scripts/match/hook_skill.gd" id="10_hook"]
 [ext_resource type="Script" uid="uid://do3fkh58vfjfi" path="res://scripts/match/volley_skill.gd" id="11_volley"]
 [ext_resource type="Script" uid="uid://bbxtqt3ulrhn1" path="res://scripts/match/flying_kick_skill.gd" id="12_flying_kick"]
-[ext_resource type="Script" path="res://scripts/match/rocket_charge_skill.gd" id="13_rocket_charge"]
-[ext_resource type="Script" path="res://scripts/match/hammer_swing_skill.gd" id="14_hammer_swing"]
-[ext_resource type="Script" path="res://scripts/match/overdrive_skill.gd" id="15_overdrive"]
-[ext_resource type="Script" path="res://scripts/match/deploy_turret_skill.gd" id="16_deploy_turret"]
-[ext_resource type="Script" path="res://scripts/match/flail_smash_skill.gd" id="17_flail_smash"]
-[ext_resource type="Script" path="res://scripts/match/shield_bash_skill.gd" id="18_shield_bash"]
+[ext_resource type="Script" uid="uid://c7osrqpnqjs0v" path="res://scripts/match/rocket_charge_skill.gd" id="13_rocket_charge"]
+[ext_resource type="Script" uid="uid://bm8ip1inw6kde" path="res://scripts/match/hammer_swing_skill.gd" id="14_hammer_swing"]
+[ext_resource type="Script" uid="uid://dg0mws8yocmkm" path="res://scripts/match/overdrive_skill.gd" id="15_overdrive"]
+[ext_resource type="Script" uid="uid://dpuahb3eyv0bp" path="res://scripts/match/deploy_turret_skill.gd" id="16_deploy_turret"]
+[ext_resource type="Script" uid="uid://bi8m4jxuuydrb" path="res://scripts/match/flail_smash_skill.gd" id="17_flail_smash"]
+[ext_resource type="Script" uid="uid://nw56g6rpn5pc" path="res://scripts/match/shield_bash_skill.gd" id="18_shield_bash"]
 
 [sub_resource type="Resource" id="Resource_missile"]
 resource_name = "飞弹"
@@ -26,6 +26,7 @@ id = &"missile"
 name = "飞弹"
 cooldown = 4.0
 icon_color = Color(0.72, 0.36, 0.12, 1)
+tags = Array[StringName]([&"投射物"])
 
 [sub_resource type="Resource" id="Resource_heavy_punch"]
 resource_name = "重拳"
@@ -34,6 +35,7 @@ id = &"heavy_punch"
 name = "重拳"
 cooldown = 5.0
 icon_color = Color(0.62, 0.2, 0.22, 1)
+tags = Array[StringName]([&"近战"])
 
 [sub_resource type="Resource" id="Resource_speed_boost"]
 resource_name = "加速"
@@ -42,6 +44,7 @@ id = &"speed_boost"
 name = "加速"
 cooldown = 6.0
 icon_color = Color(0.16, 0.5, 0.3, 1)
+tags = Array[StringName]([&"加速"])
 
 [sub_resource type="Resource" id="Resource_jump"]
 resource_name = "跳跃"
@@ -50,6 +53,7 @@ id = &"jump"
 name = "跳跃"
 cooldown = 4.0
 icon_color = Color(0.18, 0.35, 0.7, 1)
+tags = Array[StringName]([&"位移"])
 
 [sub_resource type="Resource" id="Resource_barrier"]
 resource_name = "屏障"
@@ -58,6 +62,7 @@ id = &"barrier"
 name = "屏障"
 cooldown = 8.0
 icon_color = Color(0.15, 0.48, 0.58, 1)
+tags = Array[StringName]([&"屏障"])
 
 [sub_resource type="Resource" id="Resource_supernova"]
 resource_name = "超新星"
@@ -66,6 +71,7 @@ id = &"supernova"
 name = "超新星"
 cooldown = 7.0
 icon_color = Color(0.75, 0.45, 0.85, 1)
+tags = Array[StringName]([&"近战"])
 
 [sub_resource type="Resource" id="Resource_burst_missile"]
 resource_name = "爆裂飞弹"
@@ -74,6 +80,7 @@ id = &"burst_missile"
 name = "爆裂飞弹"
 cooldown = 5.0
 icon_color = Color(0.85, 0.3, 0.18, 1)
+tags = Array[StringName]([&"投射物"])
 
 [sub_resource type="Resource" id="Resource_hook"]
 resource_name = "钩子"
@@ -82,6 +89,7 @@ id = &"hook"
 name = "钩子"
 cooldown = 5.0
 icon_color = Color(0.3, 0.65, 0.35, 1)
+tags = Array[StringName]([&"投射物"])
 
 [sub_resource type="Resource" id="Resource_volley"]
 resource_name = "连射"
@@ -90,6 +98,7 @@ id = &"volley"
 name = "连射"
 cooldown = 6.0
 icon_color = Color(0.8, 0.55, 0.2, 1)
+tags = Array[StringName]([&"投射物"])
 
 [sub_resource type="Resource" id="Resource_flying_kick"]
 resource_name = "飞踢"
@@ -98,14 +107,16 @@ id = &"flying_kick"
 name = "飞踢"
 cooldown = 4.0
 icon_color = Color(0.9, 0.65, 0.35, 1)
+tags = Array[StringName]([&"位移", &"近战"])
 
 [sub_resource type="Resource" id="Resource_rocket_charge"]
-resource_name = "火箭冲锋"
+resource_name = "火箭冲撞"
 script = ExtResource("13_rocket_charge")
 id = &"rocket_charge"
-name = "火箭冲锋"
+name = "火箭冲撞"
 cooldown = 5.0
 icon_color = Color(0.82, 0.34, 0.16, 1)
+tags = Array[StringName]([&"位移", &"近战"])
 
 [sub_resource type="Resource" id="Resource_hammer_swing"]
 resource_name = "重锤挥击"
@@ -114,6 +125,7 @@ id = &"hammer_swing"
 name = "重锤挥击"
 cooldown = 4.5
 icon_color = Color(0.55, 0.27, 0.2, 1)
+tags = Array[StringName]([&"近战"])
 
 [sub_resource type="Resource" id="Resource_overdrive"]
 resource_name = "过载加速"
@@ -122,6 +134,7 @@ id = &"overdrive"
 name = "过载加速"
 cooldown = 7.0
 icon_color = Color(0.95, 0.58, 0.16, 1)
+tags = Array[StringName]([&"加速"])
 
 [sub_resource type="Resource" id="Resource_deploy_turret"]
 resource_name = "召唤炮台"
@@ -130,6 +143,7 @@ id = &"deploy_turret"
 name = "召唤炮台"
 cooldown = 8.0
 icon_color = Color(0.66, 0.5, 0.24, 1)
+tags = Array[StringName]([&"召唤"])
 
 [sub_resource type="Resource" id="Resource_flail_smash"]
 resource_name = "摆锤击"
@@ -138,6 +152,7 @@ id = &"flail_smash"
 name = "摆锤击"
 cooldown = 5.0
 icon_color = Color(0.52, 0.26, 0.5, 1)
+tags = Array[StringName]([&"近战"])
 
 [sub_resource type="Resource" id="Resource_shield_bash"]
 resource_name = "盾击"
@@ -146,6 +161,7 @@ id = &"shield_bash"
 name = "盾击"
 cooldown = 5.0
 icon_color = Color(0.26, 0.5, 0.65, 1)
+tags = Array[StringName]([&"屏障", &"位移"])
 
 [resource]
 script = ExtResource("1_table")

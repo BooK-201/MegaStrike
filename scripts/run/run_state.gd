@@ -7,8 +7,8 @@ extends RefCounted
 ## 其他随机（例如界面上留空时自动生成种子）走全局随机，不消耗种子流，
 ## 这样同一个种子在同一操作顺序下总能得到同一支队伍、地图序列与对手队伍序列。
 
-## 默认队友数量。
-const TEAMMATE_COUNT: int = 2
+## 默认开局随机队友数量；玩家本人固定占用门将位，四名队友竞争两个前锋位。
+const TEAMMATE_COUNT: int = 4
 
 ## 上场位置数量：与球场我方 3 个角色重生点槽位一一对应。
 const POSITION_COUNT: int = 3
@@ -26,7 +26,8 @@ var map_pool_tag: StringName = &""
 var roster: Array[UnitProfile] = []
 
 ## 各上场位置的队员 profile id；空字符串表示该位置无人。
-## 顺序与 POSITION_NAMES 一致；同一 profile 最多占用一个位置。
+## 顺序与 POSITION_NAMES 一致；玩家固定占用门将位，队友只能占用前锋位。
+## 同一 profile 最多占用一个位置。
 ## 比赛结束后不重置，因此下一次准备阶段自动沿用上一场的选择。
 var lineup: Array[StringName] = [&"", &"", &""]
 
@@ -57,7 +58,7 @@ func start_new_run(
 		push_error("RunState：角色模板表中找不到 %s。" % String(player_character_id))
 		return false
 
-	# 队友池排除玩家所选角色，保证两个队友与玩家角色都不同。
+	# 队友池排除玩家所选角色；抽取后从池中移除，保证所有队友与玩家角色都不同。
 	var pool: Array[CharacterTemplate] = []
 	for character in table.characters:
 		if character != null and character.id != player_character_id:
@@ -87,7 +88,7 @@ func start_new_run(
 		new_roster.append(teammate)
 
 	roster = new_roster
-	lineup = [&"", &"", &""]
+	lineup = [player_profile.id, &"", &""]
 	run_seed = seed_value
 	_seed_rng.seed = run_seed
 	_map_rng.seed = hash("%d:map" % seed_value)
@@ -128,19 +129,43 @@ func get_lineup_profile(position: int) -> UnitProfile:
 	return get_profile_by_id(lineup[position])
 
 
-## 设置某位置的上场队员；传空字符串表示清空该位置。
+## 设置某位置的上场队员；门将位只能且必须由玩家占用，前锋位可传空字符串清空。
+## 玩家不能移到前锋位，队友不能占用门将位。
 ## 同一名队员已占用的其他位置会被清空，保证一人只上一个位置；失败时不改状态。
 func set_lineup_slot(position: int, profile_id: StringName) -> bool:
 	if position < 0 or position >= POSITION_COUNT:
 		return false
-	if profile_id != &"" and get_profile_by_id(profile_id) == null:
-		return false
-
+	var profile := get_profile_by_id(profile_id)
+	if position == 0:
+		if profile == null or not profile.is_user:
+			return false
+		lineup[0] = profile_id
+		return true
 	if profile_id != &"":
-		for index in range(POSITION_COUNT):
+		if profile == null or profile.is_user:
+			return false
+		for index in range(1, POSITION_COUNT):
 			if index != position and lineup[index] == profile_id:
 				lineup[index] = &""
 	lineup[position] = profile_id
+	return true
+
+
+## 交换两个前锋位置的队员；前锋位可为空，门将位不参与交换，失败时不改状态。
+func swap_lineup_slots(slot_a: int, slot_b: int) -> bool:
+	if slot_a <= 0 or slot_a >= POSITION_COUNT or slot_b <= 0 or slot_b >= POSITION_COUNT:
+		return false
+	if slot_a == slot_b:
+		return true
+	for slot in [slot_a, slot_b]:
+		if lineup[slot] == &"":
+			continue
+		var profile := get_profile_by_id(lineup[slot])
+		if profile == null or profile.is_user:
+			return false
+	var swapped := lineup[slot_a]
+	lineup[slot_a] = lineup[slot_b]
+	lineup[slot_b] = swapped
 	return true
 
 

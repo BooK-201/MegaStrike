@@ -8,9 +8,9 @@ const HOOK_SCENE: PackedScene = preload("res://scenes/match/skill_hook_projectil
 
 @export_group("钩子")
 ## 投射物初速，单位：像素/秒。
-@export var projectile_speed: float = 420.0
+@export var projectile_speed: float = 520.0
 ## 每秒减速量，单位：像素/秒²。
-@export var deceleration: float = 320.0
+@export var deceleration: float = 620.0
 ## 最大飞行距离，单位：像素。
 @export var max_distance: float = 420.0
 ## 最大存在时间，单位：秒；到时间后消失。
@@ -18,11 +18,11 @@ const HOOK_SCENE: PackedScene = preload("res://scenes/match/skill_hook_projectil
 ## 命中角色时的拉动击退速度，单位：像素/秒。
 @export var pull_speed: float = 260.0
 ## 拉动击退的持续时间，单位：秒。
-@export var pull_duration: float = 0.25
+@export var pull_duration: float = 0.45
 ## 命中球时赋予球的拉回速度，单位：像素/秒。
 @export var ball_pull_speed: float = 320.0
 ## 命中角色时造成的伤害。
-@export var damage: float = 12.0
+@export var damage: float = 22.0
 ## 椭圆投射物的长轴尺寸，单位：像素。
 @export var projectile_length: float = 42.0
 ## 椭圆投射物的短轴尺寸，单位：像素。

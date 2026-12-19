@@ -7,7 +7,9 @@ const MAP_TABLE_PATH := "res://scenes/match/map_table.tres"
 const MAPS_DIR := "res://scenes/match/maps"
 const CELL_SIZE := 32.0
 const GRID_MARGIN := 24.0
-const TOP_BAR_HEIGHT := 224.0
+## 网格左右为球门本体预留的一格宽度，保证画在边界外的球门完整可见。
+const GOAL_RING_WIDTH := MapPreset.CELL_SIZE
+const TOP_BAR_HEIGHT := 264.0
 const MIN_FIELD_CELLS := 5
 const MAX_FIELD_CELLS := 40
 
@@ -100,6 +102,10 @@ var _pending_selection := -1
 var _map_option: OptionButton
 var _width_spin: SpinBox
 var _height_spin: SpinBox
+var _goal_length_spin: SpinBox
+var _goal_offset_spin: SpinBox
+var _goal_health_spin: SpinBox
+var _goal_controls_syncing := false
 var _status_label: Label
 var _map_id_edit: LineEdit
 var _map_name_edit: LineEdit
@@ -212,21 +218,17 @@ func _draw() -> void:
 
 			draw_rect(grid, GRID_BORDER_COLOR, false, 2.0)
 
-			var opening_start := maxi((_working_map.height_cells - MapPreset.GOAL_OPENING_CELLS) / 2, 0)
-			var marker_height := float(MapPreset.GOAL_OPENING_CELLS) * cell_size.y
-			var marker_top := grid.position.y + float(opening_start) * cell_size.y
-			draw_line(
-				Vector2(grid.position.x, marker_top),
-				Vector2(grid.position.x, marker_top + marker_height),
-				GOAL_MARKER_COLOR,
-				5.0
-			)
-			draw_line(
-				Vector2(grid.position.x + grid.size.x, marker_top),
-				Vector2(grid.position.x + grid.size.x, marker_top + marker_height),
-				GOAL_MARKER_COLOR,
-				5.0
-			)
+			var opening_start := _working_map.get_goal_opening_start()
+			var goal_height := float(_working_map.get_goal_length_cells()) * cell_size.y
+			var goal_top := grid.position.y + float(opening_start) * cell_size.y
+			var goal_health_text := str(_working_map.get_goal_health())
+			for goal_rect in [
+				Rect2(Vector2(grid.position.x - cell_size.x, goal_top), Vector2(cell_size.x, goal_height)),
+				Rect2(Vector2(grid.position.x + grid.size.x, goal_top), Vector2(cell_size.x, goal_height)),
+			]:
+				draw_rect(goal_rect, GOAL_MARKER_COLOR)
+				draw_rect(goal_rect, GRID_BORDER_COLOR, false, 2.0)
+				_draw_goal_health_number(goal_rect, goal_health_text)
 
 			var spawn_radius := minf(cell_size.x, cell_size.y) * 0.24
 			for cell in _working_map.ball_spawn_cells:
@@ -272,6 +274,28 @@ func _draw() -> void:
 func _draw_barrier_polygon(points: PackedVector2Array) -> void:
 	draw_colored_polygon(points, BARRIER_FILL_COLOR)
 	_draw_polygon_outline(points, BARRIER_OUTLINE_COLOR)
+
+
+## 在地图编辑器的球门格中央绘制该地图的球门血量，与游戏内球门显示一致。
+func _draw_goal_health_number(goal_rect: Rect2, text: String) -> void:
+	var font := ThemeDB.fallback_font
+	if font == null:
+		return
+	var font_size := clampi(int(goal_rect.size.x * 0.66), 9, 22)
+	var available_width := goal_rect.size.x - 4.0
+	var text_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	if text_width > available_width and text_width > 0.0:
+		font_size = maxi(8, int(floor(float(font_size) * available_width / text_width)))
+	var baseline_y := goal_rect.get_center().y + (font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5
+	draw_string(
+		font,
+		Vector2(goal_rect.position.x, baseline_y),
+		text,
+		HORIZONTAL_ALIGNMENT_CENTER,
+		goal_rect.size.x,
+		font_size,
+		Color(0.03, 0.08, 0.05, 0.95)
+	)
 
 
 func _draw_polygon_outline(points: PackedVector2Array, color: Color) -> void:
@@ -433,6 +457,31 @@ func _build_toolbar() -> void:
 	mirror_check.button_pressed = _mirror_enabled
 	mirror_check.toggled.connect(_on_mirror_toggled)
 	row_one.add_child(mirror_check)
+
+	var row_goal := HBoxContainer.new()
+	row_goal.add_theme_constant_override("separation", 8)
+	rows.add_child(row_goal)
+
+	row_goal.add_child(_make_label("球门"))
+	row_goal.add_child(_make_label("长度（格）"))
+	_goal_length_spin = _make_spin_box()
+	_goal_length_spin.tooltip_text = "球门开口与球门本体的纵向长度（格）；不能超过场地高度"
+	_goal_length_spin.value_changed.connect(_on_goal_length_changed)
+	row_goal.add_child(_goal_length_spin)
+
+	row_goal.add_child(_make_label("上下偏移（格）"))
+	_goal_offset_spin = _make_spin_box()
+	_goal_offset_spin.tooltip_text = "球门中心相对场地中心的上下偏移：正值向下、负值向上；范围随高度与长度变化"
+	_goal_offset_spin.value_changed.connect(_on_goal_offset_changed)
+	row_goal.add_child(_goal_offset_spin)
+
+	row_goal.add_child(_make_label("血量"))
+	_goal_health_spin = _make_spin_box()
+	_goal_health_spin.min_value = 1.0
+	_goal_health_spin.max_value = 99.0
+	_goal_health_spin.tooltip_text = "球门最大生命值；每次开球恢复，球门中央显示剩余血量数字"
+	_goal_health_spin.value_changed.connect(_on_goal_health_changed)
+	row_goal.add_child(_goal_health_spin)
 
 	var row_two := HBoxContainer.new()
 	row_two.add_theme_constant_override("separation", 8)
@@ -651,6 +700,7 @@ func _load_map_table(select_path: String = "") -> void:
 		_dirty = false
 		_notice = "无法加载地图表"
 		_update_map_info_controls()
+		_update_goal_controls()
 		_refresh_status()
 		queue_redraw()
 		return
@@ -671,6 +721,7 @@ func _load_map_table(select_path: String = "") -> void:
 		_dirty = false
 		_notice = "地图表中没有可编辑的地图"
 		_update_map_info_controls()
+		_update_goal_controls()
 		_refresh_status()
 		queue_redraw()
 		return
@@ -693,6 +744,7 @@ func _load_map(map_index: int) -> void:
 		_dirty = false
 		_notice = "无法读取地图文件：" + path.get_file()
 		_update_map_info_controls()
+		_update_goal_controls()
 		_refresh_status()
 		queue_redraw()
 		return
@@ -700,12 +752,14 @@ func _load_map(map_index: int) -> void:
 	_current_index = map_index
 	_source_path = path
 	_working_map = fresh_map
-	_notice = ""
+	var goal_adjusted := fresh_map.clamp_goal_settings()
+	_notice = "球门参数已按场地高度修正" if goal_adjusted else ""
 	if _map_option.selected != map_index:
 		_map_option.select(map_index)
 	_update_size_controls()
+	_update_goal_controls()
 	_update_map_info_controls()
-	_dirty = false
+	_dirty = goal_adjusted
 	_refresh_status()
 	queue_redraw()
 
@@ -922,6 +976,61 @@ func _update_size_controls() -> void:
 	_height_spin.set_value_no_signal(float(_working_map.height_cells))
 
 
+func _update_goal_controls() -> void:
+	if _goal_length_spin == null:
+		return
+	_goal_controls_syncing = true
+	if _working_map == null:
+		_goal_length_spin.min_value = 1.0
+		_goal_length_spin.max_value = 1.0
+		_goal_length_spin.set_value_no_signal(1.0)
+		_goal_offset_spin.min_value = 0.0
+		_goal_offset_spin.max_value = 0.0
+		_goal_offset_spin.set_value_no_signal(0.0)
+		_goal_health_spin.set_value_no_signal(1.0)
+	else:
+		_goal_length_spin.min_value = 1.0
+		_goal_length_spin.max_value = float(maxi(_working_map.height_cells, 1))
+		_goal_length_spin.set_value_no_signal(float(_working_map.goal_length_cells))
+		var bounds := _working_map.get_goal_offset_bounds()
+		_goal_offset_spin.min_value = float(bounds.x)
+		_goal_offset_spin.max_value = float(bounds.y)
+		_goal_offset_spin.set_value_no_signal(float(_working_map.goal_offset_cells))
+		_goal_health_spin.set_value_no_signal(float(_working_map.goal_health))
+	_goal_controls_syncing = false
+
+
+func _on_goal_length_changed(value: float) -> void:
+	if _goal_controls_syncing or _working_map == null:
+		return
+	_working_map.goal_length_cells = int(round(value))
+	_apply_goal_setting_change("球门长度已更新")
+
+
+func _on_goal_offset_changed(value: float) -> void:
+	if _goal_controls_syncing or _working_map == null:
+		return
+	_working_map.goal_offset_cells = int(round(value))
+	_apply_goal_setting_change("球门上下偏移已更新")
+
+
+func _on_goal_health_changed(value: float) -> void:
+	if _goal_controls_syncing or _working_map == null:
+		return
+	_working_map.goal_health = int(round(value))
+	_apply_goal_setting_change("球门血量已更新")
+
+
+## 球门参数改动只修改当前地图资源；长度变化导致偏移越界时自动修正到允许范围。
+func _apply_goal_setting_change(message: String) -> void:
+	var adjusted := _working_map.clamp_goal_settings()
+	_notice = message + ("；已按场地高度修正到合法范围" if adjusted else "")
+	_dirty = true
+	_update_goal_controls()
+	_refresh_status()
+	queue_redraw()
+
+
 func _refresh_status() -> void:
 	if _status_label == null:
 		return
@@ -947,10 +1056,11 @@ func _grid_rect() -> Rect2:
 	if _working_map == null:
 		return Rect2()
 
+	var horizontal_margin := GRID_MARGIN + GOAL_RING_WIDTH
 	var area := Rect2(
-		GRID_MARGIN,
+		horizontal_margin,
 		TOP_BAR_HEIGHT + GRID_MARGIN,
-		maxf(size.x - GRID_MARGIN * 2.0, 1.0),
+		maxf(size.x - horizontal_margin * 2.0, 1.0),
 		maxf(size.y - TOP_BAR_HEIGHT - GRID_MARGIN * 2.0, 1.0)
 	)
 	var grid_size := Vector2(_working_map.width_cells, _working_map.height_cells) * CELL_SIZE
@@ -1418,6 +1528,7 @@ func _on_apply_size_pressed() -> void:
 
 	_working_map.width_cells = new_width
 	_working_map.height_cells = new_height
+	var goal_adjusted := _working_map.clamp_goal_settings()
 	var grid_size := Vector2i(new_width, new_height)
 	var removed := 0
 	for cells in _all_cell_arrays():
@@ -1431,7 +1542,10 @@ func _on_apply_size_pressed() -> void:
 		_notice = "尺寸已应用"
 	if _mirror_enabled:
 		_notice += "，镜像已按左半边重建"
+	if goal_adjusted:
+		_notice += "，球门参数已按新高度修正"
 	_update_size_controls()
+	_update_goal_controls()
 	_refresh_status()
 	queue_redraw()
 

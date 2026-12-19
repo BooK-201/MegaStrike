@@ -5,8 +5,8 @@ extends Node2D
 ## 只负责绘制，不参与判定、碰撞、冷却或输入映射；由 Player 或蓄力技能创建并驱动。
 
 ## 预览填充与描边的透明度；就绪时使用技能资源上的 icon_color。
-const FILL_ALPHA := 0.2
-const OUTLINE_ALPHA := 0.75
+const FILL_ALPHA := 0.1
+const OUTLINE_ALPHA := 0.375
 const LINE_WIDTH := 1.5
 const DASH_LENGTH := 8.0
 ## 技能冷却或生效中不可用时的灰色预览。
@@ -22,12 +22,17 @@ var direction := Vector2.RIGHT
 var charge_elapsed := 0.0
 ## 当前预览是否可用；不可用时改用灰色，表示冷却或持续生效尚未结束。
 var available := true
+## 蓄力或前摇阶段是否使用队伍范围配色（我方蓝、敌方红，敌方更不透明）。
+var use_team_range_colors := false
 ## 自动跟随的蓄力技能栏位；-1 表示由外部逐帧传入已蓄力时间。
 var _follow_charge_slot := -1
+## 自动跟随前摇行动锁的施放者与 token；-1 表示当前不是前摇预览。
+var _follow_windup_caster: Unit
+var _follow_windup_token := -1
 
 
 func _ready() -> void:
-	z_index = 1
+	z_index = -1
 	visible = false
 	set_process(false)
 
@@ -35,14 +40,33 @@ func _ready() -> void:
 ## 让预览自动跟随指定栏位的蓄力；蓄力结束后自动隐藏。
 func follow_charge(target_skill: Skill, aim_direction: Vector2, slot: int) -> void:
 	_follow_charge_slot = slot
+	_follow_windup_caster = null
+	_follow_windup_token = -1
 	var elapsed := 0.0
 	if owner_unit != null:
 		elapsed = owner_unit.get_skill_charge_elapsed(slot)
-	show_preview(target_skill, aim_direction, elapsed, true)
+	show_preview(target_skill, aim_direction, elapsed, true, true)
 	set_process(_follow_charge_slot >= 0)
 
 
+## 让预览跟随一次前摇行动锁；行动锁失效或被打断时自动隐藏。
+func follow_windup(target_skill: Skill, aim_direction: Vector2, slot: int, action_token: int) -> void:
+	_follow_charge_slot = -1
+	_follow_windup_caster = owner_unit
+	_follow_windup_token = action_token
+	show_preview(target_skill, aim_direction, 0.0, true, true)
+	set_process(_follow_windup_token >= 0)
+
+
 func _process(_delta: float) -> void:
+	if _follow_windup_token >= 0:
+		if (
+			_follow_windup_caster == null
+			or not is_instance_valid(_follow_windup_caster)
+			or not _follow_windup_caster.is_skill_action_active(_follow_windup_token)
+		):
+			clear_preview()
+		return
 	if _follow_charge_slot < 0:
 		return
 	if skill == null or owner_unit == null or not owner_unit.is_skill_charging(_follow_charge_slot):
@@ -57,7 +81,8 @@ func show_preview(
 	target_skill: Skill,
 	aim_direction: Vector2,
 	elapsed: float = 0.0,
-	skill_available: bool = true
+	skill_available: bool = true,
+	team_range_colors: bool = false
 ) -> void:
 	if target_skill == null:
 		clear_preview()
@@ -73,6 +98,7 @@ func show_preview(
 	direction = resolved_direction.normalized()
 	charge_elapsed = maxf(elapsed, 0.0)
 	available = skill_available
+	use_team_range_colors = team_range_colors
 	visible = true
 	queue_redraw()
 
@@ -81,7 +107,10 @@ func show_preview(
 func clear_preview() -> void:
 	skill = null
 	visible = false
+	use_team_range_colors = false
 	_follow_charge_slot = -1
+	_follow_windup_caster = null
+	_follow_windup_token = -1
 	set_process(false)
 	queue_redraw()
 
@@ -92,9 +121,16 @@ func _draw() -> void:
 
 	var base_color := skill.icon_color if available else UNAVAILABLE_COLOR
 	var fill := base_color
-	fill.a = FILL_ALPHA
 	var outline := base_color
-	outline.a = OUTLINE_ALPHA
+	if use_team_range_colors:
+		base_color = SkillTelegraphVisual.get_team_range_color(owner_unit.team)
+		fill = base_color
+		fill.a = SkillTelegraphVisual.get_windup_fill_alpha(owner_unit.team)
+		outline = base_color
+		outline.a = SkillTelegraphVisual.get_outline_alpha(owner_unit.team)
+	else:
+		fill.a = FILL_ALPHA
+		outline.a = OUTLINE_ALPHA
 
 	if skill is MissileSkill:
 		_draw_missile(skill as MissileSkill, fill, outline)
@@ -287,9 +323,15 @@ func _draw_flying_kick(kick: FlyingKickSkill, fill: Color, outline: Color) -> vo
 	draw_arc(local_landing, hit_radius, 0.0, TAU, 24, outline, LINE_WIDTH, true)
 
 
-## 火箭冲锋预览：沿瞄准方向的冲锋虚线、地形截断后的终点与惯性刹车提示。
+## 火箭冲撞预览：前方整条可通行路径的矩形预警区、中心虚线与地形截断后的终点。
 func _draw_rocket_charge(charge: RocketChargeSkill, fill: Color, outline: Color) -> void:
 	var travel := _clear_walkable_distance(maxf(charge.get_charge_distance(), 0.0))
+	var half_width := owner_unit.get_body_radius() * maxf(charge.capture_area_scale, 0.01)
+	draw_set_transform(Vector2.ZERO, direction.angle(), Vector2.ONE)
+	var path_rect := Rect2(0.0, -half_width, travel, half_width * 2.0)
+	draw_rect(path_rect, fill)
+	draw_rect(path_rect, outline, false, LINE_WIDTH, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var end := direction * travel
 	draw_dashed_line(Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
 	draw_circle(end, owner_unit.get_body_radius(), fill)
@@ -302,7 +344,7 @@ func _draw_rocket_charge(charge: RocketChargeSkill, fill: Color, outline: Color)
 	]), outline)
 
 
-## 火箭冲锋直线可通距离：有地形时二分查找可步行距离。
+## 火箭冲撞直线可通距离：有地形时二分查找可步行距离。
 func _clear_walkable_distance(max_distance: float) -> float:
 	if max_distance <= 0.0 or owner_unit.terrain_map == null:
 		return max_distance
@@ -368,12 +410,17 @@ func _draw_deploy_turret(deploy: DeployTurretSkill, fill: Color, outline: Color)
 	draw_arc(local_point, maxf(deploy.placement_radius, 4.0), 0.0, TAU, 24, outline, LINE_WIDTH, true)
 
 
-## 摆锤击预览：指定方向前方固定距离的圆形范围，并用箭头标出重攻击击退方向。
+## 摆锤击预览：指定方向前方固定距离的圆形范围、连接角色与圆形的长条，并用箭头标出重攻击击退方向。
 func _draw_flail_smash(flail: FlailSmashSkill, fill: Color, outline: Color) -> void:
 	# 以下在按瞄准方向旋转后的局部坐标中绘制，圆形中心沿本地 +x 轴偏移。
 	var center := Vector2(maxf(flail.offset_distance, 0.0), 0.0)
 	var hit_radius := maxf(flail.radius, 0.0)
 	draw_set_transform(Vector2.ZERO, direction.angle(), Vector2.ONE)
+	var strip_width := maxf(flail.strip_width, 0.0)
+	if strip_width > 0.0:
+		var strip_rect := Rect2(0.0, -strip_width * 0.5, maxf(flail.offset_distance, 0.0), strip_width)
+		draw_rect(strip_rect, fill)
+		draw_rect(strip_rect, outline, false, LINE_WIDTH, true)
 	draw_circle(center, hit_radius, fill)
 	draw_arc(center, hit_radius, 0.0, TAU, 32, outline, LINE_WIDTH, true)
 	var arrow_length := maxf(hit_radius * 0.75, 10.0)

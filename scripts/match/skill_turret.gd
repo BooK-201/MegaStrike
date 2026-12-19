@@ -1,7 +1,8 @@
 class_name SkillTurret
 extends StaticBody2D
 
-## 召唤炮台：固定不动、持续向范围内最近的敌方单位或球发射慢速射弹（非重攻击）。
+## 召唤炮台：部署后先完成一段启动时间，启动期间不索敌、不转动、不射击；
+## 启动完成后持续向范围内最近的敌方单位或球转向并发射慢速射弹（非重攻击）。
 ## 炮台有独立生命值与头顶血条，生命值随时间衰减，也会被角色攻击、重攻击与技能命中。
 ## 重新开球或调试切换来源技能栏位时，由球场/单位通过 dismiss() 清理。
 
@@ -26,6 +27,8 @@ var team: int = Unit.TEAM_OWN
 ## 炮台数值；由 DeployTurretSkill 在加入场景前写入。
 @export var max_health: float = 80.0
 @export var health_decay_per_second: float = 4.0
+## 部署后的启动时间，单位：秒；期间不索敌、不转向也不射击。
+@export var startup_time: float = 1.0
 @export var fire_interval: float = 0.9
 @export var fire_range: float = 260.0
 @export var projectile_speed: float = 170.0
@@ -37,6 +40,8 @@ var team: int = Unit.TEAM_OWN
 
 var health: float = 0.0
 var _shot_timer := 0.0
+var _startup_remaining := 0.0
+var _aim_direction := Vector2.RIGHT
 var _removed := false
 
 @onready var body_shape: CollisionShape2D = $CollisionShape2D
@@ -44,7 +49,9 @@ var _removed := false
 
 func _ready() -> void:
 	health = maxf(max_health, 0.0)
-	_shot_timer = maxf(fire_interval, 0.0)
+	_startup_remaining = maxf(startup_time, 0.0)
+	_shot_timer = 0.0
+	_aim_direction = _get_default_aim_direction()
 	add_to_group(GROUP_NAME)
 	add_to_group(EFFECT_GROUP_NAME)
 	queue_redraw()
@@ -64,6 +71,15 @@ func _physics_process(delta: float) -> void:
 			dismiss()
 			return
 
+	# 启动期间只保留生命自然衰减与受击，不进行索敌、转向或射击。
+	if _startup_remaining > 0.0:
+		_startup_remaining = maxf(_startup_remaining - delta, 0.0)
+		if _startup_remaining > 0.0:
+			queue_redraw()
+			return
+
+	# 启动完成后每帧跟随当前目标转向；开火与炮台图片使用同一方向。
+	_aim_direction = _choose_aim_direction()
 	_shot_timer -= delta
 	while _shot_timer <= 0.0:
 		_fire()
@@ -80,7 +96,9 @@ func _fire() -> void:
 	if projectile == null:
 		return
 
-	var direction := _choose_aim_direction()
+	var direction := _aim_direction
+	if direction.is_zero_approx():
+		direction = _get_default_aim_direction()
 	projectile.owner_unit = owner_unit
 	projectile.source_slot = source_slot
 	projectile.team = team
@@ -105,7 +123,17 @@ func _choose_aim_direction() -> Vector2:
 		var ball_offset := ball.global_position - global_position
 		if not ball_offset.is_zero_approx():
 			return ball_offset.normalized()
+	return _get_default_aim_direction()
+
+
+## 没有可瞄准目标时的默认朝向：我方朝右，敌方朝左。
+func _get_default_aim_direction() -> Vector2:
 	return Vector2.RIGHT if team == Unit.TEAM_OWN else Vector2.LEFT
+
+
+## 是否仍处于启动阶段；启动中不会索敌或发射射弹。
+func is_starting_up() -> bool:
+	return not _removed and _startup_remaining > 0.0
 
 
 ## 射程内最近的敌方角色；跳跃空中与已失效单位不作为目标。
@@ -208,10 +236,13 @@ func _notify_removed() -> void:
 
 func _draw() -> void:
 	var radius := get_body_radius()
+	# 仅旋转炮台本体图案；血条保持水平，不随炮口方向旋转。
+	draw_set_transform(Vector2.ZERO, _aim_direction.angle(), Vector2.ONE)
 	draw_circle(Vector2.ZERO, radius, BODY_COLOR)
 	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 24, OUTLINE_COLOR, 1.5, true)
 	draw_circle(Vector2.ZERO, radius * 0.52, BODY_INNER_COLOR)
 	draw_line(Vector2(radius * 0.35, 0.0), Vector2(radius + 5.0, 0.0), OUTLINE_COLOR, 3.0, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	var width := radius * 2.4
 	var bar := Rect2(Vector2(-width * 0.5, -radius - 12.0), Vector2(width, 4.0))

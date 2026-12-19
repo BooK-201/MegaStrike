@@ -12,10 +12,12 @@ const NAV_SUBDIVISIONS := 4
 const JUMP_LANDING_SEARCH_STEP := 1.0
 
 var field_bounds := Rect2(-240, -144, 480, 288)
+## 球员可活动的场地边界；外围墙环与球门本体都紧贴这条边界，球门正面与场地内侧边缘齐平。
+var outer_bounds := Rect2(-240, -144, 480, 288)
 var cell_size := MapPreset.CELL_SIZE
 var grid_size := Vector2i(15, 9)
 
-## 整格形状：墙、屏障、弹力墙。
+## 整格形状：内部墙、外围墙、屏障、弹力墙。外围墙格坐标位于内部网格之外，并保留球门开口。
 var walls := {}
 var barriers := {}
 var bounce_walls := {}
@@ -74,7 +76,14 @@ func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)
 			for cell in preset.get_barrier_round_wall_cells(orientation):
 				barrier_round_walls[cell] = orientation
 
+	if preset != null:
+		for cell in preset.get_perimeter_wall_cells():
+			walls[cell] = true
+	else:
+		for cell in MapPreset.perimeter_wall_cells(grid_size):
+			walls[cell] = true
 	cell_size = field_bounds.size.x / float(grid_size.x)
+	outer_bounds = field_bounds
 	_nav_subdivisions = (
 		NAV_SUBDIVISIONS
 		if (
@@ -157,14 +166,15 @@ func is_bounce_wall_cell(cell: Vector2i) -> bool:
 	return bounce_walls.has(cell)
 
 
-## 半径为 radius 的球员圆是否完全位于场地内，且不与墙类或弹力墙形状相交；屏障不参与判断。
+## 半径为 radius 的球员圆是否位于外围边界以内，且不与墙类或弹力墙形状相交；屏障不参与判断。
+## 球门本体占据外围墙环的开口格，球门正面与 outer_bounds 齐平。
 func is_standable_circle(position: Vector2, radius: float) -> bool:
 	var safe_radius := maxf(radius, 0.0)
 	if (
-		position.x - safe_radius < field_bounds.position.x
-		or position.x + safe_radius > field_bounds.end.x
-		or position.y - safe_radius < field_bounds.position.y
-		or position.y + safe_radius > field_bounds.end.y
+		position.x - safe_radius < outer_bounds.position.x
+		or position.x + safe_radius > outer_bounds.end.x
+		or position.y - safe_radius < outer_bounds.position.y
+		or position.y + safe_radius > outer_bounds.end.y
 	):
 		return false
 
@@ -263,6 +273,8 @@ func find_jump_landing(start: Vector2, direction: Vector2, distance: float, radi
 ## 从起点到终点是否存在直线通路；for_ball 为真时额外检查屏障。
 ## 两类检查都包含墙类与弹力墙的所有形状。
 ## 整格形状按格采样，斜面/圆角/圆柱按几何求交。
+## 球员路线还必须在 outer_bounds 内：外围墙环与球门本体都位于这条边界之外；
+## 球路线允许把球门中心作为终点，用于判断射门线路是否穿过球门开口。
 func has_clear_line(from: Vector2, to: Vector2, for_ball: bool) -> bool:
 	var delta := to - from
 	var distance := delta.length()
@@ -271,13 +283,13 @@ func has_clear_line(from: Vector2, to: Vector2, for_ball: bool) -> bool:
 
 	if not find_shape_collision(from, to, for_ball).is_empty():
 		return false
+	if not for_ball and (not _is_point_in_outer_bounds(from) or not _is_point_in_outer_bounds(to)):
+		return false
 
 	var sample_step := cell_size * 0.25
 	var samples := maxi(1, int(ceil(distance / sample_step)))
 	for index in range(samples + 1):
 		var point := from + delta * (float(index) / float(samples))
-		if not _is_point_in_grid(point):
-			continue
 		var cell := _point_to_cell(point)
 		if for_ball:
 			if is_ball_blocked_cell(cell):
@@ -554,8 +566,13 @@ func _point_to_cell(point: Vector2) -> Vector2i:
 	return Vector2i(int(floor(local.x / cell_size)), int(floor(local.y / cell_size)))
 
 
-func _is_point_in_grid(point: Vector2) -> bool:
-	return field_bounds.has_point(point)
+func _is_point_in_outer_bounds(point: Vector2) -> bool:
+	return (
+		point.x >= outer_bounds.position.x
+		and point.x <= outer_bounds.end.x
+		and point.y >= outer_bounds.position.y
+		and point.y <= outer_bounds.end.y
+	)
 
 
 func _cell_rect_world(cell: Vector2i) -> Rect2:

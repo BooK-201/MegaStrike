@@ -1,12 +1,13 @@
-[gd_resource type="Resource" script_class="MapPreset" format=3]
+[gd_resource type="Resource" script_class="MapPreset" format=3 uid="uid://dqw8mvkbeitfp"]
 
-[ext_resource type="Script" path="res://scripts/match/map_preset.gd" id="1_preset"]
+[ext_resource type="Script" uid="uid://c2trxrr56xhdd" path="res://scripts/match/map_preset.gd" id="1_preset"]
 
 [resource]
 script = ExtResource("1_preset")
 id = &"barrier_lanes"
 display_name = "屏障走廊"
 width_cells = 23
+goal_health = 2
 barrier_cells = Array[Vector2i]([Vector2i(9, 4), Vector2i(13, 4)])
 barrier_round_wall_top_left_cells = Array[Vector2i]([Vector2i(13, 5)])
 barrier_round_wall_top_right_cells = Array[Vector2i]([Vector2i(9, 5)])

@@ -16,7 +16,7 @@ extends Skill
 ## 重攻击的击退速度，单位：像素/秒。
 @export var knockback_speed: float = 340.0
 ## 重攻击的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.3
+@export var knockback_duration: float = 0.45
 ## 命中球时赋予球的击飞速度，单位：像素/秒。
 @export var ball_kick_speed: float = 310.0
 ## 命中生效后范围覆盖层继续显示的时长，单位：秒。
@@ -43,11 +43,8 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	return true
 
 
-## 生成前摇扇形范围覆盖；范围与命中判定一致，行动锁失效时自动消失。
+## 生成挂在施放者身上的前摇扇形范围覆盖；范围与命中判定一致并随角色移动，行动锁失效时自动消失。
 func _spawn_range_visual(unit: Unit, slot: int, token: int, attack_direction: Vector2) -> void:
-	var field := unit.get_parent()
-	if field == null:
-		return
 	var visual := SkillTelegraphVisual.new()
 	visual.owner_unit = unit
 	visual.source_slot = slot
@@ -58,9 +55,8 @@ func _spawn_range_visual(unit: Unit, slot: int, token: int, attack_direction: Ve
 	visual.arc_radians = deg_to_rad(clampf(arc_degrees, 0.0, 360.0))
 	visual.windup_time = maxf(windup_time, 0.0)
 	visual.impact_duration = maxf(hit_visual_duration, 0.0)
-	visual.color = icon_color
-	field.add_child(visual)
-	visual.global_position = unit.global_position
+	unit.add_child(visual)
+	visual.position = Vector2.ZERO
 	visual.rotation = attack_direction.angle()
 
 

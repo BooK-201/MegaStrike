@@ -20,6 +20,43 @@ extends Resource
 ## 技能图标的占位底色；当前没有图标素材，HUD 用该底色加技能名首字表示技能。
 @export var icon_color: Color = Color(0.25, 0.3, 0.38, 1.0)
 
+## 技能词条（标签）：用于分类与按词条检索，可填多个；常用取值见下方 TAG_* 常量。
+@export var tags: Array[StringName] = []
+
+## 词条：向瞄准方向发射独立飞行的投射物（飞弹、爆裂飞弹、钩子、连射）。
+const TAG_PROJECTILE: StringName = &"投射物"
+## 词条：生成持续存在的召唤物（召唤炮台）。
+const TAG_SUMMON: StringName = &"召唤"
+## 词条：生成或跟随自身产生屏障（屏障、盾击）。
+const TAG_BARRIER: StringName = &"屏障"
+## 词条：提高移动速度（加速、过载加速）。
+const TAG_SPEED_UP: StringName = &"加速"
+## 词条：施放者自身产生位移（跳跃、飞踢、火箭冲撞、盾击）；拉拽目标不算。
+const TAG_MOVEMENT: StringName = &"位移"
+## 词条：在近身范围发动的攻击（重拳、超新星、飞踢、火箭冲撞、重锤挥击、摆锤击）。
+const TAG_MELEE: StringName = &"近战"
+
+
+## 是否带有指定词条。
+func has_tag(tag: StringName) -> bool:
+	return tags.has(tag)
+
+
+## 词条拼接为显示文本（默认用顿号分隔）；没有词条时返回空字符串。
+func get_tags_text(separator: String = "、") -> String:
+	var parts := PackedStringArray()
+	for tag in tags:
+		parts.append(String(tag))
+	return separator.join(parts)
+
+
+## 界面用显示文本：技能名后附词条（如“飞弹（投射物）”）；没有词条时只返回技能名。
+func get_display_text() -> String:
+	var tag_text := get_tags_text()
+	if tag_text.is_empty():
+		return name
+	return "%s（%s）" % [name, tag_text]
+
 
 ## 释放技能；由 Unit.try_use_skill() 在通过栏位、冷却与行动状态检查后调用。
 ## caster 是释放者，slot 是技能栏位索引，direction 是释放时的瞄准方向（零向量已由调用方替换为朝向）。

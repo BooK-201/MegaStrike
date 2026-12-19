@@ -1,6 +1,6 @@
-[gd_resource type="Resource" script_class="TeamPreset" format=3]
+[gd_resource type="Resource" script_class="TeamPreset" format=3 uid="uid://caj8i4jy58i5a"]
 
-[ext_resource type="Script" path="res://scripts/match/team_preset.gd" id="1_preset"]
+[ext_resource type="Script" uid="uid://b66te0gm1qpaf" path="res://scripts/match/team_preset.gd" id="1_preset"]
 
 [resource]
 script = ExtResource("1_preset")
