@@ -23,7 +23,7 @@
 ## 0. 当前实现（部分）
 
 - `scripts/run/run_state.gd`：`RunState`（`RefCounted`）持有 `run_seed`、`map_pool_tag`、`roster`、`lineup`、队伍种子随机流、独立地图随机流与独立对手队伍随机流；`map_pool_tag` 由外部指定，为空时地图抽取退回全部地图；`start_new_run()` 生成玩家个体，再按种子抽取队友；`roll_next_map_index()` 供流程层每场准备前抽取地图索引；`roll_next_opponent_index()` 供流程层每场准备前抽取对手队伍索引。
-- `scripts/run/unit_profile.gd`：`UnitProfile`（`RefCounted`）保存个体快照，字段为 `id`、`display_name`、`preset_id`、`tag`、数值、两个技能 id（`skill_ids`）、`is_user`、等级 `level` 与当前等级经验 `experience`。
+- `scripts/run/unit_profile.gd`：`UnitProfile`（`RefCounted`）保存个体快照，字段为 `id`、`display_name`、`preset_id`、`tag`、AI 性格四轴（`ai_aggression`、`ai_showmanship`、`ai_teamwork`、`ai_composure`）、数值、两个技能 id（`skill_ids`）、`is_user`、等级 `level` 与当前等级经验 `experience`；AI 性格随模板拷贝且只影响 AI 决策偏好。
 - 等级与经验（D-070）：玩家与队友初始 `level = 1`、`experience = 0`；`get_experience_to_next_level()` 给出 1 级的 100 与之后每级多 50 的升级需求；`gain_experience()` 结算经验并处理连续升级，升级后保留多余经验。经验在比赛中写回，随 Run 跨比赛保留，新 Run 从 1 级重新开始；升级不改变个体数值。
 - 个体数值在生成时从 `CharacterTemplate` 拷贝；模板只读，调整模板不影响已生成个体（D-019）。
 - 队伍规模由 `RunState.TEAMMATE_COUNT` 控制；当前为玩家 + 四名队友（D-020、D-089）。

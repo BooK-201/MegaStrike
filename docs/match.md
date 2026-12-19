@@ -62,8 +62,9 @@
 - AI 出脚时机与触球质量：球进入攻击范围后 AI 会短暂等待舒适击球点，再按球路稳定度、球速与球在范围中的位置计算触球质量；质量低时方向误差变大、击球力量降低，球刚反弹或被踢后稳定度恢复需要时间；玩家不经过此层。
 - AI 调试：`Pitch.ai_debug_enabled` 默认关闭；运行中按 O 键切换，打开时在左下角显示玩家当前两个技能，以及各 AI 的职责、状态、主追球者、目标点与技能栏位可用性；装备技能的 AI 行下方显示按技能拼接的当前技能判断；调试开启时 Alt+鼠标滚轮循环切换玩家第一技能栏（不新增输入映射）。
 - AI 技能接口（S0）：`AiIntent` 可携带技能栏位、方向、蓄力释放标记与主动停止冲锋标记，`WorldView` 单位快照含技能栏位（id/名称/冷却/生效中/蓄力中/已蓄力时间/热量）、行动锁定、跳跃空中、火箭冲撞状态、炮台数量与技能定义，`Pitch` 统一经 `Unit.try_use_skill()` 施加，蓄力技能经 `Unit.release_skill_hold()` 松开，并在尝试后清空意图；S0 接口本身不含技能策略；AI 调试显示各技能栏位是否就绪或不可用原因（见 `docs/match.md` 7.13）。
-- AI 技能目的与择优（D-103）：十六个技能统一按目的与收益决策——击球必须形成射门、有效向前推进或危险区解围；对敌按伤害、打失衡、争抢干扰、保护球门、压制防线、追击眩晕等收益评分（不再要求目标贴近球，也不因球在攻击范围而禁止全部技能）；各技能在同一帧提交候选，与普通击打比较后只执行收益最高且过线的一项（见 `docs/match.md` 7.21）。
-- AI 技能决策日志：装备技能的 AI 的当前判断与事件（按技能分别去重，成功释放或未发原因分类变化时记录，含目的、收益、阈值与原因）由各技能评估器提交、`AiController` 记录、`Pitch` 收集并保留最近若干条；`Pitch.get_ai_skill_observation_lines()` 与 `get_ai_skill_events()` 供观察场读取（见 `docs/match.md` 7.15）。
+- AI 技能目的与择优（D-103）：十六个技能统一按目的与收益决策——击球必须形成射门、有效向前推进或危险区解围；对敌按伤害、打失衡、争抢干扰、保护球门、压制防线、追击眩晕等收益评分（不再要求目标贴近球，也不因球在攻击范围而禁止全部技能）；各技能在同一帧提交候选，与普通击打、让队友击球一起比较后只执行一项（见 `docs/match.md` 7.21）。
+- AI 性格与决策温度（D-104）：角色模板/个体快照带好斗、表现欲、团队意识、冷静四轴；性格按目的调整收益权重，冷静与压力/关键局面决定温度，用确定性 Gumbel 键在合格候选中按温度抽样，同一采样时期保持候选稳定；技能目的有短暂连续性加成，刚受伤后短时间更偏向攻击性目的；不改变角色数值、技能判定或玩家输入（见 `docs/match.md` 7.22）。
+- AI 技能决策日志：装备技能的 AI 的当前判断与事件（按技能分别去重，成功释放或未发原因分类变化时记录，含目的、原始收益、权重后收益、温度、阈值与原因）由各技能评估器提交、`AiController` 记录、`Pitch` 收集并保留最近若干条；`Pitch.get_ai_skill_observation_lines()` 与 `get_ai_skill_events()` 供观察场读取（见 `docs/match.md` 7.15）。
 - AI 观察场（作者工具）：`scenes/tools/ai_observation.tscn` 单独运行，默认标准球场；可在“对局配置”浮层的地图下拉中选定地图表中的任意地图（“应用并重开”按新地图与新阵容重建，重开沿用当前地图）；我方与对手各 3 个槽位可从角色模板表换人（允许重复），对手可套用预设队伍后再逐槽修改；全部由 AI 控制；右上角暂停/继续、单步、调速与重开，右侧实时技能判断，底部最近技能决策日志与对局配置浮层；提供“隐藏 UI”开关，隐藏观察界面与球场 HUD 后保留“显示 UI”按钮恢复；打开期间按窗口等比缩放画面与界面（保持宽高比，多余区域留空）；不参与 `flow`/`run`（见 `docs/match.md` 7.16）。
 - AI 难度（P3，仅敌方）：`Pitch.ai_enemy_reaction_time`、`ai_enemy_prediction_error`、`ai_enemy_aim_error_radians`、`ai_enemy_stat_scale` 已接入；默认中性，我方 AI 队友不随难度变弱。
 - AI 当前仍缺：战术接入（P4）、难度曲线（与 Run 场次挂钩）与自动批量对战评估/统计（当前只有手动观察场）；球路预测按网格近似内部墙/屏障反弹，忽略球门击破与球门开口，实际效果待试玩调参。
@@ -155,7 +156,7 @@
 
 ### 3.3.1 角色模板库（已实现）
 
-- 角色模板 `CharacterTemplate`（`scripts/match/character_template.gd`）：一个具体角色的只读定义，字段为 `id`、`name`、`tag`、`move_speed`、`attack_power`、`body_scale`、`strike_cooldown`。
+- 角色模板 `CharacterTemplate`（`scripts/match/character_template.gd`）：一个具体角色的只读定义，字段为 `id`、`name`、`tag`、AI 性格四轴（`ai_aggression`、`ai_showmanship`、`ai_teamwork`、`ai_composure`）、`move_speed`、`attack_power`、`body_scale`、`strike_cooldown`；AI 性格字段只影响 AI 决策偏好与稳定性，不影响数值或玩家操作。
 - 角色模板表 `CharacterTable`（`scripts/match/character_table.gd`）：`characters`（`Array[CharacterTemplate]`）；整份表只有一个共享 `.tres`：`scenes/match/character_table.tres`。
 - 一行一个具体角色；位置（`role`）与队伍不属于模板，归个体与重生点槽位。
 - `base_kick_speed` 与 `base_attack_power` 是全局换算基准，留在 `Unit`，不逐行复制。
@@ -364,6 +365,7 @@
 | --- | --- | --- |
 | `CharacterTemplate.skill_ids` | `@export Array[StringName]` | 两个技能栏位引用的技能 id；空字符串为空栏位 |
 | `CharacterTemplate.SKILL_SLOT_COUNT` | 常量 | 角色技能栏位数 |
+| `CharacterTemplate.ai_aggression` / `ai_showmanship` / `ai_teamwork` / `ai_composure` | `@export_range(0.0, 1.0)` | AI 性格四轴：好斗、表现欲、团队意识、冷静；`UnitProfile.from_template()` 拷贝到个体快照，生成 AI 控制器时经 `configure_personality()` 注入 |
 | `Skill.id` / `Skill.name` / `Skill.cooldown` / `Skill.icon_color` / `Skill.tags` | `@export` | 技能 id、显示名、冷却、HUD 图标占位底色与技能词条（可多选） |
 | `Skill.TAG_PROJECTILE` / `TAG_SUMMON` / `TAG_BARRIER` / `TAG_SPEED_UP` / `TAG_MOVEMENT` / `TAG_MELEE` | 常量 | 六个标准词条：投射物、召唤、屏障、加速、位移、近战 |
 | `Skill.has_tag(tag)` / `get_tags_text(separator)` / `get_display_text()` | 方法 | 是否带有指定词条 / 词条拼接为显示文本 / 技能名附词条（如“飞弹（投射物）”） |
@@ -721,9 +723,9 @@
 ### 7.15 AI 技能决策日志（已实现）
 
 - 定位：补齐“AI 为什么用或不用技能”的观测，不改变技能策略与数值（D-054、D-056）。对装备了任一技能的 AI 都产生决策记录；未装备技能的 AI 不写判断与事件。
-- 当前判断：`AiController.debug_skill_decision` 每次评估后刷新，按技能栏位顺序拼接每个已装备技能的摘要。成功执行时为 `技能名[目的] 已发:目标(收益)`，例如 `飞弹[射门] 已发:球(2.05)`；未执行时为 `技能名 未发(原因)`，原因包括反应中、栏位不可用、线路被挡住、收益不足、普通击打更优（`outbid_by_strike`）、本帧选择其他技能更优（`outbid`）等。
-- 事件：某技能成功释放或“未发原因分类”变化时追加一条事件；相同原因逐帧不重复记录。事件包含 AI 活动时间、单位名、队伍、职责、技能名、是否释放、目标、目的（`purpose`）、收益（`score`）、阈值/比较基准（`threshold`）、原因码与原因文本。`Pitch._collect_ai_skill_events()` 每帧收集各控制器的事件，内存中最多保留 `AI_SKILL_EVENT_LIMIT` 条；`Pitch.get_ai_skill_events()` 返回副本。重新开球时清空控制器的待发事件与各技能的去重键，但保留 Pitch 已收集的历史；重开观察场时随新 Pitch 一起清空。
-- 接入：`Pitch.get_ai_skill_observation_lines()` 返回带技能栏位的 AI 的状态、目标、技能栏位可用性、上次技能与当前判断，供观察场面板读取；`ai_debug_enabled` 的调试文本也会在对应 AI 行下方追加“判断 …”。
+- 当前判断：`AiController.debug_skill_decision` 每次评估后刷新，按技能栏位顺序拼接每个已装备技能的摘要。成功执行时为 `技能名[目的] 已发:目标(收益)`，例如 `飞弹[射门] 已发:球(2.05)`；未执行时为 `技能名 未发(原因)`，原因包括反应中、栏位不可用、线路被挡住、收益不足、本帧选择普通击打（`outbid_by_strike`）、本帧选择队友击球（`outbid_by_teammate`）、本帧选择其他技能更优（`outbid`）等。
+- 事件：某技能成功释放或“未发原因分类”变化时追加一条事件；相同原因逐帧不重复记录。事件包含 AI 活动时间、单位名、队伍、职责、技能名、是否释放、目标、目的（`purpose`）、原始收益（`score`）、阈值/最低收益线（`threshold`）、原因码与原因文本；成功事件另含权重后收益 `weighted_score`、原始收益 `raw_score` 与决策温度 `temperature`（见 7.22）。`Pitch._collect_ai_skill_events()` 每帧收集各控制器的事件，内存中最多保留 `AI_SKILL_EVENT_LIMIT` 条；`Pitch.get_ai_skill_events()` 返回副本。重新开球时清空控制器的待发事件与各技能的去重键，但保留 Pitch 已收集的历史；重开观察场时随新 Pitch 一起清空。
+- 接入：`Pitch.get_ai_skill_observation_lines()` 返回带技能栏位的 AI 的状态、目标、技能栏位可用性、上次技能、当前判断与性格/温度摘要，供观察场面板读取；`ai_debug_enabled` 的调试文本也会在对应 AI 行下方追加“判断 …”与性格/温度行。
 - 限制：日志只在内存，不导出、不做统计；时间戳为 AI 活动时间（不含倒计时、慢动作与暂停）；原因分类不变而具体评分变化时，日志不追加新事件，实时判断仍显示最新评分。
 
 ### 7.16 AI 观察场（作者工具，已实现）
@@ -733,7 +735,7 @@
 - 规则复用：直接实例化同一个 `pitch.tscn` 与 `AiController`，比赛、技能、AI 规则与正式比赛一致；观察场只替换输入来源与界面。观察场不使用 RunState，而是用内存中的 `TeamPreset` 配置双方：我方经 `Pitch.configure_observation_own_team(team)` 按槽位生成，对手经 `Pitch.configure_opponent_team(team)` 生成；不写回正式数据。地图经同一个 `Pitch.configure_map(map_preset)` 交给球场，尺寸、地形、球门与重生点随所选预设重算。重开时移除旧 Pitch 并创建新 Pitch，保留当前地图、阵容、暂停状态与速度。
 - 全 AI 接入：`Pitch.ai_control_player`（默认关闭）开启后玩家单位不读取键鼠输入并挂 AI 控制器；`Player.input_enabled`（默认开启）控制玩家单位是否读取键鼠输入。正式流程保持默认值。
 - 控制：右上角按钮暂停/继续、单步、速度循环与重开，不使用新增输入映射。暂停使用场景树暂停，观察界面与按钮在暂停时仍处理；单步在暂停时只推进一步物理帧；速度通过 `Pitch.set_observation_time_scale()` 设置并与进球慢动作相乘；重开保留当前暂停状态与速度选择。
-- 面板：右上角配置摘要显示当前地图与对手，右侧显示带技能 AI 的实时判断（状态、目标、技能栏位、上次技能、当前判断）；底部显示最近若干条技能决策事件（时间、队伍/职责、单位、技能、结果或原因），标题栏带“对局配置”按钮。对局先到目标分数结束后冻结并提示重开，不自动开始下一场。
+- 面板：右上角配置摘要显示当前地图与对手，右侧显示带技能 AI 的实时判断（状态、目标、技能栏位、上次技能、当前判断、性格四轴与当前决策温度）；底部显示最近若干条技能决策事件（时间、队伍/职责、单位、技能、结果或原因），标题栏带“对局配置”按钮。对局先到目标分数结束后冻结并提示重开，不自动开始下一场。
 - 隐藏 UI：底部面板标题栏带“隐藏 UI”按钮，隐藏观察界面与球场 HUD（计分板、成员列表、倒计时），只保留“显示 UI”按钮恢复；隐藏期间对局与暂停状态不变，重开或配置应用后仍保持隐藏状态。球场 HUD 的显示/隐藏经 `Pitch.set_observation_hud_visible()` 控制。
 - 缩放：观察场打开期间把窗口内容缩放设为 `canvas_items` 并保持宽高比（D-075），窗口任一边拉大或缩小时，观察界面、球场画面与球场 HUD 按同一比例等比放大缩小；窗口宽高比与基准不同时多出的区域留空，不压扁或拉长内容；离开场景时还原窗口原缩放设置，不修改 `project.godot`。
 - 限制：地图只能从共享地图表中选择，不支持临时修改地图数据；不做自动批量对战、统计、录像或日志导出；headless 只能验证加载与无脚本错误，面板排版与按钮操作仍需窗口运行确认。
@@ -780,14 +782,25 @@
 
 ### 7.21 AI 技能目的与收益择优（已实现，D-103）
 
-- 定位：把技能释放从“按固定顺序先满足局部条件就用”改为“先说明目的，再比较收益，选出本帧最有利的一项”。仍由 `AiController` 每帧最多写入一个技能意图，执行仍走 `Pitch` 的同一施加链路与全部技能判定/数值。
-- 候选与择优：`AiController._offer_skill()` 收集各评估器的候选（栏位、方向、目的、收益、目标、最低收益线、是否处理球、是否松开蓄力）；`_try_use_skills()` 统一比较。`intent.strike` 可执行时以 `STRIKE_BASELINE_ADVANTAGE` 为基准，只有收益超过它的技能才取代普通击打；队友可击球且自己没有击打意图时，击球类候选也要超过同一基准。候选未选中时记录 `low_value`、`outbid_by_strike`（普通击打更优）或 `outbid`（本帧选择了其他技能）。
+- 定位：把技能释放从“按固定顺序先满足局部条件就用”改为“先说明目的，再比较收益”；D-104 起再按性格权重与决策温度在合格候选中抽样（见 7.22），仍由 `AiController` 每帧最多写入一个技能意图，执行仍走 `Pitch` 的同一施加链路与全部技能判定/数值。
+- 候选与择优：`AiController._offer_skill()` 收集各评估器的候选（栏位、方向、目的、收益、目标、最低收益线、是否处理球、是否松开蓄力）；`_try_use_skills()` 先剔除原始收益低于 `floor` 的候选，再把 `intent.strike` 作为普通击打候选、队友可击球时把“让队友击球”作为击球类候选，按 7.22 的权重与温度抽样一项。候选未选中时记录 `low_value`、`outbid_by_strike`（本帧选择普通击打）、`outbid_by_teammate`（本帧选择队友击球更优）或 `outbid`（本帧选择了其他技能）。
 - 击球收益：`_evaluate_ball_skill_route()` 只把三类结果视为有效目的——射门（方向穿过对方球门开口且线路可通，收益随距离衰减）、有效向前推进（取得足够场地进度并进入进攻侧）、危险区解围（球在本方深处且能把球带离本方球门）。没有形成这些收益的触球不释放；回敲、横敲到己方深处的收益为零，不再因为“能打到球”就放技能。击球类候选的收益线取 `ai_missile_min_ball_score` 与统一收益线的较大值。
 - 对敌收益：`_evaluate_enemy_skill_advantage()` 以伤害占目标生命上限的比例为基础，叠加目标是否在争球/控球、是否靠近本方球门（保护球门）、是否靠近对方球门（压制防线）、目标残血、一次技能可打至失衡、目标处于眩晕/失衡等收益。`ai_missile_enemy_ball_range` 与 `ai_heavy_punch_ball_range` 只作为“争球区域”的收益权重，不再把区域外的敌人直接排除；跳跃空中目标仍不选，线路/地形/预测与难度误差规则不变。
 - 位移收益：`_evaluate_positional_advantage()` 按到当前目标点实际节省的时间、目标是否在球路/争球点、与对手的抢位差距评收益，供加速、过载加速、跳跃、盾击和火箭冲撞的无撞人位移用法使用；原距离门槛（`ai_speed_boost_min_distance`、`ai_jump_min_gain` 等）仍是使用前提。
 - 各技能用途：飞弹/爆裂飞弹/连射按球路收益与打人收益比较；重拳/重锤挥击/摆锤击按伤害/干扰等对敌收益选择方向；钩子可为拉球射门/推进，或把球门方向的敌人拉走并造成伤害；超新星按最大爆炸范围内敌人与球的叠加收益决定是否蓄力，范围覆盖有效目标或蓄满时松开；火箭冲撞优先撞人，撞不到时才以位移收益决定是否接近；召唤炮台按落点对球路、进攻三区与本方门前的价值布置；屏障/盾击按保护球门的威胁程度评估。
 - 观测：实时摘要与事件在 7.15 的基础上增加目的，例如 `飞弹[射门] 已发:球(2.05)`；事件增加 `purpose` 字段，`score` 为收益值、`threshold` 为该项最低收益线（或比较基准）。行动文本带目的与目标，例如 `飞弹·射门·球(2.05)`、`重拳·打失衡(1.38)`。
-- 边界：仍是启发式收益评分，不预测未来全部技能效果；队伍级技能机会分配与冷却保留策略未实现；不新增随机数、输入映射、技能数值或 Autoload。
+- 边界：仍是启发式收益评分，不预测未来全部技能效果；队伍级技能机会分配与冷却保留策略未实现；不新增输入映射、技能数值或 Autoload；随机键的确定性派生规则见 7.22。
+
+### 7.22 AI 性格、决策温度与短期意愿（已实现，D-104）
+
+- 定位：在 7.21 的“目的 + 收益”候选之上，让不同角色对同一局面有不同偏好和不同稳定性，但不改变技能判定、数值、硬门槛与玩家输入。
+- 性格数据：`CharacterTemplate` 与 `UnitProfile` 各有四轴 `ai_aggression`（好斗）、`ai_showmanship`（表现欲）、`ai_teamwork`（团队意识）、`ai_composure`（冷静），取值 0..1；`UnitProfile.from_template()` 拷贝，`Pitch._register_unit()` 对 AI 控制器调用 `AiController.configure_personality()` 注入。角色表中每个角色有独立取值；玩家本人不进入 AI 控制器时不使用性格。
+- 目的权重：`AiController._personality_multiplier()` 按目的应用小幅倍率（约 0.72..1.35）。好斗提高打血量/打失衡/追击/压制防线/争抢干扰与争抢球权/抢占球权；表现欲提高射门、范围爆发及用技能的吸引力并降低普通击打吸引力；团队意识提高解围/保护球门/挡球保护/回防、接应/前插/回位与“团队让球”；冷静在攻击性目的与防守/接应目的上做小幅相反修正。所有倍率有上下限，不会把无收益方案变成可选。
+- 决策温度：`AiController._decision_temperature()` 由冷静给基准温度（越冷静越低）；被对手贴近、自身生命比例下降会放大温度；球靠近本方球门、靠近对方球门有机会、或候选里存在射门/范围爆发等终结目的时会收紧温度并设置上限/下限。温度只影响合格候选间的抽样，不改变原始收益。
+- 抽样方式：候选得分 `weighted = raw * personality_multiplier`，按 `sampled = weighted + temperature * gumbel` 取最大的一项（Gumbel-max 等价于按温度做 softmax 采样）。普通击打与“团队让球”是无技能偏移的候选。`_decision_gumbel()` 以单位显示名、重生点、队伍、职责、采样时期与候选键确定性派生随机数；`DECISION_EPOCH_SECONDS` 内同一候选键保持不变，避免逐帧重抽导致抖动；不使用全局随机数。
+- 短期意愿：技能被选中执行后记录其目的，`INTENT_HOLD_TIME` 内相同目的获得 `INTENT_HOLD_BONUS` 的小幅权重加成；单位生命值刚下降后 `RETALIATION_TIME` 内攻击性目的获得 `RETALIATION_BONUS` 的小幅加成；两者只影响权重，不越过收益门槛。重新开球/重置会清空这些短期状态。
+- 观测：`AiController.debug_decision_temperature` 保存当前帧温度，`get_personality_debug_text()` 输出四轴与温度；Pitch 的 AI 调试文本与 AI 观察场实时面板追加该行。成功事件额外带 `raw_score`、`weighted_score`、`temperature`，`score` 仍是原始收益、`purpose` 仍是目的；`get_ai_skill_events()` 返回副本。
+- 边界：性格与温度只影响 AI，不改变玩家操作；角色数值、技能数值和输入映射不变；采样键是确定性派生，不消费全局随机数，便于观察场复现；性格四轴已经存于角色模板与个体快照，未另设 UI 展示。
 
 ## 8. 得分与重置
 

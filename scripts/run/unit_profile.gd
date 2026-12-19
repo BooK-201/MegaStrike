@@ -17,6 +17,12 @@ var preset_id: StringName = &""
 ## 角色特质分类，拷贝自模板。
 var tag: StringName = &""
 
+## AI 性格四轴快照，拷贝自模板；仅影响 AI 的决策偏好与稳定性，不改变角色数值或玩家输入。
+var ai_aggression: float = 0.5
+var ai_showmanship: float = 0.5
+var ai_teamwork: float = 0.5
+var ai_composure: float = 0.5
+
 ## 移动速度，单位：像素/秒。
 var move_speed: float = 0.0
 
@@ -60,6 +66,10 @@ static func from_template(template: CharacterTemplate, user_owned: bool) -> Unit
 	profile.preset_id = template.id
 	profile.display_name = template.name
 	profile.tag = template.tag
+	profile.ai_aggression = template.ai_aggression
+	profile.ai_showmanship = template.ai_showmanship
+	profile.ai_teamwork = template.ai_teamwork
+	profile.ai_composure = template.ai_composure
 	profile.move_speed = template.move_speed
 	profile.attack_power = template.attack_power
 	profile.body_scale = template.body_scale

@@ -627,6 +627,7 @@ func _update_ai_debug() -> void:
 			controller.debug_skill_state, action_text])
 		if not controller.debug_skill_decision.is_empty():
 			lines.append("    判断 %s" % controller.debug_skill_decision)
+		lines.append("    %s" % controller.get_personality_debug_text())
 	_ai_debug_label.text = "\n".join(lines)
 
 
@@ -676,6 +677,7 @@ func get_ai_skill_observation_lines() -> PackedStringArray:
 		if decision_text.is_empty():
 			decision_text = "—"
 		lines.append("    判断 %s" % decision_text)
+		lines.append("    %s" % controller.get_personality_debug_text())
 	if lines.is_empty():
 		lines.append("当前没有带技能的 AI。")
 	return lines
@@ -969,7 +971,7 @@ func _spawn_player_profile(spawn: Marker2D, profile: UnitProfile) -> Player:
 	_apply_profile(unit, profile)
 	_unit_profiles[unit] = profile
 	unit.input_enabled = not ai_control_player
-	_register_unit(unit, spawn, true)
+	_register_unit(unit, spawn, true, profile)
 	return unit
 
 
@@ -982,16 +984,20 @@ func _spawn_player(spawn: Marker2D) -> Player:
 		push_error("Pitch：player_scene 根节点不是 Player。")
 		return null
 
+	var ai_profile: UnitProfile = null
 	if _observation_own_team != null:
 		var template := _observation_own_template_for_slot(0)
 		if template != null:
-			_apply_profile(unit, UnitProfile.from_template(template, true))
+			ai_profile = UnitProfile.from_template(template, true)
+			_apply_profile(unit, ai_profile)
+			_unit_profiles[unit] = ai_profile
 	elif _run != null and not _run.roster.is_empty():
-		_apply_profile(unit, _run.roster[0])
-		_unit_profiles[unit] = _run.roster[0]
+		ai_profile = _run.roster[0]
+		_apply_profile(unit, ai_profile)
+		_unit_profiles[unit] = ai_profile
 
 	unit.input_enabled = not ai_control_player
-	_register_unit(unit, spawn, true)
+	_register_unit(unit, spawn, true, ai_profile)
 	return unit
 
 
@@ -1031,7 +1037,7 @@ func _spawn_teammate(spawn: Marker2D, profile: UnitProfile) -> void:
 
 	_apply_profile(unit, profile)
 	_unit_profiles[unit] = profile
-	_register_unit(unit, spawn, true)
+	_register_unit(unit, spawn, true, profile)
 
 
 ## 敌方 3 个重生点按当前场预设队伍的角色顺序生成单位；未传入预设队伍时逐个随机抽取。
@@ -1058,7 +1064,7 @@ func _spawn_enemies(spawns: Array[Marker2D]) -> void:
 		profile.move_speed *= stat_scale
 		profile.attack_power *= stat_scale
 		_apply_profile(unit, profile)
-		_register_unit(unit, spawn)
+		_register_unit(unit, spawn, false, profile)
 		_tint(unit, enemy_color)
 
 
@@ -1091,7 +1097,9 @@ func _apply_profile(unit: Unit, profile: UnitProfile) -> void:
 
 
 ## 把单位挂到球场并记住它对应的重生点；位置用局部坐标，与重生点同属球场。
-func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
+func _register_unit(
+	unit: Unit, spawn: Marker2D, is_own: bool = false, profile: UnitProfile = null
+) -> void:
 	unit.position = spawn.position
 	unit.team = Unit.TEAM_OWN if is_own else Unit.TEAM_ENEMY
 	unit.terrain_map = _terrain_map
@@ -1110,6 +1118,10 @@ func _register_unit(unit: Unit, spawn: Marker2D, is_own: bool = false) -> void:
 		controller.team = AiController.Team.OWN if is_own else AiController.Team.ENEMY
 		controller.role = AiController.Role.GOALKEEPER if spawn == own_goal_spawn or spawn == enemy_goal_spawn else AiController.Role.FORWARD
 		controller.home_position = spawn.position
+		if profile != null:
+			controller.configure_personality(
+				profile.ai_aggression, profile.ai_showmanship,
+				profile.ai_teamwork, profile.ai_composure)
 		_ai_controllers.append(controller)
 
 

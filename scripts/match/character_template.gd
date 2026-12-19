@@ -21,6 +21,16 @@ const SKILL_SLOT_COUNT: int = 2
 ## 角色特质分类，用于角色池筛选与分组。
 @export var tag: StringName = &""
 
+## AI 性格：四轴取值 0..1，仅影响 AI 决策偏好与稳定性，不改变角色数值、判定或玩家操作。
+## 好斗：越倾向打伤害、打失衡、争抢与压制；表现欲：越倾向射门、范围爆发与使用技能；
+## 团队意识：越倾向保护球门、解围、接应与让队友击球；冷静：数值越高决策温度越低、越稳定。
+@export_group("AI 性格")
+@export_range(0.0, 1.0, 0.01) var ai_aggression: float = 0.5
+@export_range(0.0, 1.0, 0.01) var ai_showmanship: float = 0.5
+@export_range(0.0, 1.0, 0.01) var ai_teamwork: float = 0.5
+@export_range(0.0, 1.0, 0.01) var ai_composure: float = 0.5
+
+@export_group("基础属性")
 ## 移动速度，单位：像素/秒。
 @export var move_speed: float = 90.0
 

@@ -25,6 +25,14 @@ const KEEPER_ARRIVE_RADIUS := 8.0
 const SKILL_MIN_ADVANTAGE := 0.55
 ## 本帧普通击打可执行时，技能必须超过的收益基准；避免为一个低收益技能放弃正常踢球。
 const STRIKE_BASELINE_ADVANTAGE := 1.0
+## 决策噪声的刷新周期；同一周期内同一候选的随机键保持不变，避免逐帧抖动。
+const DECISION_EPOCH_SECONDS := 0.25
+## 一次技能释放后，相同目的在接下来这段时间内获得很短的倾向加成。
+const INTENT_HOLD_TIME := 0.9
+const INTENT_HOLD_BONUS := 0.12
+## 刚受伤后短时间内更倾向还手；只影响攻击性目的的小幅权重。
+const RETALIATION_TIME := 1.2
+const RETALIATION_BONUS := 0.10
 
 ## 所属单位；由 Pitch 在生成单位时注入。
 var unit: Unit
@@ -66,8 +74,22 @@ var _skill_decision_texts: Dictionary = {}
 ## 待 Pitch 取走的技能决策事件。
 var _pending_skill_events: Array[Dictionary] = []
 
-## 本帧各技能评估器提交的候选行动；统一比较收益后只执行最优的一项。
+## 本帧各技能评估器提交的候选行动；统一按目的权重与温度抽样后只执行一项。
 var _skill_offers: Array[Dictionary] = []
+
+## AI 性格四轴，取值 0..1；由角色模板快照注入，仅影响 AI 的决策权重与温度。
+var personality_aggression := 0.5
+var personality_showmanship := 0.5
+var personality_teamwork := 0.5
+var personality_composure := 0.5
+## 当前帧决策温度（供观察调试）；温度越高，越可能在接近的方案中选择非最高收益者。
+var debug_decision_temperature := 0.0
+## 短期意愿：上一技能目的与剩余的保持时间（秒）。
+var _last_action_purpose := ""
+var _intent_hold_left := 0.0
+## 受伤后的短暂还手倾向；_last_health 只在单场/单控制器生命周期内使用。
+var _retaliation_time_left := 0.0
+var _last_health := -1.0
 
 ## AI 调参；由 Pitch 的 AI 分组参数注入。
 var separation_distance := 36.0
@@ -196,6 +218,23 @@ func _init() -> void:
 		elif script == ROCKET_CHARGE_EVALUATOR_SCRIPT:
 			_rocket_charge_evaluator = evaluator
 
+## 从角色模板快照注入 AI 性格；不修改角色数值、技能或输入。
+func configure_personality(
+	aggression: float, showmanship: float, teamwork: float, composure: float
+) -> void:
+	personality_aggression = clampf(aggression, 0.0, 1.0)
+	personality_showmanship = clampf(showmanship, 0.0, 1.0)
+	personality_teamwork = clampf(teamwork, 0.0, 1.0)
+	personality_composure = clampf(composure, 0.0, 1.0)
+
+
+## 供 AI 调试与观察场读取的性格/当前温度摘要；只读，不参与决策。
+func get_personality_debug_text() -> String:
+	return "性格 好斗%.2f 表现%.2f 团队%.2f 冷静%.2f · 温度%.2f" % [
+		personality_aggression, personality_showmanship,
+		personality_teamwork, personality_composure, debug_decision_temperature]
+
+
 ## 重新开球/冻结时清空控制状态，单位由 Pitch 复位。
 func reset() -> void:
 	intent.reset()
@@ -208,6 +247,11 @@ func reset() -> void:
 	_skill_decision_texts.clear()
 	_pending_skill_events.clear()
 	_skill_offers.clear()
+	debug_decision_temperature = 0.0
+	_last_action_purpose = ""
+	_intent_hold_left = 0.0
+	_retaliation_time_left = 0.0
+	_last_health = -1.0
 	_move_policy.reset()
 	_kick_policy.reset()
 	_reaction_left = 0.0
@@ -231,6 +275,13 @@ func update(world: WorldView, delta: float) -> void:
 	if self_state == null:
 		debug_state = "无快照"
 		return
+
+	var step := maxf(delta, 0.0)
+	_intent_hold_left = maxf(_intent_hold_left - step, 0.0)
+	_retaliation_time_left = maxf(_retaliation_time_left - step, 0.0)
+	if _last_health >= 0.0 and self_state.health < _last_health - 0.01:
+		_retaliation_time_left = RETALIATION_TIME
+	_last_health = self_state.health
 
 	_refresh_skill_debug(self_state)
 	target_position = self_state.position
@@ -344,8 +395,8 @@ func _offer_skill(
 	})
 
 
-## 收集本帧所有可用技能的候选行动，只执行“收益最高且超过通过线/普通击打基准”的一项。
-## 技能不再按固定顺序先到先得；球在攻击范围内时也可以为了射门、打失衡或保护球门而放技能。
+## 收集本帧所有可用技能的候选行动，再与普通击打/让队友击球一起按目的权重与温度抽样一项。
+## 原始收益低于 floor 的候选仍不参与（目的不成立或收益不足）；性格只影响合格方案间的倾向与稳定性。
 ## melee_only 为真时只收集近战词条技能，供火箭冲撞能继续撞人时放行并行近战。
 func _try_use_skills(
 	world: WorldView, self_state: WorldView.UnitSnapshot, melee_only: bool = false
@@ -355,69 +406,213 @@ func _try_use_skills(
 		if melee_only and not evaluator.has_melee_skill(self_state):
 			continue
 		evaluator.evaluate(world, self_state)
-	if _skill_offers.is_empty():
+
+	var candidates: Array[Dictionary] = []
+	for offer_index in range(_skill_offers.size()):
+		var offer: Dictionary = _skill_offers[offer_index]
+		var raw := float(offer["value"])
+		if raw + 0.0001 < float(offer.get("floor", 0.0)):
+			continue
+		candidates.append({
+			"kind": "skill",
+			"offer_index": offer_index,
+			"raw": raw,
+			"key": "技能|%s|%s|%s|%d" % [
+				String(offer["skill_name"]), String(offer["purpose"]),
+				String(offer["target_label"]), int(offer["slot"])],
+		})
+
+	var strike_available := intent.strike and not self_state.rocket_charge_active
+	if strike_available:
+		candidates.append({
+			"kind": "strike", "raw": STRIKE_BASELINE_ADVANTAGE, "key": "普通击打"})
+	elif _teammate_can_strike_ball(world):
+		var has_ball_offer := false
+		for candidate in candidates:
+			var ball_offer: Dictionary = _skill_offers[int(candidate["offer_index"])]
+			if bool(ball_offer.get("ball_contact", false)):
+				has_ball_offer = true
+				break
+		if has_ball_offer:
+			candidates.append({
+				"kind": "defer", "raw": STRIKE_BASELINE_ADVANTAGE, "key": "团队让球"})
+
+	if candidates.is_empty():
+		for offer in _skill_offers:
+			_report_unselected_offer(world, offer, "low_value", "收益不足")
 		return
 
-	var strike_baseline := 0.0
-	if not self_state.rocket_charge_active and intent.strike:
-		strike_baseline = STRIKE_BASELINE_ADVANTAGE
-	var teammate_contact := false
-	if strike_baseline <= 0.0:
-		for other in world.units:
-			if other.team == team and other.unit != unit and other.ball_in_range and other.strike_ready:
-				teammate_contact = true
-				break
-
+	debug_decision_temperature = _decision_temperature(world, self_state)
 	var best_index := -1
-	var best_value := -INF
-	for index in range(_skill_offers.size()):
-		var offer: Dictionary = _skill_offers[index]
-		var baseline := strike_baseline
-		if baseline <= 0.0 and bool(offer.get("ball_contact", false)) and teammate_contact:
-			baseline = STRIKE_BASELINE_ADVANTAGE
-		var floor := maxf(float(offer.get("floor", 0.0)), baseline)
-		var value := float(offer["value"])
-		if value + 0.0001 < floor:
-			continue
-		if value > best_value + 0.0001:
-			best_value = value
+	var best_sampled := -INF
+	for index in range(candidates.size()):
+		var candidate: Dictionary = candidates[index]
+		var purpose := "普通击打"
+		var skill_name := "普通击打"
+		var kind := String(candidate["kind"])
+		if kind == "skill":
+			var skill_offer: Dictionary = _skill_offers[int(candidate["offer_index"])]
+			purpose = String(skill_offer["purpose"])
+			skill_name = String(skill_offer["skill_name"])
+		elif kind == "defer":
+			purpose = "团队让球"
+			skill_name = "团队让球"
+		var weighted := float(candidate["raw"]) * _personality_multiplier(purpose, skill_name)
+		var gumbel := _decision_gumbel(String(candidate["key"]), world.elapsed_time)
+		var sampled := weighted + debug_decision_temperature * gumbel
+		candidate["weighted"] = weighted
+		candidate["sampled"] = sampled
+		candidates[index] = candidate
+		if sampled > best_sampled:
+			best_sampled = sampled
 			best_index = index
 
-	if best_index < 0:
-		for offer in _skill_offers:
-			var baseline := strike_baseline
-			if baseline <= 0.0 and bool(offer.get("ball_contact", false)) and teammate_contact:
-				baseline = STRIKE_BASELINE_ADVANTAGE
-			var floor := maxf(float(offer.get("floor", 0.0)), baseline)
-			if baseline > 0.0 and float(offer["value"]) + 0.0001 >= float(offer.get("floor", 0.0)):
-				_report_skill_decision(world, String(offer["skill_name"]), false, "",
-					float(offer["value"]), floor, "outbid_by_strike", "普通击打更优")
-			else:
-				_report_skill_decision(world, String(offer["skill_name"]), false, "",
-					float(offer["value"]), floor, "low_value", "收益不足")
+	var chosen: Dictionary = candidates[best_index]
+	var chosen_kind := String(chosen["kind"])
+	if chosen_kind == "skill":
+		var chosen_offer_index := int(chosen["offer_index"])
+		var best: Dictionary = _skill_offers[chosen_offer_index]
+		intent.skill_slot = int(best["slot"])
+		intent.skill_direction = best["direction"]
+		intent.skill_release = bool(best.get("release", false))
+		# 本次抽样选中了技能，本帧不再同时尝试普通击打。
+		intent.strike = false
+		intent.strike_direction = Vector2.ZERO
+		intent.power_scale = 1.0
+		debug_skill_action = String(best["action_text"])
+		debug_state = debug_skill_action
+		_report_skill_decision(
+			world, String(best["skill_name"]), true, String(best["target_label"]),
+			float(best["value"]), float(best.get("floor", 0.0)), "", "", String(best["purpose"]))
+		_annotate_last_skill_event(
+			float(chosen["raw"]), float(chosen["weighted"]), debug_decision_temperature)
+		_last_action_purpose = String(best["purpose"])
+		_intent_hold_left = INTENT_HOLD_TIME
+		for index in range(_skill_offers.size()):
+			if index == chosen_offer_index:
+				continue
+			_report_unselected_offer(
+				world, _skill_offers[index], "outbid",
+				"本帧选择%s更优" % String(best["skill_name"]))
 		return
 
-	var best: Dictionary = _skill_offers[best_index]
-	intent.skill_slot = int(best["slot"])
-	intent.skill_direction = best["direction"]
-	intent.skill_release = bool(best.get("release", false))
-	# 技能已通过收益比较胜过普通击打，本帧不再同时尝试普通击打。
-	intent.strike = false
-	intent.strike_direction = Vector2.ZERO
-	intent.power_scale = 1.0
-	debug_skill_action = String(best["action_text"])
-	debug_state = debug_skill_action
-	_report_skill_decision(
-		world, String(best["skill_name"]), true, String(best["target_label"]),
-		float(best["value"]), float(best.get("floor", 0.0)), "", "", String(best["purpose"]))
+	var fallback_code := "outbid_by_strike" if chosen_kind == "strike" else "outbid_by_teammate"
+	var fallback_text := "本帧选择普通击打更优" if chosen_kind == "strike" else "本帧选择队友击球更优"
+	for offer in _skill_offers:
+		_report_unselected_offer(world, offer, fallback_code, fallback_text)
 
-	for index in range(_skill_offers.size()):
-		if index == best_index:
-			continue
-		var offer: Dictionary = _skill_offers[index]
+
+## 报告未选中的技能候选：原始收益低于门槛记为 low_value，否则按实际落选原因记录。
+func _report_unselected_offer(
+	world: WorldView, offer: Dictionary, reason_code: String, reason_text: String
+) -> void:
+	var raw := float(offer["value"])
+	var floor := float(offer.get("floor", 0.0))
+	if raw + 0.0001 < floor:
 		_report_skill_decision(
-			world, String(offer["skill_name"]), false, "", float(offer["value"]),
-			float(best["value"]), "outbid", "本帧选择%s更优" % String(best["skill_name"]))
+			world, String(offer["skill_name"]), false, "", raw, floor, "low_value", "收益不足")
+		return
+	_report_skill_decision(
+		world, String(offer["skill_name"]), false, "", raw, floor, reason_code, reason_text)
+
+
+## 记录带权后的抽样信息，便于观察场分辨“收益最高”与“这次因性格/温度抽中了谁”。
+func _annotate_last_skill_event(raw: float, weighted: float, temperature: float) -> void:
+	if _pending_skill_events.is_empty():
+		return
+	var event: Dictionary = _pending_skill_events[_pending_skill_events.size() - 1]
+	event["raw_score"] = raw
+	event["weighted_score"] = weighted
+	event["temperature"] = temperature
+
+
+## 队友（含玩家）当前是否可击球；只用于把“让队友处理”作为击球类候选的竞争者。
+func _teammate_can_strike_ball(world: WorldView) -> bool:
+	for other in world.units:
+		if other.team == team and other.unit != unit and other.ball_in_range and other.strike_ready:
+			return true
+	return false
+
+
+## 性格对目的收益的权重，以及短期意愿/受伤还手的小幅加成。返回约 0.72..1.35 的倍率。
+func _personality_multiplier(purpose: String, skill_name: String) -> float:
+	var aggression := (personality_aggression - 0.5) * 2.0
+	var show := (personality_showmanship - 0.5) * 2.0
+	var team_drive := (personality_teamwork - 0.5) * 2.0
+	var calm := (personality_composure - 0.5) * 2.0
+	var mult := 1.0
+	match purpose:
+		"射门":
+			mult += show * 0.20 + aggression * 0.08
+		"范围爆发":
+			mult += show * 0.22 + aggression * 0.08
+		"打血量", "打失衡", "追击", "压制防线", "争抢干扰":
+			mult += aggression * 0.16 - calm * 0.03
+		"争抢球权", "抢占球权":
+			mult += aggression * 0.10 + team_drive * 0.05 - calm * 0.03
+		"推进":
+			mult += team_drive * 0.08 + aggression * 0.05
+		"解围", "保护球门", "挡球保护", "回防":
+			mult += team_drive * 0.14 + calm * 0.04
+		"接应来球", "前插接应", "回位", "机动占位", "布置", "布置火力", "封锁球路":
+			mult += team_drive * 0.10 + calm * 0.03
+		"普通击打":
+			mult -= show * 0.08
+		"团队让球":
+			mult += team_drive * 0.12
+	if skill_name != "普通击打" and skill_name != "团队让球":
+		mult += show * 0.025
+	if _retaliation_time_left > 0.0 and purpose in [
+		"射门", "打血量", "打失衡", "追击", "压制防线", "争抢干扰", "争抢球权", "抢占球权"
+	]:
+		mult += RETALIATION_BONUS * clampf(_retaliation_time_left / maxf(RETALIATION_TIME, 0.001), 0.0, 1.0)
+	if _intent_hold_left > 0.0 and purpose == _last_action_purpose:
+		mult += INTENT_HOLD_BONUS * clampf(_intent_hold_left / maxf(INTENT_HOLD_TIME, 0.001), 0.0, 1.0)
+	return clampf(mult, 0.72, 1.35)
+
+
+## 当前决策温度：冷静越高基准越低；被逼抢/受伤时升高；门前险情或明确得分机会时收紧。
+func _decision_temperature(world: WorldView, self_state: WorldView.UnitSnapshot) -> float:
+	var composure := clampf(personality_composure, 0.0, 1.0)
+	var base := lerpf(0.48, 0.05, composure)
+	var field_width := maxf(world.field_bounds.size.x, 1.0)
+	var own_goal := _own_goal_position(world)
+	var attack_goal := _attack_goal_position(world)
+	var ball_own_goal := world.ball_position.distance_to(own_goal)
+	var danger := clampf(1.0 - ball_own_goal / maxf(field_width * 0.32, 1.0), 0.0, 1.0)
+	var ball_attack_goal := world.ball_position.distance_to(attack_goal)
+	var scoring_chance := clampf(1.0 - ball_attack_goal / maxf(field_width * 0.25, 1.0), 0.0, 1.0)
+	var stakes := clampf(maxf(danger, scoring_chance), 0.0, 1.0)
+	var has_finisher := false
+	for offer in _skill_offers:
+		if String(offer["purpose"]) in ["射门", "范围爆发"]:
+			has_finisher = true
+			break
+	var nearest_enemy := INF
+	for other in world.units:
+		if other.team == team:
+			continue
+		nearest_enemy = minf(nearest_enemy, other.position.distance_to(self_state.position))
+	var crowding := clampf(1.0 - nearest_enemy / maxf(field_width * 0.18, 1.0), 0.0, 1.0)
+	var health_ratio := clampf(self_state.health / maxf(self_state.max_health, 1.0), 0.0, 1.0)
+	var pressure := crowding * 0.6 + (1.0 - health_ratio) * 0.4
+	var temperature := base
+	temperature *= 1.0 + pressure * lerpf(0.9, 0.25, composure)
+	temperature *= 1.0 - stakes * 0.4
+	if has_finisher:
+		temperature *= 0.7
+	return clampf(temperature, 0.025, 0.5)
+
+
+## 本帧某候选的 Gumbel 采样键；由角色位置/队伍/职责/时期/候选名确定性派生，不占用全局随机数。
+func _decision_gumbel(candidate_key: String, elapsed_time: float) -> float:
+	var epoch := int(floor(maxf(elapsed_time, 0.0) / maxf(DECISION_EPOCH_SECONDS, 0.001)))
+	var identity := unit.display_name if unit != null else ""
+	var salt := "%s|%s|%d|%d|%d|%s" % [identity, str(home_position), team, role, epoch, candidate_key]
+	var value := (hash(salt) & 0x7fffffff) % 1000003
+	var uniform := (float(value) + 0.5) / 1000003.0
+	uniform = clampf(uniform, 0.000001, 0.999999)
+	return -log(-log(uniform))
 
 ## 弹道类技能（飞弹/爆裂飞弹/连射）的通用目标评估：分别给“击球收益”和“打人收益”打分，
 ## 只返回达到各自收益线的最优方案；击球不再因为“能打到”就释放，打人也不再要求目标贴着球。
