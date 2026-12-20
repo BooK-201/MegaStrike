@@ -1,0 +1,436 @@
+extends AiSkillEvaluator
+
+## 滚动出击的 AI 评估：先按实际判定推演整段滚动，再根据“撞击时球有没有被停住、
+## 停住后哪一方先能拿球”决定是否出手。
+##
+## 滚动速度慢、方向锁定、首次接触就停下，且撞墙/撞人不触发范围攻击：
+## 因此它只适合在对手本来会先拿到球时反抢，或来球将威胁本方球门时封堵；
+## 不用来主动追无威胁的球，也不允许出现“先撞到人、停球范围却够不到球”的空交。
+
+## 推演步长与物理帧一致，保证接触时刻与运行时逐帧判定大致对齐。
+const SIM_STEP := 1.0 / 60.0
+## 球路瞄准采样：以当前球路未来一段时间内的位置作为候选方向。
+const BALL_SAMPLE_FRACTIONS := [0.0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1.0]
+## 敌方目标采样：以移动预判后的敌人位置作为候选方向，用于“先撞人、范围同时停球”的方案。
+const ENEMY_SAMPLE_FRACTIONS := [0.0, 0.25, 0.5, 0.75, 1.0]
+## 两个候选方向夹角过小时只保留一个。
+const DIRECTION_DEDUPE_DOT := 0.9995
+## 非保门用途要求对手在正常走位下至少领先这么多秒，否则交给我方正常追球即可。
+const CONTEST_MIN_ENEMY_LEAD := 0.10
+## 停球后我方要领先对手这么多秒才算真正拿到球权。
+const CONTEST_RACE_MARGIN := 0.05
+## 保门用途的容错：停球后双方几乎同时到位时仍可接受。
+const DEFEND_RACE_TOLERANCE := 0.10
+## 球速低于该值时不构成“正在飞向球门的来球”。
+const THREAT_MIN_SPEED := 30.0
+
+
+func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var skill_name := "滚动出击"
+	var has_slot := false
+	var reason_code := "no_slot"
+	var reason_text := "无滚动出击栏位"
+	for slot in range(self_state.skills.size()):
+		var roll := self_state.skills[slot] as RollingAttackSkill
+		if roll == null:
+			continue
+		has_slot = true
+		var block_reason := ai._skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var option := _choose_roll_option(world, self_state, roll)
+		if not option.has("direction"):
+			reason_code = String(option.get("reason_code", "no_target"))
+			reason_text = String(option.get("reason_text", "没有值得滚动出击的球权机会"))
+			continue
+		var value := float(option["score"])
+		ai._offer_skill(
+			slot, option["direction"], skill_name, String(option.get("target_label", "球路")),
+			String(option.get("purpose", "争抢球权")), value,
+			"滚动出击·%s(%.2f)" % [String(option.get("purpose", "争抢球权")), value],
+			AiController.SKILL_MIN_ADVANTAGE, true)
+		return
+	if not has_slot:
+		ai._clear_skill_decision(skill_name)
+		return
+	ai._report_skill_decision(world, skill_name, false, "", 0.0, 0.0, reason_code, reason_text)
+
+
+## 先做与技能无关的硬门槛检查，再枚举方向逐个推演。
+func _choose_roll_option(
+	world: WorldView, self_state: WorldView.UnitSnapshot, roll: RollingAttackSkill
+) -> Dictionary:
+	var speed := maxf(roll.roll_speed, 0.0)
+	var duration := maxf(roll.roll_duration, 0.0)
+	if speed <= 0.0 or duration <= 0.0 or maxf(roll.get_max_distance(), 0.0) <= 0.0:
+		return {"reason_code": "no_range", "reason_text": "滚动出击没有有效距离"}
+	if world.ball_attack_protected:
+		return {"reason_code": "ball_protected", "reason_text": "球正被包裹控制，停不住"}
+
+	# 普通击打能直接处理时不再用滚动：滚动只会把球停在脚边并开始冷却。
+	if self_state.ball_in_range and self_state.strike_ready and ai._can_strike_ball(world, self_state):
+		return {"reason_code": "can_strike", "reason_text": "球已在击打范围内，普通击打更直接"}
+	for other in world.units:
+		if other.team != ai.team or other.unit == self_state.unit:
+			continue
+		# 跳跃空中受行动锁但仍可普通击打；其余行动锁（前摇、击退等）下队友出不了脚。
+		if (
+			other.ball_in_range and other.strike_ready and not other.stunned
+			and (not other.action_locked or other.invulnerable)
+		):
+			return {"reason_code": "teammate_can_strike", "reason_text": "队友已能直接击球"}
+
+	var velocity_scale := clampf(1.0 - ai.prediction_error, 0.0, 1.0)
+	var horizon := maxf(duration, maxf(world.prediction_horizon, duration))
+	var ball_path := _simulate_ball_path(world, horizon, velocity_scale)
+	var roll_steps := maxi(1, int(ceil(duration / SIM_STEP)))
+	var threat_time := _own_goal_reach_time(world, ball_path)
+	var normal_race := _normal_control_times(world, ball_path)
+	var own_normal := float(normal_race["own"])
+	var enemy_normal := float(normal_race["enemy"])
+
+	# 来球正在飞向本方球门：只有正常走位来不及在门前接到时才考虑滚动封堵。
+	if threat_time >= 0.0:
+		if own_normal <= threat_time:
+			return {"reason_code": "normal_intercept", "reason_text": "正常走位即可在球到门前接到球"}
+	else:
+		if _is_our_attack(world):
+			return {"reason_code": "own_attack", "reason_text": "球正朝对方球门运动，停下会打断我方进攻"}
+		if enemy_normal >= INF - 0.001:
+			return {"reason_code": "no_enemy_pressure", "reason_text": "对手并没有先拿到球"}
+		if own_normal <= enemy_normal + CONTEST_MIN_ENEMY_LEAD:
+			return {"reason_code": "normal_control", "reason_text": "我方正常走位并不落后，直接追球即可"}
+
+	# 候选方向：未来球路采样 + 敌方目标移动预判采样。方向交给统一瞄准误差后再推演，
+	# 这样评估的就是本帧真正会提交的方向。
+	var directions: Array[Vector2] = []
+	var last_index := ball_path.size() - 1
+	for fraction in BALL_SAMPLE_FRACTIONS:
+		var index := clampi(roundi(float(fraction) * float(roll_steps)), 0, last_index)
+		_add_candidate_direction(directions, ball_path[index] - self_state.position)
+	for other in world.units:
+		if other.team == ai.team or other.unit == self_state.unit or other.invulnerable:
+			continue
+		var target_velocity: Vector2 = other.velocity * velocity_scale
+		for fraction in ENEMY_SAMPLE_FRACTIONS:
+			var lead_time := float(fraction) * duration
+			_add_candidate_direction(
+				directions, other.position + target_velocity * lead_time - self_state.position)
+
+	var best := {}
+	var best_score := -INF
+	var reject_code := "no_contact"
+	var reject_text := "滚动路径上没有能及时触发并停住球的机会"
+	for base_direction in directions:
+		var direction := ai._apply_aim_error(world, base_direction, 1.0)
+		if direction.is_zero_approx():
+			continue
+		direction = direction.normalized()
+		var outcome := _simulate_roll(
+			world, self_state, roll, direction, ball_path, roll_steps, velocity_scale)
+		if String(outcome.get("outcome", "")) != "impact":
+			continue
+		if not bool(outcome.get("ball_stopped", false)):
+			reject_code = "enemy_before_ball"
+			reject_text = "滚动会先撞到敌人，且停球范围够不到球"
+			continue
+		var scored := _score_impact(
+			world, self_state, roll, outcome, threat_time, own_normal, enemy_normal,
+			velocity_scale, direction)
+		if not scored.has("score"):
+			reject_code = String(scored.get("reason_code", reject_code))
+			reject_text = String(scored.get("reason_text", reject_text))
+			continue
+		if float(scored["score"]) > best_score:
+			best_score = float(scored["score"])
+			best = scored
+	if best.is_empty():
+		return {"reason_code": reject_code, "reason_text": reject_text}
+	return best
+
+
+## 把球按当前速度、减速、反弹与地形预测成逐帧位置表；索引 i 对应 i * SIM_STEP 秒。
+func _simulate_ball_path(
+	world: WorldView, horizon: float, velocity_scale: float
+) -> Array[Vector2]:
+	var steps := maxi(int(ceil(horizon / SIM_STEP)), 1)
+	var path: Array[Vector2] = [world.ball_position]
+	var position := world.ball_position
+	var velocity := world.ball_velocity * velocity_scale
+	var bounds := world.field_bounds.grow(-world.ball_radius)
+	for _index in range(steps):
+		var state: Dictionary = world._advance_ball(position, velocity, SIM_STEP, bounds)
+		position = state["position"]
+		velocity = state["velocity"]
+		path.append(position)
+	return path
+
+
+## 球按预测轨迹首次到达本方球门线、且落点在球门开口内的时间；不构成威胁时返回 -1。
+func _own_goal_reach_time(world: WorldView, ball_path: Array[Vector2]) -> float:
+	if world.ball_velocity.length() < THREAT_MIN_SPEED:
+		return -1.0
+	var attack_sign := ai._attack_sign()
+	if -world.ball_velocity.x * attack_sign <= 1.0:
+		return -1.0
+	var goal_line_x := world.field_bounds.position.x if attack_sign > 0.0 else world.field_bounds.end.x
+	for index in range(1, ball_path.size()):
+		var point := ball_path[index]
+		var depth := (point.x - goal_line_x) * attack_sign
+		if depth > world.ball_radius + 0.75:
+			continue
+		if absf(point.y - world.goal_center_y) <= world.goal_half_height - world.ball_radius * 0.5:
+			return float(index) * SIM_STEP
+	return -1.0
+
+
+## 正常走位下两队各自最早能进入击打范围的时间（按球路预测，忽略地形绕行与反应延迟）。
+## 单位正在击打冷却中时，要等冷却结束后那一帧才能算真正接到球。
+func _normal_control_times(world: WorldView, ball_path: Array[Vector2]) -> Dictionary:
+	var own := INF
+	var enemy := INF
+	var last_index := ball_path.size() - 1
+	for other in world.units:
+		if other.stunned or other.action_locked:
+			continue
+		var reach := other.attack_radius + world.ball_radius
+		var move_speed := maxf(other.move_speed, 1.0)
+		var control_time := INF
+		for index in range(last_index + 1):
+			var elapsed := float(index) * SIM_STEP
+			if elapsed + 0.0001 < other.strike_cooldown_left:
+				continue
+			if ball_path[index].distance_to(other.position) <= reach + move_speed * elapsed:
+				control_time = elapsed
+				break
+		if other.team == ai.team:
+			own = minf(own, control_time)
+		else:
+			enemy = minf(enemy, control_time)
+	return {"own": own, "enemy": enemy}
+
+
+## 球是不是我方已经在向对方球门发展的攻势球（射门或队友踢出的前向球）。
+func _is_our_attack(world: WorldView) -> bool:
+	if world.ball_velocity.length() <= THREAT_MIN_SPEED:
+		return false
+	var attack_sign := ai._attack_sign()
+	if world.ball_velocity.x * attack_sign <= 20.0:
+		return false
+	if ai._direction_aims_at_goal(
+		world.ball_position, world.ball_velocity,
+		ai._attack_goal_position(world), world.goal_half_height):
+		return true
+	var kicker: Unit = world.ball_last_kicker
+	if kicker != null and is_instance_valid(kicker):
+		var kicker_team := AiController.Team.OWN if kicker.team == Unit.TEAM_OWN else AiController.Team.ENEMY
+		if kicker_team == ai.team:
+			return true
+	return false
+
+
+## 把一个候选方向按其实际瞄准误差送入推演；与运行时一致，首次接触后立刻停下并结算范围。
+func _simulate_roll(
+	world: WorldView, self_state: WorldView.UnitSnapshot, roll: RollingAttackSkill,
+	direction: Vector2, ball_path: Array[Vector2], roll_steps: int, velocity_scale: float
+) -> Dictionary:
+	var speed := maxf(roll.roll_speed, 0.0)
+	var body_radius := maxf(self_state.body_radius, 0.0)
+	var attack_radius := maxf(roll.attack_radius, 0.0)
+	var start := self_state.position
+	var previous := start
+	var last_ball_index := ball_path.size() - 1
+	for step_index in range(1, roll_steps + 1):
+		var elapsed := float(step_index) * SIM_STEP
+		var center := start + direction * speed * elapsed
+		if world.terrain != null and not world.terrain.has_walkable_line(previous, center):
+			return {"outcome": "wall", "time": elapsed}
+		if not world.field_bounds.grow(1.0).has_point(center):
+			return {"outcome": "wall", "time": elapsed}
+		var ball_at_time := ball_path[mini(step_index, last_ball_index)]
+		var touched := (
+			not world.ball_attack_protected
+			and _segment_distance(ball_at_time, previous, center)
+				<= body_radius + world.ball_radius
+		)
+		var enemy_positions: Dictionary = {}
+		for other in world.units:
+			if other.team == ai.team or other.unit == self_state.unit or other.invulnerable:
+				continue
+			var predicted: Vector2 = other.position + other.velocity * velocity_scale * elapsed
+			enemy_positions[other.get_instance_id()] = predicted
+			if _segment_distance(predicted, previous, center) <= body_radius + other.body_radius:
+				touched = true
+		for turret in world.turrets:
+			if turret.team == ai.team:
+				continue
+			if _segment_distance(turret.position, previous, center) <= body_radius + turret.body_radius:
+				touched = true
+		if not touched:
+			previous = center
+			continue
+
+		# 首次接触发生在本帧：运行时在移动后的位置结算一次范围攻击/停球。
+		var hit_enemies: Array[WorldView.UnitSnapshot] = []
+		for other in world.units:
+			if other.team == ai.team or other.unit == self_state.unit or other.invulnerable:
+				continue
+			var predicted: Vector2 = enemy_positions[other.get_instance_id()]
+			if predicted.distance_to(center) <= attack_radius + other.body_radius:
+				hit_enemies.append(other)
+		var hit_turrets := 0
+		for turret in world.turrets:
+			if turret.team == ai.team:
+				continue
+			if turret.position.distance_to(center) <= attack_radius + turret.body_radius:
+				hit_turrets += 1
+		var ball_stopped := (
+			not world.ball_attack_protected
+			and ball_at_time.distance_to(center) <= attack_radius + world.ball_radius
+		)
+		return {
+			"outcome": "impact",
+			"time": elapsed,
+			"center": center,
+			"ball_position": ball_at_time,
+			"ball_stopped": ball_stopped,
+			"hit_enemies": hit_enemies,
+			"hit_turrets": hit_turrets,
+		}
+	return {"outcome": "timeout", "time": float(roll_steps) * SIM_STEP}
+
+
+## 根据撞击结果给方案打分：只有停住球、且停球后我方先能拿球，才可能提交。
+func _score_impact(
+	world: WorldView, self_state: WorldView.UnitSnapshot, roll: RollingAttackSkill,
+	outcome: Dictionary, threat_time: float, own_normal: float, enemy_normal: float,
+	velocity_scale: float, direction: Vector2
+) -> Dictionary:
+	var impact_time := float(outcome["time"])
+	if threat_time >= 0.0 and impact_time + 0.02 >= threat_time:
+		return {"reason_code": "too_late", "reason_text": "滚动停球晚于来球到达门前"}
+	var race := _race_after_impact(world, self_state, roll, outcome, velocity_scale)
+	var own_after := float(race["own"])
+	var enemy_after := float(race["enemy"])
+	if own_after >= INF - 0.001:
+		return {"reason_code": "no_possession", "reason_text": "停球后我方无人能先去拿球"}
+	var hit_units: Array = outcome["hit_enemies"]
+	var hit_count := hit_units.size()
+	var center: Vector2 = outcome["center"]
+	var closeness := clampf(1.0 - impact_time / maxf(roll.roll_duration, 0.001), 0.0, 1.0)
+
+	# 保门：来球本来就会在正常拦截之前进门，此时停球本身就是收益，仍要求停球后不立刻又丢给对手。
+	if threat_time >= 0.0:
+		if own_after > enemy_after + DEFEND_RACE_TOLERANCE:
+			return {"reason_code": "leak_after_stop", "reason_text": "停球后对手仍会先拿到球"}
+		var urgency := clampf(
+			1.0 - threat_time / maxf(roll.roll_duration + 0.5, 0.001), 0.0, 1.0)
+		var race_bonus := 1.0
+		if enemy_after < INF - 0.001:
+			race_bonus = clampf((enemy_after - own_after) / 0.45, 0.0, 1.0)
+		var defend_value := 1.45 + urgency * 0.55 + race_bonus * 0.35
+		defend_value += minf(float(hit_count), 3.0) * 0.06
+		return {
+			"direction": direction,
+			"score": defend_value,
+			"purpose": "保护球门",
+			"target_label": "来球线路",
+			"ball_contact": true,
+		}
+
+	# 反抢：对手本来会先拿到球。停球后我方必须真正领先才能提交，堵住“撞了人球却漏了”的旧问题。
+	if own_after + CONTEST_RACE_MARGIN > enemy_after:
+		return {"reason_code": "leak_after_stop", "reason_text": "停球后对手仍会先拿到球"}
+	var swing := 1.0
+	if enemy_after < INF - 0.001:
+		swing = clampf((enemy_after - own_after) / 0.45, 0.0, 1.0)
+	var pre_lead := 1.0 if own_normal >= INF - 0.001 else clampf(
+		(own_normal - enemy_normal) / 0.25, 0.0, 1.0)
+	var field_width := maxf(world.field_bounds.size.x, 1.0)
+	var own_goal := ai._own_goal_position(world)
+	var danger := clampf(
+		1.0 - center.distance_to(own_goal) / maxf(field_width * 0.45, 0.001), 0.0, 1.0)
+	var progress := ai._field_progress(world, center)
+	var value := 0.62 + swing * 0.38 + pre_lead * 0.28 + danger * 0.22
+	value += clampf(progress, 0.0, 1.0) * 0.12 + minf(float(hit_count), 3.0) * 0.07
+	value += closeness * 0.10
+	return {
+		"direction": direction,
+		"score": value,
+		"purpose": "争抢球权",
+		"target_label": _impact_target_label(hit_units),
+		"ball_contact": true,
+	}
+
+
+## 撞击后（球已停住）双方最早能进入击打范围的时间。被范围命中且未处于火箭冲撞的敌人
+## 还要先吃完整段击退，再走剩下的距离。
+func _race_after_impact(
+	world: WorldView, self_state: WorldView.UnitSnapshot, roll: RollingAttackSkill,
+	outcome: Dictionary, velocity_scale: float
+) -> Dictionary:
+	var center: Vector2 = outcome["center"]
+	var ball_position: Vector2 = outcome["ball_position"]
+	var impact_time := float(outcome["time"])
+	var hit_ids: Dictionary = {}
+	for snapshot in outcome["hit_enemies"]:
+		hit_ids[snapshot.get_instance_id()] = true
+	var own_time := INF
+	var enemy_time := INF
+	for other in world.units:
+		var is_self := other.unit == self_state.unit
+		if other.team == ai.team and not is_self and (other.stunned or other.action_locked):
+			continue
+		var reach := other.attack_radius + world.ball_radius
+		var move_speed := maxf(other.move_speed, 1.0)
+		var position_at_impact: Vector2 = other.position + other.velocity * velocity_scale * impact_time
+		if is_self:
+			position_at_impact = center
+		var travel_time := maxf(position_at_impact.distance_to(ball_position) - reach, 0.0) / move_speed
+		var cooldown_delay := maxf(other.strike_cooldown_left - impact_time, 0.0)
+		var control_time := maxf(travel_time, cooldown_delay)
+		if other.team == ai.team:
+			own_time = minf(own_time, control_time)
+			continue
+		if hit_ids.has(other.get_instance_id()) and not other.rocket_charge_active:
+			var knock_direction := (position_at_impact - center).normalized()
+			if knock_direction.is_zero_approx():
+				knock_direction = (ball_position - center).normalized()
+			var displacement := knock_direction * maxf(roll.knockback_speed, 0.0) \
+				* maxf(roll.knockback_duration, 0.0) * 0.5
+			var after_position := position_at_impact + displacement
+			var after_geom := maxf(after_position.distance_to(ball_position) - reach, 0.0) / move_speed
+			control_time = maxf(maxf(roll.knockback_duration, 0.0) + after_geom, cooldown_delay)
+		enemy_time = minf(enemy_time, control_time)
+	return {"own": own_time, "enemy": enemy_time}
+
+
+func _impact_target_label(hit_units: Array) -> String:
+	if hit_units.is_empty():
+		return "球路"
+	var first: WorldView.UnitSnapshot = hit_units[0]
+	if first.unit != null:
+		return "敌·%s" % first.unit.display_name
+	return "球路"
+
+
+func _add_candidate_direction(directions: Array[Vector2], offset: Vector2) -> void:
+	if offset.length_squared() <= 0.0001:
+		return
+	var direction := offset.normalized()
+	for existing in directions:
+		if existing.dot(direction) >= DIRECTION_DEDUPE_DOT:
+			return
+	directions.append(direction)
+
+
+## 点到线段的最近距离；用于与运行时的逐帧路径接触判定对齐。
+func _segment_distance(point: Vector2, from_position: Vector2, to_position: Vector2) -> float:
+	var segment := to_position - from_position
+	var length_squared := segment.length_squared()
+	if length_squared <= 0.000001:
+		return point.distance_to(to_position)
+	var weight := clampf((point - from_position).dot(segment) / length_squared, 0.0, 1.0)
+	return point.distance_to(from_position + segment * weight)

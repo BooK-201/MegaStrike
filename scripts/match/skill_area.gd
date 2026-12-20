@@ -34,7 +34,7 @@ static func apply_blast(
 		if offset.length() > blast_radius + target.get_body_radius():
 			continue
 		var knockback_direction := offset.normalized() if not offset.is_zero_approx() else fallback_direction
-		if target.take_heavy_hit(damage, knockback_direction, knockback_speed, knockback_duration):
+		if target.take_heavy_hit(damage, knockback_direction, knockback_speed, knockback_duration, caster):
 			hits += 1
 
 	for node in caster.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
@@ -88,7 +88,7 @@ static func apply_fan(
 		var offset := target.global_position - caster.global_position
 		if not _point_in_fan(offset, target.get_body_radius(), fan_reach, fan_direction, half_angle):
 			continue
-		if target.take_heavy_hit(damage, fan_direction, knockback_speed, knockback_duration):
+		if target.take_heavy_hit(damage, fan_direction, knockback_speed, knockback_duration, caster):
 			hits += 1
 
 	for node in caster.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
@@ -138,7 +138,7 @@ static func apply_directional_circle(
 			continue
 		if target.global_position.distance_to(center) > blast_radius + target.get_body_radius():
 			continue
-		if target.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration):
+		if target.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration, caster):
 			hits += 1
 
 	for node in caster.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
@@ -196,14 +196,14 @@ static func apply_directional_flail(
 			continue
 		var body_radius := target.get_body_radius()
 		if circle_radius > 0.0 and target.global_position.distance_to(center) <= circle_radius + body_radius:
-			if target.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration):
+			if target.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration, caster):
 				hits += 1
 			continue
 		if half_width <= 0.0 or strip_damage <= 0.0:
 			continue
 		if _point_in_strip(target.global_position - origin, body_radius, circle_offset, attack_direction, half_width):
 			if target.take_light_hit(
-				strip_damage, attack_direction, strip_knockback_speed, strip_knockback_duration):
+				strip_damage, attack_direction, strip_knockback_speed, strip_knockback_duration, caster):
 				hits += 1
 
 	for node in caster.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):

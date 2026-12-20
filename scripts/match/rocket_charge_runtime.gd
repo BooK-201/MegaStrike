@@ -27,6 +27,8 @@ var _wall_slam_knockback_duration := 0.0
 var _capture_scale := 1.0
 var _carried_unit = null
 var _carried_by = null
+## 本次冲撞已突破球门：继续顶着当前目标冲出，出界后不再用场地内可站立范围拦截。
+var _breaking_through_goal := false
 
 ## 当前冲撞来源的技能栏位；未冲撞时为 -1。
 var slot := -1
@@ -95,6 +97,7 @@ func start_deceleration(deal_carry_knockback: bool = false) -> void:
 	_remaining = 0.0
 	var carried_target = _carried_unit
 	_release_carry()
+	_breaking_through_goal = false
 	if deal_carry_knockback and carried_target != null and is_instance_valid(carried_target):
 		carried_target.apply_knockback(_direction, _speed, _stop_knockback_duration)
 	_stop_speed = _current_speed
@@ -128,6 +131,7 @@ func start(
 	owner._finish_dash()
 	finish()
 	_carried_by = null
+	_breaking_through_goal = false
 	owner._cancel_skill_action()
 	owner._knockback_start_velocity = Vector2.ZERO
 	owner._knockback_velocity = Vector2.ZERO
@@ -190,6 +194,7 @@ func finish() -> void:
 	_wall_slam_knockback_speed = 0.0
 	_wall_slam_knockback_duration = 0.0
 	_capture_scale = 1.0
+	_breaking_through_goal = false
 	owner.velocity = Vector2.ZERO
 	owner.queue_redraw()
 	if was_decelerating:
@@ -364,6 +369,7 @@ func _capture_target(target) -> void:
 
 
 ## 把顶住的目标放到角色正前方并随冲撞移动；目标前方被墙挡住时返回 true 并结算撞墙伤害。
+## 已经破门续冲时忽略场地内的可站立边界，让目标继续被顶在面前一起冲出球门。
 func _update_carry() -> bool:
 	var owner = unit
 	var target = _carried_unit
@@ -372,7 +378,11 @@ func _update_carry() -> bool:
 		return false
 	var carry_offset: float = owner.get_body_radius() + target.get_body_radius() + 1.0
 	var target_position: Vector2 = owner.global_position + _direction * carry_offset
-	if owner.terrain_map != null and not owner.terrain_map.is_standable_circle(target_position, target.get_body_radius()):
+	if (
+		not _breaking_through_goal
+		and owner.terrain_map != null
+		and not owner.terrain_map.is_standable_circle(target_position, target.get_body_radius())
+	):
 		_slam_carry(_find_goal_at_position(target_position, target.get_body_radius()))
 		return true
 	target.global_position = target_position
@@ -403,7 +413,8 @@ func _find_goal_at_position(position: Vector2, radius: float) -> Goal:
 	return null
 
 
-## 目标被撞到墙上或球门上：先解除顶撞并停止冲撞，再对目标与球门结算撞击效果。
+## 目标被撞到墙上或球门上：照常结算撞墙信号、目标伤害与眩晕。
+## 球门因此归零时保持顶撞与冲撞状态，带着目标继续冲出；否则解除顶撞并立即结束冲撞。
 func _slam_carry(goal: Goal = null) -> void:
 	var owner = unit
 	var target = _carried_unit
@@ -412,13 +423,20 @@ func _slam_carry(goal: Goal = null) -> void:
 	var knockback_speed := _wall_slam_knockback_speed
 	var knockback_duration := _wall_slam_knockback_duration
 	var knockback_direction := -_direction
-	finish()
-	if target != null and is_instance_valid(target):
-		owner.rocket_charge_wall_hit.emit(owner, true)
-		if damage > 0.0:
-			# 撞墙/撞门伤害是轻攻击：只有目标没有生命值或被这一下打到 0 时才击退，方向离开墙面。
-			target.take_light_hit(damage, knockback_direction, knockback_speed, knockback_duration)
-		if goal != null and is_instance_valid(goal):
-			goal.take_hit(false)
-		if stun_duration > 0.0:
-			target.apply_stun(stun_duration)
+	if target == null or not is_instance_valid(target):
+		finish()
+		return
+	var broke_goal := false
+	if goal != null and is_instance_valid(goal):
+		broke_goal = goal.take_hit(false, owner)
+	if not broke_goal:
+		finish()
+	owner.rocket_charge_wall_hit.emit(owner, true)
+	if damage > 0.0:
+		# 撞墙/撞门伤害是轻攻击：只有目标没有生命值或被这一下打到 0 时才击退，方向离开墙面。
+		target.take_light_hit(
+			damage, knockback_direction, knockback_speed, knockback_duration, owner)
+	if stun_duration > 0.0:
+		target.apply_stun(stun_duration)
+	if broke_goal:
+		_breaking_through_goal = true

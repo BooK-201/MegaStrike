@@ -21,7 +21,6 @@ shape = SubResource("CircleShape2D_hook_body")
 [node name="Trigger" type="Area2D" parent="." unique_id=2080091195]
 collision_layer = 0
 collision_mask = 6
-monitorable = false
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="Trigger" unique_id=1998277066]
 shape = SubResource("CircleShape2D_hook_trigger")

@@ -23,9 +23,16 @@ func reset() -> void:
 	_contact_elapsed = 0.0
 
 ## 攻击范围内有球时先等待合适击球时机，再按本帧触球质量选择方向与力量并击打。
-func strike_if_possible(world: WorldView, self_state: WorldView.UnitSnapshot, delta: float) -> void:
+## allowed 为 false 表示本帧让给更合适的主追球者：球在范围内也不出脚并清空等待计时。
+func strike_if_possible(
+	world: WorldView, self_state: WorldView.UnitSnapshot, delta: float, allowed: bool = true
+) -> void:
 	if not self_state.ball_in_range:
 		_contact_elapsed = 0.0
+		return
+	if not allowed:
+		_contact_elapsed = 0.0
+		ai.debug_state = "让球"
 		return
 	if not self_state.strike_ready:
 		ai.debug_state = "冷却"

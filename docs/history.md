@@ -773,6 +773,270 @@
 - 文档同步：`docs/design_decisions.md`（D-107）、`docs/match.md`（3.5.2 技能词条与飞弹/连射说明）、`project_index.md`（第 1 节 match 摘要）、`docs/history.md`。
 - 只读验证：`--import` 退出码 0；改动的五个脚本 `--check-only` 退出码均为 0；`pitch.tscn` 120 帧 headless smoke 退出码 0，无项目脚本错误；未做弹窗试玩与视觉验收。
 
+## 2026-12-19：AI 观察场界面调整（D-109）
+
+- 用户要求：开局先选对局配置再开始；隐藏当前看不完的 AI 技能决策日志；右侧改为“全员数据/单人数据”两种模式；UI 不遮挡球场；隐藏 UI 只隐藏观察场特有界面，保留正常游戏 UI。
+- `scripts/tools/ai_observation.gd`：启动时只打开“对局配置”浮层，按钮为“开始”，点下后才创建第一张球场；移除底部决策日志，右侧改为固定侧栏（控制按钮、模式切换、单人下拉与滚动数据）；全员模式显示名称与动态决策变量（生命、状态、技能冷却、温度、意愿、还手、当前状态与目标），单人模式显示所选 AI 的详细属性、性格、技能栏位与当前/上次决策；“隐藏 UI”只隐藏该侧栏与配置浮层，不再隐藏球场 HUD。
+- `scripts/match/pitch.gd`：新增 `set_observation_view_area()`，按可用区域重算镜头基准并将球场等比收进左侧；进球慢动作、开球缩放与比赛结束时回到该基准；新增 `get_ai_observation_entries()` 提供全部 AI 的结构化只读快照。
+- `scripts/match/ai_controller.gd`：新增只读的短期意愿、意愿目的与还手时间读取方法，供观测面板显示；不改变 AI 决策。
+- 文档同步：`docs/design_decisions.md`（D-109）、`docs/match.md`（第 0 节、7.15、7.16）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0；`ai_observation.gd`、`pitch.gd`、`ai_controller.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn` 与 `ai_observation.tscn` 各 300 帧 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与视觉验收。
+
+## 2026-12-19：观察场隐藏成员列表与我方预设队伍（D-110）
+
+- 用户要求：观察界面不显示左上角角色血量和头像；对局配置里我方也能选预设队伍。
+- `scripts/tools/ai_observation.gd`：创建球场后调用 `Pitch.set_observation_team_list_visible(false)` 隐藏左上角我方成员列表（头像、血条与玩家技能图标）；对局配置新增“我方预设”下拉，套用后填充我方三个槽位，手动改槽位后回到“自定义”；默认阵容若与某个预设完全一致会回显对应预设；配置浮层加高以容纳新增一行。
+- `scripts/match/pitch.gd`：新增 `set_observation_team_list_visible()`，只控制成员列表显隐，不影响记分板与倒计时。
+- 文档同步：`docs/design_decisions.md`（D-110）、`docs/match.md`（第 0 节、7.16）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0；`ai_observation.gd`、`pitch.gd` 的 `--check-only` 退出码均为 0；`pitch.tscn` 与 `ai_observation.tscn` 各 300 帧 headless smoke 退出码均为 0，无项目脚本错误；未做窗口试玩与视觉验收。
+
+## 2026-12-19：副前锋不追球与抢球区约束（D-111）
+
+- 用户反馈同队两名前锋频繁同时追球、队伍收缩且四个前锋挤在一起；要求先实现“副前锋禁抢、选位脱离球坐标、硬性抢球区约束”第一组。
+- `scripts/match/ai/ai_move_policy.gd`：副前锋前插、抢二点、回收的目标点改为以出生点边路和阵型线为基准，球位只在 `ai_support_ball_dead_zone` 内平移；每帧把目标点推出球与主追球者的 `ai_support_ball_exclusion_radius` 抢球区。
+- `scripts/match/ai_controller.gd`、`scripts/match/ai/ai_kick_policy.gd`：非主追球副前锋在未满足临时接管条件时不执行普通击球，球在范围内显示“让球”；主追球者无法行动或副前锋明显更接近球时允许临时击球。
+- `scripts/match/team_ai.gd`：主追球者眩晕/行动锁定时立即释放，由另一名可行动前锋临时接管；把当前主追球者注入所有控制器。
+- `scripts/match/pitch.gd`：新增并注入 `ai_support_ball_dead_zone`、`ai_support_ball_exclusion_radius`、`ai_support_takeover_margin`。
+- 文档同步：`docs/design_decisions.md`（D-111）、`docs/match.md`（第 0 节、7.11）、`project_index.md`、`docs/history.md`。
+- 只读验证：5 个改动脚本 `--check-only` 退出码均为 0；`--import` 退出码 0；`pitch.tscn`、`ai_observation.tscn` 各 300 帧 headless smoke 退出码均为 0，未出现 ERROR/SCRIPT ERROR；未做窗口试玩与视觉验收。
+
+## 2026-12-19：修正副前锋躲球（D-112）
+
+- 用户试玩第一组后反馈：效果不好，甚至出现球过来时副前锋躲开。
+- 根因：D-111 把球与主追球者作为抢球区中心，每帧把副前锋目标点推到区外；球滚向副前锋时目标点反被推走，形成躲球；普通击球门槛还要求比主追球者更近一定距离，进一步偏向让球。
+- 修改：`scripts/match/ai/ai_move_policy.gd` 删除每帧抢球区推离及对应辅助函数，保留出生点边路/阵型线站位锚与球位死区平移；`scripts/match/ai_controller.gd` 的临时击球条件改为副前锋到球距离不超过主追球者距离加 `ai_support_takeover_margin`（主追球者无法行动时仍直接允许）；`scripts/match/pitch.gd` 移除 `ai_support_ball_exclusion_radius` 参数并更新 `ai_support_takeover_margin` 说明。
+- 文档同步：`docs/design_decisions.md`（D-112 修订 D-111）、`docs/match.md`（第 0 节、7.11）、`project_index.md`、`docs/history.md`。
+- 只读验证：4 个改动脚本 `--check-only` 退出码均为 0；`--import` 退出码 0；`pitch.tscn`、`ai_observation.tscn` 各 300 帧 headless smoke 退出码均为 0，未出现 ERROR/SCRIPT ERROR；未做窗口试玩与视觉验收。
+- 教训：防堆叠约束不能把“球本身”设为持续避让中心；当球主动滚向球员时，继续把人推离会让正常接球变成躲球。站位锚定只应作用于无球跑位。
+
+## 2026-12-19：动态球权认领（D-113）
+
+- 用户否定固定责任区，要求球场动态、灵活并保留一点混乱，选择“试试动态认领”，并点名前锋应判断门将是否会接球。
+- `scripts/match/team_ai.gd`：每队每帧只设一名球权认领者，候选为全体成员（门将先通过自身主动接球条件）；评分改为到达预计接球点还需移动的预测距离，沿用保持时间与切换优势；认领者失能时立即重选。
+- `scripts/match/ai/ai_move_policy.gd`、`scripts/match/ai_controller.gd`：门将只在成为认领者时主动出击，新增只读的接球点查询供 TeamAI 比较；未认领的门将不出脚；其余让球与临时接管门槛沿用。
+- 文档同步：`docs/design_decisions.md`（D-113）、`docs/match.md`（第 0 节、7.11）、`project_index.md`。不新增参数。
+- 验证：4 个改动脚本 `--check-only` 退出码均为 0；`--import` 首次以访问冲突退出，重跑退出码 0；`pitch.tscn`、`ai_observation.tscn` 各 300 帧 headless smoke 退出码均为 0，无 ERROR/SCRIPT ERROR；未做窗口试玩与视觉验收。
+
+## 2026-12-19：赛后选手数据与 MVP（D-114）
+
+- 用户要求：每场比赛记录每名选手的对人伤害量、击球数、破门数（对球门造成伤害），赛后小结选出 MVP 并展示。
+- `scripts/match/unit.gd`：新增 `damaged(amount, source)` 信号，`take_damage()`、`take_heavy_hit()`、`take_light_hit()` 增加可选来源参数并透传；仅在实际扣除生命值时发出，溢出伤害不计。
+- `scripts/match/heavy_punch_skill.gd`、`skill_area.gd`、`skill_hook_projectile.gd`、`skill_missile.gd`、`skill_turret_projectile.gd`、`fly_kick_runtime.gd`、`rocket_charge_runtime.gd`：对球员命中时传入施放者或炮台所属单位；不改伤害、冷却、击退、弹道与 AI 数值。
+- `scripts/match/goal.gd`：`Goal.hit(by_ball, attacker)` 与 `take_hit(by_ball, attacker)` 记录直接攻击者；球撞门时由球场按最后攻击球者归属，火箭冲撞带人撞门由冲撞者归属。
+- `scripts/match/pitch.gd`：新增每名上场球员的本场统计；在 `Ball.attacked` 中累计击球数，在 `Unit.damaged` 中累计对人伤害，在球门命中同步回调中累计对对方球门的破门数（本方球门不计）；新增 `get_match_score()` 与 `get_match_player_stats()`，按胜方、破门数、对人伤害、击球数、出场顺序选出 MVP 并标记。
+- `scripts/flow/game_flow.gd`、`scripts/flow/match_result.gd`、`scenes/flow/match_result.tscn`：释放球场前读取比分、经验与选手数据；结算界面新增比分、金色高亮 MVP、我方/对手选手数据、口径说明，保留原经验与升级摘要。
+- 文档同步：`docs/design_decisions.md`（D-114）、`docs/match.md`（第 0 节、3.5.3、3.5.4、接口表、3.9）、`docs/flow.md`、`project_index.md`、`docs/history.md`。不新增输入映射、Autoload、持久化战绩或奖励。
+- 只读验证：`--import` 退出码 0；修改脚本的 `--check-only` 除三个投射物脚本因 `class_name` 与同名场景导致检查器报“引用的场景资源不存在”（直接加载对应场景退出码 0）外均为 0；`pitch.tscn`、`match_result.tscn`、`game_flow.tscn`、`ai_observation.tscn` headless smoke 退出码均为 0；延长 `pitch.tscn` 至 900 帧仅出现退出时引擎资源清理提示，无 SCRIPT ERROR/Parse Error。未完成窗口试玩与视觉验收。
+
+## 2026-12-19：技能小改：召唤物队伍配色、盾击延长、火箭冲撞击破球门续冲、摆锤击隐藏箭头（D-117）
+
+- 用户要求：召唤物本体染色成队伍颜色；盾击持续时间变为现在的 2 倍、速度不变；火箭冲撞如果撞人得分（球门生命值因此归零），就无视球门继续冲出去；摆锤击不显示小箭头。
+- `scripts/match/skill_turret.gd`、`deploy_turret_skill.gd`、`unit.gd`：炮台新增 `body_color`，部署时从召唤者的 `get_body_color()` 同步队伍主色；本体外圈、内圈、描边与头顶血条跟随该主色，射弹与判定不变。
+- `scripts/match/shield_bash_skill.gd`：`dash_duration` 由原值翻倍为两倍，`dash_speed` 不变；屏障时长与突进轨迹预览随参数同步。
+- `scripts/match/rocket_charge_runtime.gd`：`_slam_carry()` 先解除顶撞并照常结算目标伤害、球门扣血与眩晕；`Goal.take_hit()` 返回破门时保留本次冲撞的剩余时间、速度与方向继续冲出，并记录该目标 id 使本次冲撞不再重新捕获它。未破门的撞墙/撞门仍立即结束冲撞；终局仍按先到分立即冻结。
+- `scripts/match/skill_preview.gd`、`skill_telegraph_visual.gd`：删除摆锤击圆形内的方向小箭头，保留圆形、长条与命中高亮；其他圆形前摇的箭头绘制不变。
+- 文档同步：`docs/design_decisions.md`（D-117）、`docs/match.md`（第 0 节、3.5.2 技能说明、接口表）、`project_index.md` 第 1 节 match 摘要、`docs/history.md`。
+- 只读验证：`--import` 退出码 0、无项目脚本错误；`unit.gd`、`deploy_turret_skill.gd`、`shield_bash_skill.gd`、`rocket_charge_runtime.gd`、`skill_preview.gd`、`skill_telegraph_visual.gd` 的 `--check-only` 退出码均为 0 且无报错；`skill_turret.gd` 的 `--check-only` 退出码 0，但出现与同名场景相关的已知检查器资源提示，改为直接加载 `skill_turret.tscn` 的 headless smoke 退出码 0 且无报错；`pitch.tscn` 180 帧 headless smoke 退出码 0 且无报错。未做窗口试玩与视觉验收。
+
+## 2026-12-19：火箭冲撞破门续冲修订：目标一起被顶出（D-118）
+
+- 用户澄清：火箭冲撞顶着目标撞门并让球门生命值归零时，目标要一起被顶着继续冲出去。追加正式决策 D-118，局部修订 D-117 的“解除顶撞且不再捕获该目标”。
+- `scripts/match/rocket_charge_runtime.gd`：破门时不再解除顶撞或结束冲撞，目标保持被顶住状态并一起移动；新增 `_breaking_through_goal`，续冲期间跳过目标落点的场地可站立边界检查，直到本次冲撞自然结束、主动停止、撞墙或重置；未破门的撞墙/撞门仍先解除顶撞并立即结束冲撞。
+- 文档同步：`docs/design_decisions.md`（D-118，并在 D-099、D-117 注明修订关系）、`docs/match.md`（第 0 节、3.5.2 火箭冲撞边界说明、接口表）、`project_index.md` 第 1 节 match 摘要、`docs/history.md`。
+- 只读验证：`rocket_charge_runtime.gd` 的 `--check-only` 退出码 0、无报错；`pitch.tscn` 180 帧 headless smoke 退出码 0、无报错；`git diff --check` 通过。未做窗口试玩与视觉验收。
+
+## 2026-12-19：轻攻击也能击球，寒冰环内暂停冰冻倒计时（D-119）
+
+- 用户要求：轻攻击也会对球有影响，修正此前把轻攻击视为对球无效的假设；寒冰环中的敌人冰冻时长不减少。
+- 此前只有飞弹、连射、炮台射弹与摆锤击长条会击球；风刃和点火直接忽略球，寒冰环落地脉冲只遍历角色，且 `Unit._tick_status_effects()` 对所有冰冻层无条件倒计时。
+- `scripts/match/wind_blade_skill.gd`、`skill_wind_blade.gd`：新增 `ball_kick_speed`；风刃命中球时沿飞行方向击飞一次并继续飞行，同一颗球不重复结算。
+- `scripts/match/ignite_skill.gd`、`skill_ignite.gd`：新增 `ball_kick_speed`；点火命中球时沿飞行方向击飞一次并继续飞行，不再“对球无效”，仍不施加灼伤。
+- `scripts/match/ice_ring_skill.gd`、`skill_ice_ring.gd`：新增 `landing_ball_kick_speed`；落地脉冲同时把环内的球沿离开环心方向击飞，后续纯视觉脉冲不击球；落地后把冰环加入 `FREEZE_FIELD_GROUP`，提供 `is_freeze_holding()` 只读查询，结束时移除。
+- `scripts/match/unit.gd`：新增 `_is_in_freeze_field()`；`_tick_status_effects()` 在单位处于仍存在的冰环范围内时跳过冰冻层倒计时，离开环或环消失后从原剩余时间继续减少；灼伤计时不变。
+- 文档同步：`docs/design_decisions.md`（D-119）、`docs/match.md`（第 0 节、3.5.2、3.5.5、7.24 当前边界）、`docs/history.md`、`project_index.md` 第 1 节。AI 评估器本轮未改，未计入新增击球收益与方向风险。
+- 只读验证：`--import` 无 ERROR/SCRIPT ERROR；7 个改动脚本逐个 `--check-only` 退出码均为 0 且无报错；`pitch.tscn` 180 帧 headless smoke 退出码 0 且无报错；`git diff --check` 通过。未做窗口验证（用户说明窗口验证不起作用，以后不再安排）。
+
+## 2026-12-19：协作约定调整：不做窗口验证、回复精简
+
+- 用户明确窗口验证从未起作用，以后不再安排；除用户当轮明确要求外，不弹窗运行项目或打开编辑器做验证。
+- 最终回复默认只报完成情况、文档同步与验证结果、未做项，不展开实现细节或新增参数名，除非用户要求。
+- 同步更新 `AGENTS.md` 第 3、8、12 节，`project_rules.md` 第 1、2、8 节，`project_index.md` 第 8 节。
+
+## 2026-12-19：重攻击默认击球，冰锥与重拳补上击球（D-120）
+
+- 用户要求把重攻击/轻攻击定义写进设计：重攻击默认对球与人都有效、对人有击退，并明确冰锥是重攻击。
+- 设计文档原本已有 D-106 的轻重分类，但没有写明对球的默认效果；本次追加 D-120，并在 `docs/match.md` 3.5.2 写成“分类以对角色效果为准，两类攻击默认都对球有效”。
+- `scripts/match/heavy_punch_skill.gd`：新增 `ball_kick_speed`，前摇结束的重攻击把矩形内的球沿施放方向击飞。
+- `scripts/match/ice_spike_skill.gd`、`skill_ice_spike_volley.gd`、`skill_ice_spike.gd`：新增并逐层传递 `ball_kick_speed`；每枚冰锥命中球时沿飞行方向击飞球并消耗，命中角色仍为伤害、击退、冰冻。
+- `scripts/match/skill.gd`：同步“重攻击”词条注释与完整归属列表。冰锥原本已带“重攻击”词条，标签数据未改。
+- 文档同步：`docs/design_decisions.md`（D-120）、`docs/match.md`（第 0 节、3.5.2、3.5.5、参数表、7.24 当前边界）、`project_index.md` 第 1 节、`docs/history.md`。
+- 只读验证：5 个改动脚本逐个 `--check-only` 退出码均为 0 且无报错；`--import` 退出码 0；`pitch.tscn` 180 帧 headless smoke 退出码 0 且无报错；`git diff --check` 通过。未做窗口验证。
+
+## 2026-12-19：冰锥分段蓄力计数、玩家按 C 取消瞄准（D-121）
+
+- 用户要求：冰锥蓄力时间改为每蓄满一段增加一枚，从 0 累加到 3，蓄满后可以继续蓄力但数量不再增加，并有对应视觉效果；所有技能玩家瞄准时可按 C 取消，冰锥属于蓄力而非瞄准。
+- `scripts/match/ice_spike_skill.gd`：`charge_time` 改为每枚冰锥的蓄力间隔；新增 `get_spike_count_for_charge(elapsed)`，`get_charge_time()` 返回蓄满上限的总时间；`release_hold()` 按当前已蓄出数量生成连发器，数量为 0 时清理预览、不释放也不开始冷却；蓄满后继续按住时数量夹在上限。
+- `scripts/match/skill_preview.gd`：冰锥预览按已蓄出数量高亮对应占位，未蓄出的占位改为淡填充与淡描边；总进度环继续使用蓄力时间与蓄满总时间之比。
+- `scripts/match/player.gd`、`project.godot`：新增输入动作 `player_skill_cancel`（C）；瞄准期间按下且当前栏位未处于蓄力时，清除预览与瞄准状态，松开技能键也不再释放；冷却中的灰色预览同样可取消。正在蓄力的超新星与冰锥不属于瞄准，C 不取消它们。
+- 文档同步：`docs/design_decisions.md`（D-121）、`docs/match.md`（第 0 节、3.5.2、7.24）、`project_index.md`（第 1 节摘要与输入映射）、`docs/history.md`。
+- 只读验证：3 个改动脚本逐个 `--check-only` 退出码均为 0 且无报错；`--import` 退出码 0；`pitch.tscn` 180 帧 headless smoke 退出码 0 且无报错；`git diff --check` 通过。未做窗口验证。
+
+## 2026-12-19：屏障推球改为直接获得推动速度（D-128）
+
+- 用户要求：盾击的屏障推着球时，慢球（含静止）速度应变为被推动后的速度，不能推了还不动；这不是给球叠加一个速度来改方向。所有屏障对球的影响都按同一设定，并写入屏障设定。
+- `scripts/match/ball.gd`：`Ball` 加入 `balls` 分组并新增 `receive_barrier_push()`；球速低于屏障推动速度时，速度直接设为屏障的推动速度（不保留、不叠加原速度），球速不低于推动速度时仍走原反射；与 `SkillBarrier` 碰撞并被推动时，用推动后的速度走完本帧剩余位移。
+- `scripts/match/skill_barrier.gd`：跟随屏障按自身实际位移计算推动速度 `get_push_velocity()`，每帧检测与本组球的重叠并推动慢球（静止球也会被推动）；静止屏障推动速度为零，仍只反射。盾击没有新增参数，推动速度取跟随屏障随突进移动的速度。
+- 文档同步：`docs/design_decisions.md`（D-128）、`docs/match.md`（第 0 节、3.4、3.5.2、3.10）、`project_index.md`（第 1 节摘要）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0 且无错误；`ball.gd` 的 `--check-only` 退出码 0 且无报错；`pitch.tscn` 10 帧 headless smoke 退出码 0 且无报错；`git diff --check` 通过。`skill_barrier.gd` 单独 `--check-only` 会报场景反向引用该脚本的既有加载报错（同类的 `skill_missile.gd` 直接检查也如此），但同一脚本经过 `--import` 与场景 smoke 均可正常加载。未做窗口验证。
+
+## 2026-12-19：冰冻合并为单一状态、冰锥占位靠近、飞踢矩形瞄准（D-129）
+
+- 用户要求：冰锥与其他冰冻叠加不是新增效果，而是同一个冰冻效果累加时长；冰锥蓄力图标排列更紧凑且更靠近施放者；飞踢瞄准改为矩形区域。
+- `scripts/match/unit.gd`：冰冻改为单一剩余时长与一份减速比例；重复施加不新增效果、只累加剩余时间，减速比例取已有效果与新施加中的较大值；移除层数查询与多个标记点，状态提示改为一个状态环加一个标记点；寒冰环内暂停计时、灼伤互斥和清零规则不变。
+- `scripts/match/pitch.gd`、`scripts/match/world_view.gd`、`scripts/tools/skill_lab.gd`：AI 快照移除冰冻层数字段；技能试验场改为显示冰冻剩余时长，并记录冰冻的开始、延长与结束。
+- `scripts/match/fly_kick_runtime.gd`、`scripts/match/flying_kick_skill.gd`、`scripts/match/ai/ai_flying_kick_evaluator.gd`、`scripts/match/skill_preview.gd`、`scripts/match/unit.gd`：飞踢命中由跟随角色的圆形改为沿冲刺路径的矩形（起点到当前已移动位置，半宽为体型半径加 `hit_radius_padding`），每个目标仍只命中一次；预览改为按可通行距离截断的矩形，冲刺中提示画已覆盖的矩形；AI 沿瞄准线可达距离改为冲刺距离加目标体型半径。复用 `hit_radius_padding` 作为矩形半宽附加量，未改任何数值。
+- `scripts/match/skill_preview.gd`：冰锥蓄力占位从沿射程百分比分散排列改为从蓄力环外侧起步、按弹体长度留小缝紧凑排列，并限制在射程内；射程虚线与蓄力进度环保持不变。
+- 文档同步：`docs/design_decisions.md`（D-129）、`docs/match.md`（第 0 节、3.5.2、3.5.5、7.18、7.25 等）、`project_index.md`（第 1 节摘要）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0 且无报错；`pitch.tscn` 与 `skill_lab.tscn` 各 10 帧 headless smoke 退出码 0 且无报错；`git diff --check` 通过。未做窗口验证，新的紧凑排列与矩形预览外观尚未目视确认。
+
+## 2026-12-19：技能词条编辑与爆裂飞弹本体大小（D-130）
+
+- 用户要求：还要加上增删改技能词条的功能；顺便把爆裂飞弹本体大小调到 15。
+- `scripts/tools/skill_lab.gd`：数值页当前技能的数值字段下方新增词条编辑区，逐行可改文本框（改名）和“删除”，并有“添加词条”追加输入行；文本即改即写入共享 `Skill.tags`，去首尾空白、忽略空行、重复只保留第一个，删空提示技能表校验要求至少一个词条；继续复用“保存到技能表”写回整个技能表，未保存仅本次运行有效。编辑词条文本框时暂停施放者键鼠输入，`_input` 在文本框聚焦时不响应 R 复位，离开后恢复。
+- `scripts/match/skill_burst_missile.gd`、`scenes/match/skill_burst_missile.tscn`：`SkillBurstMissile.RADIUS` 与碰撞 CircleShape2D 半径同步从 5 调到 15；爆炸半径、伤害、击退、速度、碰撞掩码与命中逻辑不变，预览与 AI 通过同一常量自动使用新半径。
+- 文档同步：`docs/design_decisions.md`（D-130）、`docs/match.md`（第 0 节、3.5.2、7.25）、`project_index.md`（第 1 节摘要）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0 且无报错；`skill_lab.tscn` 与 `pitch.tscn` 各 10 帧 headless smoke 退出码 0 且无报错；`git diff --check` 通过。未做窗口验证，词条按钮、文本输入即时生效与保存交互未做鼠标实测。
+
+## 2026-12-19：技能试验场精简文字、词条独立分页、控制与修改面板分区（D-131）
+
+- 用户反馈：最上面不需要标题和介绍；词条单开一栏，不要放在最下面；其他注释文字也删掉，占画面空间（保留 R 复位）；控制面板和修改/信息栏分开放，不要挤在一起。
+- `scripts/tools/skill_lab.gd`：移除右侧最上方“技能试验场”标题、顶部操作/布置提示、数值页和词条页的说明文字与词条标题；R 复位保留并标到“重置（R）”按钮上。右侧拆成上下两块独立 `PanelContainer`（`ControlPanel` 与 `EditPanel`，间距 8），上方仅放播放/场地控制、靶子开关、施放者与两个技能栏位；下方放共享的“调整栏位”选择、三个标签页（`数值` / `词条` / `状态/记录`）以及共用状态反馈和保存按钮。
+- 词条编辑从数值滚动区移入独立的“词条”页（`TagsTab`），仍即时写入共享 `Skill.tags`、去空白与重复、删空提示校验要求；词条文本框聚焦时暂停施放者输入并在 `_input` 跳过 R 复位的规则不变。数值页现在只保留参数行，保存按钮与状态行从数值页挪到标签页下方的共用底部。
+- 文档同步：`docs/design_decisions.md`（D-131）、`docs/match.md`（第 0 节、7.25）、`project_index.md`（第 1 节摘要）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0 且无报错；`skill_lab.tscn` 15 帧 headless smoke 退出码 0 且无报错；`git diff --check` 通过。未做窗口验证，实际分区间距、标签页与按钮观感需运行查看。
+
+## 2026-12-20：新增史莱姆队、史莱姆弹跳与史莱姆弹射（D-133）
+
+- 用户要求新增史莱姆队：三个相同的史莱姆，打法灵活自由、冷静避战。技能为史莱姆弹跳（跳跃）与史莱姆弹射：直线发射史莱姆投射物，碰到墙壁、球或人物时在投射物处生成史莱姆召唤物；召唤物拥有 50 点生命值、每秒失去 25 点生命值，可踢球，优先射门，没有射门角度就传球。
+- 数据：`scenes/match/character_table.tres` 新增 `slime` 角色（低好斗、高团队、高冷静），`scenes/match/skill_table.tres` 新增 `slime_bounce`（`JumpSkill` 资源，独立名称与参数）与 `slime_launch`（`SlimeLaunchSkill`）；`scenes/match/team_table.tres` 与 `teams/team_slime.tres` 新增史莱姆队，三个槽位都引用 `slime`，因此选角、敌方预设池、观察场与技能试验场自动读取到它。
+- 新技能与召唤物：`slime_launch_skill.gd`、`skill_slime_projectile.gd`、`skill_slime_summon.gd` 及对应场景实现直线投射物、命中位置生成召唤物、生命衰减、队伍配色和自动踢球。召唤物继承 `SkillTurret` 以复用受击、分组、来源栏位清理与队伍配色接口，但独立处理物理帧，不发射炮台射弹。每次踢球依次寻找未被地形/屏障/人物挡住的射门落点、同队传球线路与安全空当解围；球不会被踢向本方球门。投射物在生成后第一个物理帧不启用本体碰撞，先完成首次踢球，避免与刚命中的球初始重叠。
+- 技能 AI 与预览：`ai_slime_launch_evaluator.gd` 加入 `AiController.SKILL_EVALUATOR_SCRIPTS`，预测投射物首次碰到的地形/球/人物，只有命中点生成的召唤物能踢到球时才提交候选；`ai_jump_evaluator.gd` 的候选名与行动文本改读当前跳跃类技能的显示名，使史莱姆弹跳在日志中不再显示成普通跳跃。`skill_preview.gd` 新增史莱姆弹射的虚线射程与末端召唤物占位圈。
+- 文档同步：`docs/design_decisions.md`（D-133）、`docs/match.md`（第 0 节、3.3.3、3.5.2、3.6 预览/调试/表现、7.20、7.26）、`project_index.md`（第 1 节摘要与目录树）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0 且无报错；`pitch.tscn` 与 `skill_lab.tscn` 各 10 帧 headless smoke 退出码 0 且无报错；修订文档差异 `git diff --check` 通过。未做窗口验证，投射物命中、召唤物自动踢球的优先顺序与画面表现仍需运行中观察。
+
+## 2026-12-20：史莱姆弹射射弹重攻击、召唤物体型攻击范围与包裹控球（D-134）
+
+- 用户要求：史莱姆弹射的射弹部分增加重攻击效果；史莱姆召唤物攻击范围和体型保持一致；召唤物击球改为把球包裹住、0.2 秒后再踢出，控制住球时球不会被攻击。
+- 射弹重攻击：`SlimeLaunchSkill` 与 `SkillSlimeProjectile` 新增 `damage`、`knockback_speed`、`knockback_duration`、`ball_kick_speed`；射弹首次命中敌方角色或敌方召唤物时按 `take_heavy_hit` 结算并传入施放者来源，命中球时按飞行方向击飞；随后仍按原逻辑在投射物位置生成史莱姆召唤物。命中友方、跳跃空中单位、墙壁或屏障不结算攻击，只生成召唤物。`slime_launch` 的词条追加“重攻击”。
+- 攻击范围：移除史莱姆弹射与召唤物上独立的 `summon_kick_range`/`kick_range` 参数；`SlimeSummon.get_attack_radius()` 改为 `get_body_radius() × attack_range_scale`（无有效施放者时使用 `Unit.DEFAULT_ATTACK_RANGE_SCALE`），检测球时按“攻击半径 + 球半径”与角色 `AttackRange` 的圆形重合规则一致。`Unit` 新增 `DEFAULT_ATTACK_RANGE_SCALE` 常量供角色默认倍率与召唤物回退共用。
+- 包裹控球：`Ball` 新增攻击保护状态、`begin_hold()`/`cancel_hold()`/`release_hold_and_kick()` 与 `is_attack_protected()`/`is_attack_protected_by()`；受保护时球停止物理与拖尾、碰撞层暂时归零，`redirect()`、`receive_barrier_push()` 与普通击打均忽略它。`SlimeSummon` 发现球后先调用 `begin_hold()` 把球放进本体（本体 `z_index` 更高会盖住球），从包裹后的位置选好射门/传球/解围目标并保存球速，经过 `hold_duration`（默认与共享资源均为 0.2 秒）后调用 `release_hold_and_kick()` 踢出；包裹时绘制体外半透明胶质圈。召唤物在控制期间被清除、被伤害清空生命或场景销毁时只 `cancel_hold()` 原地释放球，不踢出。
+- 技能资源：修订时保留了 `skill_table.tres` 中已有的史莱姆弹射试玩调参（弹射速度、冷却、召唤物生命、踢球间隔与射门球速），没有用脚本默认值覆盖；只追加本次的重攻击参数、`summon_hold_duration`，移除不再存在的独立踢球距离字段，并更新词条。
+- 技能 AI：`ai_slime_launch_evaluator.gd` 同时提交通用弹道模型评估的重攻击候选与瞄准球的召唤物候选；重攻击候选覆盖击球/打敌的期望收益，召唤物候选使用 `SlimeSummon.RADIUS × attack_range_scale + 球半径` 判断命中点是否可踢，球直接挡住投射物时交由重攻击候选处理。
+- 文档同步：`docs/design_decisions.md`（D-134，追加并说明局部修订 D-133）、`docs/match.md`（第 0 节、3.5.2、表现、7.26）、`project_index.md`（第 1 节摘要）、`docs/history.md`。
+- 只读验证：`--import` 退出码 0 且无报错；`pitch.tscn` 与 `skill_lab.tscn` 各 10 帧 headless smoke 退出码 0 且无报错；`git diff --check` 通过。未做窗口验证，重攻击命中、球的包裹/免伤/释放和召唤物画面仍需运行中观察。
+
+## 2026-12-20：修复非穿透投射物穿过墙与球门
+
+- 用户反馈：墙和球门应阻挡非穿透类型投射物，但飞弹会直接穿过去。
+- 根因：投射物 `Area2D` 及各脚本把 `monitorable` 设为 `false`；在当前引擎下这会让 `body_entered` 收不到墙、球门等 `StaticBody2D` 的进入通知，飞行逻辑继续把投射物瞬移过去。
+- 修复：`skill_missile`、`skill_burst_missile`、`skill_turret_projectile`、`skill_slime_projectile` 场景与 `skill_hook_projectile` 的 `Trigger` 移除 `monitorable = false`；`skill_ice_spike.gd`、`skill_wind_blade.gd`、`skill_ignite.gd`、`skill_heal_bomb.gd` 的 `_ready()` 不再关闭 `monitorable`，统一恢复默认的开启监测。碰撞层仍为 0，不改变目标筛选、伤害、速度、射程、AI 或手感数值；穿透类风刃/点火的穿人规则与治疗弹穿墙规则不变，钩子本体仍由 `move_and_collide()` 撞墙停止。
+- 连带修复：`skill_slime_projectile.gd` 的命中回调在物理查询刷新期间添加史莱姆召唤物会报“Can't change this state while flushing queries”；现立即停止投射物并延迟到帧末执行 `_finish_hit()` 生成召唤物，命中处位置不变。
+- 文档同步：`docs/match.md` 第 0 节地形层、`docs/history.md`。
+- 只读验证：墙与球门探针中飞弹、爆裂飞弹在命中后按预期消失；`--import`、`pitch.tscn` 与 `skill_lab.tscn` headless smoke 均退出码 0 且无项目脚本错误。未做窗口验证。
+
+## 2026-12-20：准备界面技能图标悬停详情与技能简介编辑（D-136）
+
+- 用户要求：修改准备页面右边的球员详情页，技能不显示右键/Shift，直接显示技能图标；鼠标放上去时查看技能词条和简介；技能测试工具要可以修改技能简介。
+- `Skill` 新增 `@export_multiline var description`（默认为空，仅展示用）；`match_prepare.tscn` 的 `%DetailSkills` 改为“技能”标题加 `%SkillIcons`，`match_prepare.gd` 内置 `SkillIcon` 沿用 HUD 占位图标样式并设悬停提示（技能名、词条、简介，空值有占位文案，自定义提示标签自动换行）。
+- `skill_lab.gd` 修改/信息面板新增“简介”页：多行文本框即时写入当前调整栏位技能的 `description`，状态行给出已应用提示，与数值、词条共用“保存到技能表”；编辑简介时暂停施放者输入且 R 不复位。
+- 只读验证：`--import` 与 `match_prepare.tscn` / `skill_lab.tscn` headless smoke load；未做窗口验证与悬停视觉验收。
+- 文档同步：`docs/design_decisions.md`（D-136）、`docs/flow.md` 第 0/3/4/8 节、`docs/match.md` 第 0/7.25 节、`project_index.md` 第 1 节、本文件。
+
+## 2026-12-20：准备界面技能悬停改为显式详情面板、两个技能分行（D-138）
+
+- 用户反馈：D-136 的原生悬停提示无效；两个技能要分别放在两行。
+- `match_prepare.tscn`：`%SkillIcons` 由水平排列改为纵向 `VBoxContainer`；`%DetailSkills` 内新增默认隐藏的 `%SkillTooltip`（`PanelContainer`）与自动换行 `%SkillTooltipLabel`。
+- `match_prepare.gd`：`SkillIcon` 不再设置 `tooltip_text` 或覆盖 `_make_custom_tooltip`，只保存当前技能；两个图标分别连接 `mouse_entered`/`mouse_exited`，悬停时在图标下方展开详情面板显示技能名、词条与简介，移出即收起，切换预览时同步刷新。
+- 只读验证：`--headless --import`、`match_prepare.tscn` 与 `skill_lab.tscn` smoke load；未做窗口验证与悬停人工验收。
+- 文档同步：`docs/design_decisions.md`（D-138）、`docs/flow.md` 第 0/3/4/8 节、`docs/match.md` 第 0/7.25 节、`project_index.md` 第 1 节、本文件。
+
+## 2026-12-20：首版 16 队淘汰赛与对阵表（D-139）
+
+- 用户确认先实现一版赛事；收口为单届 16 队四轮单败淘汰：玩家只打自己的比赛，同轮其他对局在玩家结算后按预置种子自动结算；输即止步，赢下决赛夺冠；止步或夺冠后从对阵表开始新赛事并创建新 Run。本轮不扩展训练、招募、金币或战术。
+- 数据：新增 `scripts/run/tournament_state.gd`（`TournamentState`：16 席、四轮对阵、当前轮/对手/冠军查询、按轮次幂等结算与种子强度自动晋级）；`RunState` 增加 `tournament`、`start_tournament()`、`record_tournament_result()`，移除对手队伍随机流与 `roll_next_opponent_index()`。15 个对手席位复用现有预设队伍、以种子编号区分；玩家按预置对位依次面对 16、8、4、2 号种子。
+- 流程与界面：新增 `scenes/flow/tournament_bracket.tscn` / `scripts/flow/tournament_bracket.gd`，四列展示 16 强至决赛；`game_flow.gd` 改为选角→对阵表→准备→比赛→结算→对阵表，准备界面显示当前轮次与种子对手；结算界面新增 `%TournamentLabel` 与“查看对阵”按钮，并改用滚动容器避免内容超出窗口；赛事结果在释放球场前按当前轮次记录一次。
+- 文档同步：`docs/design_decisions.md`（D-139）、`docs/flow.md` 第 0/2/3/4/5/6/7/9 节、`docs/run.md` 第 0/2/3/7/8/9/11 节、`docs/match.md` 第 0/2.1/3.3.3/9.2 节、`docs/game_framework.md` 第 3/5.1 节、`project_index.md` 第 1/2/5 节、本文件。
+- 只读验证：`--headless --import`、`tournament_state.gd` / `run_state.gd` / `tournament_bracket.gd` / `game_flow.gd` 的 `--check-only`、`game_flow.tscn` / `tournament_bracket.tscn` / `match_result.tscn` 的 10 帧 smoke load 均退出码 0 且无脚本错误；`git diff --check` 通过。未做窗口验证；四轮晋级与终局的运行路径未做自动运行测试，只经静态核对。
+
+## 2026-12-20：准备左栏上场灰名与技能图标、右栏图标加全称、比赛画面随窗口放大（D-141）
+
+- 用户要求：准备阶段左栏已上场队员名字变灰，名字右侧靠右显示两个技能图标，左栏不因角色名字长短伸缩；右栏球员详情改为方形图标加技能全称；比赛界面窗口拉大时画面一起放大，不再只是中间一小块。
+- `match_prepare.gd` / `match_prepare.tscn`：`LeftPanel` 固定宽度、不扩展并裁剪内容；队员行的名字放进独立裁剪框（省略超长文本），其后追加两个 `SkillIcon`，整行仍由 `PrepareMemberRow` 处理点击与拖动；`_update_member_lineup_styles()` 按 `RunState.lineup` 给已上场名字加灰色覆盖，下场时移除。右栏每个技能占一行，由 `SkillIcon` 与技能全称 `Label` 组成，空栏位显示“未装备技能”；悬停信号改接到技能行，仍控制 `%SkillTooltip` 展开与收起。
+- `game_flow.gd`：比赛开始前保存窗口内容缩放设置并切换为 `canvas_items` + `keep`（基准为项目视口尺寸），使球场、HUD 与比赛界面随窗口等比放大、比例不符时留边；离开比赛（`_clear_pitch()`）还原原设置，不修改 `project.godot`，不影响准备界面与作者工具。
+- 只读验证：`--headless --import`、`match_prepare.tscn`、`game_flow.tscn`、`skill_lab.tscn` headless smoke load 均退出码 0、无错误；未做窗口验证、悬停人工验收与放大缩放的实际观感确认。
+- 文档同步：`docs/design_decisions.md`（D-141）、`docs/flow.md` 第 0/3/4/8 节、`docs/match.md` 相机关联条目、`project_index.md` 第 1 节、本文件。
+
+## 2026-12-20：角色与技能解耦（D-142）
+
+- 用户要求：角色性格/打法不能和技能强关联，因为角色可以换技能；代码层面也不要出现这种实现。
+- 文档：`docs/team_design_template.md` 升到 v4，明确角色档案与技能分开填写；`docs/team_design_draft.md` 的四队角色档案去掉了技能专属表述，技能用途、AI 使用要求只留在对应技能下。
+- 实现约束：追加 D-142，明确角色风格、职责、性格、描述与 AI 性格属于角色自身，技能效果、表现与 AI 评估随当前装备的技能动态生效；不得按角色 id、名字、tag 或专属分支决定技能规则。
+- 只读核对：现有 AI 技能评估器按当前装备栏位查找技能类型，性格权重按通用行为目的计算，检索未发现按角色名/角色 id 写死技能的分支。本轮仅改设计文档，未改代码、场景或资源。
+
+## 2026-12-20：礼花气球血条与球门反弹、己方召唤物不挡己方技能、弹簧跳跃下一跳预览（D-148）
+
+- 用户要求：气球召唤物血条改短且不随体型变大；己方召唤物不阻挡己方技能；气球在球门上反弹；弹簧跳跃起跳后的预览直接显示下一个落地的范围。
+- `skill_balloon.gd`：血条宽度改为固定常量 `HEALTH_BAR_WIDTH`，不随当前半径变化；墙面扫掠不再排除球门，气球撞球门按法线反弹且不扣球门血量，已破球门不阻挡。
+- `skill_burst_missile.gd`、`skill_slime_projectile.gd`：命中己方 `SkillTurret`（炮台、史莱姆召唤物、礼花气球）直接返回，飞弹与史莱姆射弹继续飞行；史莱姆射弹穿过己方召唤物时不生成新召唤物；敌方召唤物仍按原规则结算。
+- `skill_spring_jump_preview.gd` 改为实时下一跳预览：`origin_position` 为当前这一跳落点，按 `Unit.get_chained_jump_preview_offset()` 每物理帧重算下一落点（玩家为鼠标位置，AI 为控制器写入的向量，并复用 `find_jump_landing` 地形调整）；`JumpRuntime` 起跳回调补传当前跳位移作零向量兜底；`SpringJumpSkill.on_hop_started` 只在仍有后续跳跃时生成预览并按单位/栏位替换旧预览，最后一跳不生成；连跳被打断时预览自行清理。
+- 文档同步：`docs/design_decisions.md`（D-148）、`docs/match.md`（第 0 节、7.27）、`project_index.md`（第 1 节摘要）、本文件。
+- 只读验证：`--headless --import`、`pitch.tscn` 与 `skill_lab.tscn` headless smoke 退出码 0 且无项目脚本错误；未做窗口试玩与视觉验收。
+
+## 2026-12-20：弹簧跳跃视觉范围分层：玩家预览与落点伤害范围提示（D-149）
+
+- 用户要求：玩家释放弹簧跳跃时能看到预览跳跃距离；其他人释放时只给玩家看落点伤害范围，并理清玩家预览与伤害范围预览的关系。
+- `SkillSpringJumpPreview` 明确为玩家本人（`Player` 且 `input_enabled`）专用的下一跳完整跳跃预览：单跳最大距离圈、按当前鼠标实时计算的下一落点轨迹、落点与落地轻攻击范围；最后一跳没有下一落点，不生成该预览。
+- 新增 `SkillSpringJumpDamageTelegraph`（`scripts/match/skill_spring_jump_damage_telegraph.gd`）：非玩家施放者（AI 队友、敌人及作者观察场中由 AI 接管的玩家单位）每次起跳时，在当前这一跳的落点只显示与 `landing_radius` 同半径的圆形伤害范围提示，沿用 `SkillTelegraphVisual` 的队伍范围配色（我方蓝、敌方红）；不显示距离圈、轨迹或下一跳预测。
+- `SpringJumpSkill.on_hop_started()` 通过 `_uses_player_preview()` 分流；每次起跳由 `_dismiss_previews_for()` 清掉旧视觉，两类节点共用 `SkillSpringJumpPreview.GROUP_NAME` 并加入 `skill_effects` 组，落地、连跳中断或重新开球时清理。落地冲击高亮 `SkillSpringJumpImpact` 对所有施放者保留。
+- 文档同步：`docs/design_decisions.md`（D-149）、`docs/match.md`（第 0 节技能预览说明、7.27）、`project_index.md`（目录树补新脚本）、本文件。未改动伤害判定、射程、落点决策、AI 或数值。
+- 只读验证：`--headless --import`、新脚本与 `spring_jump_skill.gd` 的 `--check-only`、`pitch.tscn`（120 帧）与 `skill_lab.tscn`（15 帧）headless smoke 均退出码 0 且无项目脚本错误；未做窗口试玩与视觉验收。
+
+## 2026-12-20：杜布、朱莉叶、老奶奶、滚动出击与豆腐要塞（D-150）
+
+- 用户要求：新增三名角色与两种技能；杜布守门优先，滚动出击锁定方向并在接触敌人或球时范围重攻击、停球；豆腐要塞放出共 8 块圆形屏障并展开为圆弧防线，AI 只在防守压力很大时使用；朱莉叶有格斗家特质，带“拳脚”词条的技能冷却减少 30%；老奶奶慢速、低主动性，不擅长追球和破门。
+- 数据：`character_table.tres` 新增 `dubu`、`juliet`、`grandma`；`CharacterTemplate`/`UnitProfile`/`Unit` 增加通用特质冷却减免字段与 `ai_chase_priority`；`skill_table.tres` 新增 `rolling_attack`、`tofu_fortress`；重拳、飞踢加入“拳脚”词条；朱莉叶默认飞踢+重拳，杜布默认滚动出击+豆腐要塞，老奶奶默认空栏位。本次不新增预设队伍或赛事签位。
+- 新技能与 AI：新增 `RollingAttackSkill`/`RollingAttackRuntime`、`TofuFortressSkill`/`TofuBarrier`，并接入 `SkillPreview`、`AI` 前置检查、目的收益评估器、技能试验场和重置清理；`TeamAI` 认领距离除以追球主动性，默认值保持旧行为。`skill_lab.gd` 角色页增加追球主动性、减免词条与缩减比例编辑。
+- 只读验证：`--headless --import`、新增与修改的核心脚本 `--check-only`、`pitch.tscn` 300 帧多次、`skill_lab.tscn`/`ai_observation.tscn`/`game_flow.tscn` 120 帧 headless smoke 均退出码 0 且无项目脚本错误；`git diff --check` 通过。未做窗口试玩，实际命中、屏障封堵与 AI 手感仍需运行观察。
+- 文档同步：`docs/design_decisions.md`（D-150）、`docs/match.md`（第 0 节、3.3.1、3.5.2、7.20、7.22、7.25、新增 7.28）、`project_index.md`（第 1 节与目录树）、本文件。
+
+## 2026-12-21：滚动出击 AI 改为首次接触与球权推演（D-151）
+
+- 用户反馈：滚动出击应当把球控制住并用范围击退争夺球权；滚动速度慢、难以主动出击；当前 AI 经常出击撞到人然后球漏了。
+- 原因：旧评估器把球路与敌方目标分开评分，球路只用 `find_intercept_position()` 的宽松截点，不检查滚动路径上是否先碰到敌人/炮台/墙，也不检查停球后谁先能拿到球；撞人选项不要求球在撞击范围内；我方已能普通击打、已占先机或球正朝对方球门发展时也会提交。
+- 评估器：`ai_rolling_attack_evaluator.gd` 重写为逐帧推演——按滚速/时长/地形/球路/敌方移动找首次接触，要求撞击范围停住球并比较停球后双方进入击打范围的时间（计入击退位移/时长、击打冷却、火箭冲撞击退免疫）；只保留“保护球门”与“争抢球权”两类候选，增加普通击打/队友可击球/我方正常领先/我方攻势球/球被包裹等否决门槛；候选方向取自未来球路与敌方移动采样，并以本帧实际瞄准误差后的方向推演。
+- 只读快照：`WorldView.UnitSnapshot.strike_cooldown_left`、`WorldView.ball_attack_protected`、`WorldView.TurretSnapshot`/`WorldView.turrets`，由 `Pitch._build_world_view()` 填充；不改技能数值、判定、词条、玩家输入与其他技能。
+- 文档同步：`docs/design_decisions.md`（D-151）、`docs/match.md`（7.28 AI 与快照说明）、本文件。只读验证：三个改动脚本 `--check-only` 与 `pitch.tscn` 300 帧 headless smoke 均退出码 0 且无脚本错误；未做窗口试玩，实际命中率与出手频率仍需运行观察。
+
+## 2026-12-21：豆腐要塞相切几何、碰墙停下、防挤球与 AI 重做（D-152）
+
+- 用户要求：铺满后相邻圆相切、可调参数以相切为基础；屏障碰墙停止；修复贴墙释放把球穿墙挤出地图外；并分析这个长冷却、防守与组织进攻强、覆盖范围广的技能，优化 AI。
+- 几何参数：`TofuFortressSkill` 移除独立导出的 `travel_distance`；停止半径由 `barrier_radius / sin(half_step)` 推导，`get_radial_directions()` 按有效张角均匀排布（起始半径上排不开时收窄夹角），默认配置（共享技能表与脚本默认同步）下相邻圆心距等于直径、铺满后两两相切。共享技能表 `barrier_radius` 调到与脚本默认一致，以在相切后保持较宽的覆盖。
+- 碰墙与防挤球：`TofuBarrier` 由 `StaticBody2D` 改为 `CharacterBody2D`（掩码只含墙层与球层，浮空运动）；`TofuFortressSkill` 激活时用 `PhysicsDirectSpaceState2D.cast_motion()` 从施放者中心沿各径向对屏障圆做扫掠，得到每块屏障被墙截断的实际起止半径（`get_barrier_placements()`），新预览与 AI 共用同一几何。运行时 `move_and_collide()` 再次防墙；碰球只暂停、不推球也不重叠，球离开后继续，消除贴着墙和球生成时把球挤出墙外的挤压。
+- 只读快照：`WorldView.wall_space` 由 `Pitch._build_world_view()` 注入物理空间只读查询；预览在 `show_preview()` 缓存含墙截断的落点，`_draw_tofu_fortress()` 按实际落点绘制。
+- AI：`ai_tofu_fortress_evaluator.gd` 重写——无屏障基准球路与逐候选（未来球路采样、场地中心、两侧球门中心/开口两端）完整推演对比；推演含屏障展开、碰墙截断、被球挡住、圆形反弹与逐帧球路/双方进球时刻/双方进入击打范围时间。评分三类：保护球门；射门/推进/争抢球权（反弹进球或明显改善球权归属与推进）；封锁球路（对手明显先拿到球且屏障能在其拿球前铺满时，覆盖射门线路或前场解围线路）。正常走位来得及接、普通低收益反弹、本来就进的本方攻势球、反弹后仍丢球权或仍进本方球门的方案都拒绝。
+- 文档同步：`docs/design_decisions.md`（D-152）、`docs/match.md`（第 0 节摘要、3.5 豆腐要塞、参数表、预览、7.28 的豆腐要塞/AI/预览）、本文件。
+- 只读验证：`--headless --import`；`tofu_fortress_skill.gd`/`tofu_barrier.gd`/`skill_preview.gd`/`world_view.gd`/`pitch.gd`/`ai_tofu_fortress_evaluator.gd` 的 `--check-only`（屏障脚本的 check-only 会附带既有场景脚本加载的噪声提示，脚本退出码 0）；`pitch.tscn`、`skill_lab.tscn`、`ai_observation.tscn` headless smoke 均退出码 0 且无项目脚本错误；`git diff --check` 通过。未做窗口试玩；贴墙落点、相切覆盖与 AI 出手频率仍需运行观察。
+
+## 2026-12-21：冰锥 AI 蓄力瞄准逐步转向与蓄满必放（D-153）
+
+- 用户反馈：AI 蓄力瞄准时不会换方向，最后释放时一帧甩过去很不真实；AI 还会一直蓄力不放。
+- 机制分析：冰锥按住蓄力可移动，每满 `charge_time` 增加一枚，蓄满 `spike_count` 枚后才能发挥全部收益；松开时按当前已蓄出数量以 `shot_interval` 连发，AI 的连发器在松开时锁定方向，不在发射中逐枚重算。旧评估器只在开始蓄力与松开时各算一次预判：蓄力中预览方向固定，松开帧才把方向覆盖成最新预判。蓄满后的松开只是一项普通技能候选，仍要与其他技能、性格权重、决策温度抽样竞争，还会被个人反应延迟提前返回；落选后意图被其他技能占用，而单位正在蓄力又无法使用其他技能，于是长期不松手。
+- 运行时：`SkillActionRuntime` 记录蓄力瞄准目标方向，在 `tick()` 中按技能允许的最大角速度逐步转向，松开时未另给方向就沿用当前实际方向；`Unit.set_skill_charge_aim()` / `get_skill_charge_direction()` 转发，`Skill.get_charge_aim_turn_rate()` 为基类默认 0，`IceSpikeSkill` 沿用 `max_turn_radians_per_second` 作为 AI 蓄力转向上限。`SkillPreview._process()` 跟随当前实际蓄力方向重绘；玩家瞄准仍走原有鼠标方向，不调用该目标接口。
+- AI 意图：`AiIntent.charge_aim_direction` 只更新蓄力瞄准，不重新蓄力或开始冷却，`Pitch._apply_ai_intents()` 在技能释放前施加并清空；`WorldView.UnitSnapshot.skill_charge_direction` 提供每栏位当前实际瞄准方向。
+- AI 评估：`ai_ice_spike_evaluator.gd` 新增 `handle_charge()` 并由 `AiController._update_charging_skills()` 在反应延迟与统一择优之前调用；蓄力中按“剩余蓄力时间 + 连发中心偏移 + 单枚飞行时间”重算预判方向，锁定首选目标并用小幅收益优势门槛抑制来回切换。蓄满后直接请求松开（`_request_charge_release()`），不参与统一择优；无有效目标时仍按当前瞄准方向松开。开始蓄力仍按统一收益线评估，冻结灼伤目标跳过、命中概率与冷却成本模型不变。
+- 文档同步：`docs/design_decisions.md`（D-153）、`docs/match.md`（第 0 节摘要、7.13 意图、7.24 冰锥与边界）、本文件。
+- 只读验证：`--headless --import`、`pitch.tscn` headless smoke、`ai_ice_spike_evaluator.gd` 的 `--check-only` 均退出码 0 且无脚本错误；未做窗口试玩，转向观感与蓄满释放频率仍需运行观察。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
@@ -805,3 +1069,6 @@
 28. **改地形材质的阻挡对象要全链路同步**：除了物理碰撞层，还要同步 `TerrainMap` 的球员可走层、可站立圆、直线可达、A* 导航网格、跳跃落点与编辑器提示；只改碰撞层会让 AI 和跳跃逻辑仍把该材质当可通行。
 29. **token 的大头常是轮次而不是单次读取**：独立读取/检索同轮合并，跨文件补丁一次发出，验证固定命令一次跑完并只筛错误行；不要全量 diff 无关文件，也不要在大仓库脏工作区里把别人的改动塞进上下文。
 30. **`draw_primitive()` 每次最多 4 个点**：传整块三角形数组会触发 `canvas_item_add_primitive` 的 `pc == 0 || pc > 4`；按段画四边形，或改用支持任意三角形数组的接口。
+31. **Area2D 投射物不要关闭 `monitorable`**：当前 Godot 4.7.2 下 `monitorable = false` 的 `Area2D` 即使 `monitoring = true`、掩码覆盖墙层，也收不到墙/球门的 `body_entered`，表现为飞弹直接穿墙；投射物碰撞层已为 0，保持默认 `monitorable` 即可。
+32. **动态节点的悬停提示不要只依赖 `tooltip_text`**：Godot 原生的 `tooltip_text` / `_make_custom_tooltip` 在程序生成并频繁改内容的图标上可能不显示；用 `mouse_entered` / `mouse_exited` 驱动显式详情面板更可控，面板放在图标下方不会挤走指针，便于稳定悬停查看。
+33. **允许中文的 ID 不要用 `String.is_valid_identifier()` 校验**：Godot 4.7.2 下它对中文返回 false；改用 `RegEx` 的 Unicode 类别 `^[\p{L}_][\p{L}\p{N}_]*$`（中文名建议也先过同一校验）。角色/队伍 ID 改名要连同引用它的队伍成员、种子映射与默认项一起处理，单独放开输入框会把引用改坏。

@@ -8,8 +8,6 @@ signal confirmed(player_character_id: StringName, seed_text: String)
 ## 角色模板表与技能表；全部角色可选，技能名与词条按技能表解析。
 const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
 const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
-## 进入界面时默认选中的角色。
-const DEFAULT_CHARACTER_ID: StringName = &"alex"
 
 @onready var character_list: ItemList = %CharacterList
 @onready var seed_input: LineEdit = %SeedInput
@@ -23,6 +21,7 @@ func _ready() -> void:
 
 ## 用角色模板表填列表；每个条目显示角色名与两个技能的“技能名（词条）”，全部角色可选。
 func _fill_character_list() -> void:
+	var default_index := -1
 	for character in CHARACTER_TABLE.characters:
 		if character == null:
 			continue
@@ -34,8 +33,10 @@ func _fill_character_list() -> void:
 		var index := character_list.add_item("%s    %s" % [character.name, skill_text])
 		character_list.set_item_metadata(index, character.id)
 
-		if character.id == DEFAULT_CHARACTER_ID:
-			character_list.select(index)
+		if default_index < 0:
+			default_index = index
+	if default_index >= 0:
+		character_list.select(default_index)
 
 
 ## 技能 id 转显示文本（技能名附词条）；缺失时显示短横线或原 id。

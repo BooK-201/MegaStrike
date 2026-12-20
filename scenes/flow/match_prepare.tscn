@@ -80,6 +80,8 @@ theme_override_constants/separation = 18
 [node name="LeftPanel" type="PanelContainer" parent="Margin/Root/Columns"]
 layout_mode = 2
 custom_minimum_size = Vector2(240, 0)
+size_flags_horizontal = 0
+clip_contents = true
 
 [node name="LeftMargin" type="MarginContainer" parent="Margin/Root/Columns/LeftPanel"]
 layout_mode = 2
@@ -221,9 +223,37 @@ unique_name_in_owner = true
 layout_mode = 2
 autowrap_mode = 3
 
-[node name="DetailSkills" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
+[node name="DetailSkills" type="VBoxContainer" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Title" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent/DetailSkills"]
+layout_mode = 2
+text = "技能"
+
+[node name="SkillIcons" type="VBoxContainer" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent/DetailSkills"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SkillTooltip" type="PanelContainer" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent/DetailSkills"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="TooltipMargin" type="MarginContainer" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent/DetailSkills/SkillTooltip"]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 8
+
+[node name="SkillTooltipLabel" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent/DetailSkills/SkillTooltip/TooltipMargin"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
 autowrap_mode = 3
 
 [node name="TargetLabel" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]

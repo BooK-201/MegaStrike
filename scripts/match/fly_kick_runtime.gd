@@ -1,7 +1,7 @@
 class_name FlyKickRuntime
 extends RefCounted
 
-## 飞踢冲刺的每单位运行时：管理固定方向位移、逐目标命中记录与撞墙/超时结束。
+## 飞踢冲刺的每单位运行时：管理固定方向位移、矩形命中区域的逐目标记录与撞墙/超时结束。
 ## 只修改所属单位的位置、速度与朝向，并对命中的球、敌方角色与敌方炮台结算一次攻击。
 
 var _unit_ref: WeakRef
@@ -43,17 +43,22 @@ func update(delta: float) -> void:
 	owner.queue_redraw()
 
 
-## 对飞踢命中范围内尚未命中的球与敌方目标各施加一次攻击；队友与跳跃空中角色不受影响。
+## 对飞踢已覆盖的矩形命中区域内尚未命中的球与敌方目标各施加一次攻击；队友与跳跃空中角色不受影响。
 func _apply_hits() -> void:
 	var owner = unit
 	var world: World2D = owner.get_world_2d()
 	if world == null:
 		return
-	var circle := CircleShape2D.new()
-	circle.radius = owner.get_body_radius() + _hit_radius_padding
+	var travel := maxf((owner.global_position - _start_position).dot(_direction), 0.0)
+	if travel <= 0.0:
+		return
+	var half_width: float = owner.get_body_radius() + _hit_radius_padding
+	var rectangle := RectangleShape2D.new()
+	rectangle.size = Vector2(travel, half_width * 2.0)
 	var query := PhysicsShapeQueryParameters2D.new()
-	query.shape = circle
-	query.transform = Transform2D(0.0, owner.global_position)
+	query.shape = rectangle
+	query.transform = Transform2D(
+		_direction.angle(), _start_position + _direction * (travel * 0.5))
 	query.collision_mask = 2 | 4
 	query.collide_with_bodies = true
 	var excluded: Array[RID] = [owner.get_rid()]
@@ -84,7 +89,7 @@ func _apply_hits() -> void:
 			continue
 		_hit_ids[target_id] = true
 		target.take_heavy_hit(
-			_damage, _direction, _knockback_speed, _knockback_duration)
+			_damage, _direction, _knockback_speed, _knockback_duration, owner)
 
 
 ## 结束飞踢冲刺并清理命中记录；由正常结束、被重攻击打断或重新开球调用。
@@ -110,9 +115,13 @@ func is_active() -> bool:
 	return _remaining > 0.0
 
 
-## 本次飞踢的起点、命中半径附加量与来源栏位；供占位表现与调试替换读取。
+## 本次飞踢的起点、冲刺方向、命中矩形半宽附加量与来源栏位；供占位表现与调试替换读取。
 func get_start_position() -> Vector2:
 	return _start_position
+
+
+func get_direction() -> Vector2:
+	return _direction
 
 
 func get_hit_radius_padding() -> float:

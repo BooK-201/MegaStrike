@@ -80,6 +80,10 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 @export var ai_support_rebound_depth_fraction: float = 0.18
 ## 副前锋选位的最短保持时间，单位：秒。
 @export var ai_support_hold_time: float = 0.35
+## 副前锋站位受球位置牵引的最大平移距离，单位：像素。
+@export var ai_support_ball_dead_zone: float = 64.0
+## 副前锋临时接管普通击球时，允许比主追球者离球更远的容差，单位：像素。
+@export var ai_support_takeover_margin: float = 24.0
 ## 射门判定的最大球到对方球门距离，单位：像素。
 @export var ai_shot_range: float = 220.0
 ## 射门评分中，越靠近对方球门越增加的比例权重。
@@ -120,8 +124,8 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 @export var ai_prediction_horizon: float = 1.5
 ## 球路预测的采样步长，单位：秒。
 @export var ai_prediction_step: float = 0.05
-## 是否显示调试信息（AI 状态与玩家当前技能）；默认关闭，不属于正式界面设计；运行中按 O 键切换。
-@export var ai_debug_enabled: bool = false
+## 是否打开比赛调试作弊面板；默认关闭，不属于正式界面设计；运行中按 O 键切换，面板打开时数字键触发作弊。
+@export var debug_cheats_enabled: bool = false
 ## 所有 AI 响应一次球被踢出事件的基础反应延迟，单位：秒。
 @export var ai_reaction_time: float = 0.08
 ## 按单位确定性错开的反应延迟范围，单位：秒；不引入随机数。
@@ -208,6 +212,17 @@ var _opponent_team: TeamPreset
 ## 作者观察用我方队伍；由观察场在挂载前传入，非空时覆盖 Run  roster 生成我方三人。
 var _observation_own_team: TeamPreset
 
+## 作者技能试验场：为 true 时只生成施放者与启用的靶子，不启动开球、计分与 AI 行动。
+var _skill_lab_enabled := false
+## 试验场施放者的角色 id。
+var _skill_lab_caster_id: StringName = &""
+## 试验场是否生成敌方靶子 / 队友靶子。
+var _skill_lab_enemy_enabled := true
+var _skill_lab_teammate_enabled := true
+## 试验场各单位的重置站位与球的重置站位。
+var _skill_lab_homes := {}
+var _skill_lab_ball_home := Vector2.ZERO
+
 ## 当前地形的只读查询层 / 运行时可见与碰撞节点。
 var _terrain_map: TerrainMap
 var _map_terrain: MapTerrain
@@ -236,6 +251,12 @@ var _is_slow_motion := false
 var _slow_motion_time_scale := 1.0
 ## 作者观察用的整体时间倍率；1.0 为正常速度，默认不影响正式流程。
 var _observation_time_scale := 1.0
+## 作者观察用的可显示球场区域（视口坐标）；启用后球场画面只占用该区域，不被观察面板遮挡。
+var _observation_view_area := Rect2()
+var _observation_view_framed := false
+## 正常取景的镜头基准；正式流程为原点与 1 倍，观察场按可用区域重算。
+var _base_camera_position := Vector2.ZERO
+var _base_camera_zoom := Vector2.ONE
 
 ## 所有 AI 单位的控制器；玩家与门将以外的单位按重生点槽位挂接职责。
 var _ai_controllers: Array[AiController] = []
@@ -245,8 +266,11 @@ var _ai_skill_events: Array[Dictionary] = []
 ## 双方队伍级 AI；只管理各自队伍的 AI 控制器，不接管玩家。
 var _own_team_ai: TeamAI
 var _enemy_team_ai: TeamAI
-## AI 调试文本；仅 ai_debug_enabled 为 true 时显示。
-var _ai_debug_label: Label
+## 比赛调试作弊面板与其开关状态；仅 debug_cheats_enabled 为 true 时显示并可用。
+var _cheat_panel_label: Label
+var _cheat_invulnerable := false
+var _cheat_zero_cooldown := false
+var _cheat_stun_enemies := false
 ## AI 活动累计时间，供瞄准误差做确定性摆动。
 var _ai_clock := 0.0
 ## 上一物理帧的球方向；用于识别反弹/被踢导致的突然变向。
@@ -265,6 +289,8 @@ var _unit_profiles := {}
 var _match_start_levels := {}
 ## 本场每名队员获得的经验总量；升级会扣除当前等级经验，因此单独记录本场获取量（D-071）。
 var _match_experience_gained := {}
+## 本场每名上场球员的统计：damage_to_players、ball_hits、goal_damage。
+var _match_stats := {}
 
 
 func _ready() -> void:
@@ -276,16 +302,26 @@ func _ready() -> void:
 	_spawn_units()
 	_capture_match_experience_start()
 	_setup_ai_teams()
-	_setup_ai_debug()
-	left_goal.hit.connect(_on_goal_hit_experience)
-	right_goal.hit.connect(_on_goal_hit_experience)
-	left_goal.hit.connect(_on_goal_hit, CONNECT_DEFERRED)
-	right_goal.hit.connect(_on_goal_hit, CONNECT_DEFERRED)
-	left_goal.depleted.connect(_on_goal_depleted.bind(left_goal), CONNECT_DEFERRED)
-	right_goal.depleted.connect(_on_goal_depleted.bind(right_goal), CONNECT_DEFERRED)
+	_setup_cheat_panel()
+	if not _skill_lab_enabled:
+		left_goal.hit.connect(_on_goal_hit_scoring.bind(left_goal))
+		right_goal.hit.connect(_on_goal_hit_scoring.bind(right_goal))
+		left_goal.hit.connect(_on_goal_hit, CONNECT_DEFERRED)
+		right_goal.hit.connect(_on_goal_hit, CONNECT_DEFERRED)
+		left_goal.depleted.connect(_on_goal_depleted.bind(left_goal), CONNECT_DEFERRED)
+		right_goal.depleted.connect(_on_goal_depleted.bind(right_goal), CONNECT_DEFERRED)
+	else:
+		# 试验场不计分也不让球门被击破：命中后立即恢复，球照常反弹，不进入进球演出。
+		left_goal.hit.connect(_on_skill_lab_goal_hit.bind(left_goal))
+		right_goal.hit.connect(_on_skill_lab_goal_hit.bind(right_goal))
 	_update_scoreboard()
 	team_list.show_members(_own_units)
-	_start_initial_kickoff()
+	if _skill_lab_enabled:
+		# 技能试验场不跑开球倒计时、计分与镜头入场；单位与球直接可操作。
+		_skill_lab_ball_home = ball.global_position
+		_is_resetting = false
+	else:
+		_start_initial_kickoff()
 
 
 ## 离开场景树时恢复全局时间倍率，避免慢动作或观察倍率泄漏到下一场。
@@ -299,6 +335,8 @@ func _exit_tree() -> void:
 ## 每物理帧驱动 AI：仅在正常比赛阶段构建世界视图、更新双方队伍并施加意图；
 ## 倒计时、进球演出、结算与 AI 关闭时清空 AI 意图。
 func _physics_process(delta: float) -> void:
+	if _cheat_stun_enemies:
+		_apply_cheat_enemy_stun()
 	if _ai_controllers.is_empty():
 		return
 
@@ -306,7 +344,6 @@ func _physics_process(delta: float) -> void:
 
 	if not _can_ai_act():
 		_set_ai_idle()
-		_update_ai_debug()
 		return
 
 	_ai_clock += delta
@@ -317,7 +354,6 @@ func _physics_process(delta: float) -> void:
 		_enemy_team_ai.update(view, delta)
 	_apply_ai_intents()
 	_collect_ai_skill_events()
-	_update_ai_debug()
 
 
 ## AI 只在正常对局阶段产生意图；冻结/回位/倒计时/慢动作/结束时暂停。
@@ -366,6 +402,8 @@ func _setup_ai_teams() -> void:
 		controller.support_cover_fraction = clampf(ai_support_cover_fraction, 0.0, 1.0)
 		controller.support_rebound_depth_fraction = clampf(ai_support_rebound_depth_fraction, 0.0, 1.0)
 		controller.support_hold_time = maxf(ai_support_hold_time, 0.0)
+		controller.support_ball_dead_zone = maxf(ai_support_ball_dead_zone, 0.0)
+		controller.support_takeover_margin = maxf(ai_support_takeover_margin, 0.0)
 		controller.shot_range = maxf(ai_shot_range, 0.0)
 		controller.shot_proximity_bonus = maxf(ai_shot_proximity_bonus, 0.0)
 		controller.missile_min_ball_score = maxf(ai_missile_min_ball_score, 0.0)
@@ -401,6 +439,7 @@ func _build_world_view() -> WorldView:
 	view.ball_velocity = ball.velocity
 	view.ball_deceleration = ball.deceleration
 	view.ball_radius = ball.get_radius()
+	view.ball_attack_protected = ball.is_attack_protected()
 	view.ball_bounce_wall_speed_bonus = ball.bounce_wall_speed_bonus
 	view.ball_path_stability = 1.0 - clampf(_ball_unstable_time_left / BALL_STABILITY_RECOVERY_TIME, 0.0, 1.0)
 	view.ball_event_id = _ball_event_id
@@ -414,6 +453,8 @@ func _build_world_view() -> WorldView:
 	view.prediction_step = maxf(ai_prediction_step, 0.001)
 	view.elapsed_time = _ai_clock
 	view.terrain = _terrain_map
+	var world_2d := get_world_2d()
+	view.wall_space = world_2d.direct_space_state if world_2d != null else null
 
 	for unit in _units:
 		var snapshot := WorldView.UnitSnapshot.new()
@@ -427,11 +468,16 @@ func _build_world_view() -> WorldView:
 		snapshot.body_radius = unit.get_body_radius()
 		snapshot.attack_radius = unit.get_attack_radius()
 		snapshot.strike_ready = unit.get_strike_cooldown_left() <= 0.0
+		snapshot.strike_cooldown_left = maxf(unit.get_strike_cooldown_left(), 0.0)
 		snapshot.ball_in_range = unit.has_ball_in_attack_range()
 		snapshot.health = unit.get_health()
 		snapshot.max_health = unit.max_health
 		snapshot.stunned = unit.is_stunned()
 		snapshot.imbalanced = unit.is_imbalanced()
+		snapshot.frozen = unit.is_frozen()
+		snapshot.burning = unit.is_burning()
+		snapshot.freeze_time_left = unit.get_freeze_time_left()
+		snapshot.burn_time_left = unit.get_burn_time_left()
 		snapshot.action_locked = unit.is_action_locked()
 		snapshot.skill_use_blocked = unit.is_skill_use_locked()
 		snapshot.invulnerable = unit.is_invulnerable()
@@ -453,10 +499,21 @@ func _build_world_view() -> WorldView:
 			snapshot.skill_active.append(unit.is_skill_active(slot))
 			snapshot.skill_charging.append(unit.is_skill_charging(slot))
 			snapshot.skill_charge_elapsed.append(unit.get_skill_charge_elapsed(slot))
+			snapshot.skill_charge_direction.append(unit.get_skill_charge_direction(slot))
 			snapshot.skills.append(skill)
 			snapshot.skill_heat.append(unit.get_skill_heat(slot))
 			snapshot.skill_max_heat.append(unit.get_skill_max_heat(slot))
 		view.units.append(snapshot)
+
+	for node in get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
+		var turret := node as SkillTurret
+		if turret == null or not turret.is_alive():
+			continue
+		var turret_snapshot := WorldView.TurretSnapshot.new()
+		turret_snapshot.team = AiController.Team.OWN if turret.team == Unit.TEAM_OWN else AiController.Team.ENEMY
+		turret_snapshot.position = turret.global_position
+		turret_snapshot.body_radius = turret.get_body_radius()
+		view.turrets.append(turret_snapshot)
 
 	return view
 
@@ -472,6 +529,8 @@ func _apply_ai_intents() -> void:
 			controller.unit.try_strike(controller.intent.strike_direction, controller.intent.power_scale)
 			# 反应间隔内重复使用同一意图时，不重复尝试击打。
 			controller.intent.strike = false
+		if not controller.intent.charge_aim_direction.is_zero_approx():
+			controller.unit.set_skill_charge_aim(controller.intent.charge_aim_direction)
 		if controller.intent.skill_slot >= 0:
 			if controller.intent.skill_release:
 				controller.unit.release_skill_hold(
@@ -483,6 +542,7 @@ func _apply_ai_intents() -> void:
 			controller.intent.skill_slot = -1
 			controller.intent.skill_direction = Vector2.ZERO
 			controller.intent.skill_release = false
+		controller.intent.charge_aim_direction = Vector2.ZERO
 
 
 ## 冻结或重新开球时清空 AI 控制器与队伍选择状态。
@@ -518,29 +578,116 @@ func _update_ball_path_stability(delta: float) -> void:
 	_ball_last_direction = direction
 
 
-## 运行中按 O 切换调试显示；调试显示开启时 Alt+滚轮切换玩家第一技能栏。
+## 运行中按 O 打开/关闭比赛调试作弊面板；面板打开时按数字键触发对应作弊项，Alt+滚轮切换玩家第一技能栏。
 ## 使用原始输入事件，不新增输入映射，不改变正式 HUD 布局。
 func _unhandled_input(event: InputEvent) -> void:
+	if _skill_lab_enabled:
+		return
 	if event is InputEventKey:
 		var key_event := event as InputEventKey
 		if not key_event.pressed or key_event.echo:
 			return
-		if key_event.physical_keycode != KEY_O and key_event.keycode != KEY_O:
+		if _is_key(key_event, KEY_O):
+			debug_cheats_enabled = not debug_cheats_enabled
+			_setup_cheat_panel()
+			get_viewport().set_input_as_handled()
 			return
-
-		ai_debug_enabled = not ai_debug_enabled
-		_setup_ai_debug()
-		_update_ai_debug()
-		get_viewport().set_input_as_handled()
-		return
+		if debug_cheats_enabled:
+			var cheat_index := _cheat_index_for_key(key_event)
+			if cheat_index >= 0:
+				_run_cheat(cheat_index)
+				get_viewport().set_input_as_handled()
+				return
 
 	if event is InputEventMouseButton:
 		_handle_debug_skill_wheel(event as InputEventMouseButton)
 
 
-## 调试显示开启时，Alt+滚轮在玩家第一技能栏中按技能表顺序循环；滚轮下为后、上为前。
+## 按键是否匹配指定键码；同时检查逻辑键码与物理键码，兼容不同键盘布局。
+func _is_key(event: InputEventKey, key: Key) -> bool:
+	return event.keycode == key or event.physical_keycode == key
+
+
+## 把数字键（主键盘或小键盘）映射为作弊项下标；不是已支持的数字键时返回 -1。
+func _cheat_index_for_key(event: InputEventKey) -> int:
+	for key in [event.keycode, event.physical_keycode]:
+		match key:
+			KEY_1, KEY_KP_1:
+				return 0
+			KEY_2, KEY_KP_2:
+				return 1
+			KEY_3, KEY_KP_3:
+				return 2
+			KEY_4, KEY_KP_4:
+				return 3
+			KEY_5, KEY_KP_5:
+				return 4
+	return -1
+
+
+## 执行一个作弊项并刷新面板；0 无敌、1 零冷却、2 直接得分、3 我方回满、4 定身敌方。
+func _run_cheat(index: int) -> void:
+	match index:
+		0:
+			_set_cheat_invulnerable(not _cheat_invulnerable)
+		1:
+			_set_cheat_zero_cooldown(not _cheat_zero_cooldown)
+		2:
+			_cheat_direct_score()
+		3:
+			_cheat_heal_own_team()
+		4:
+			_cheat_stun_enemies = not _cheat_stun_enemies
+	_update_cheat_panel()
+
+
+## 玩家无敌开关：只改玩家本人，不影响队友与敌方。
+func _set_cheat_invulnerable(enabled: bool) -> void:
+	_cheat_invulnerable = enabled
+	if player != null and is_instance_valid(player):
+		player.debug_invulnerable = enabled
+
+
+## 玩家 0 CD 开关：同时作用于两个技能栏位与普通击打。
+func _set_cheat_zero_cooldown(enabled: bool) -> void:
+	_cheat_zero_cooldown = enabled
+	if player != null and is_instance_valid(player):
+		player.debug_zero_cooldown = enabled
+
+
+## 直接给我方加 1 分；未到结束比分时走正常的进球演出与重新开球。
+## 进球演出中或比赛已结束时忽略，避免重复触发。
+func _cheat_direct_score() -> void:
+	if _is_finished or _is_slow_motion:
+		return
+	_left_score += 1
+	_update_scoreboard()
+	if _left_score >= score_to_win or _right_score >= score_to_win:
+		_finish_match()
+	else:
+		_start_goal_reaction(right_goal)
+
+
+## 让我方全部单位（玩家与队友）回满生命并解除失衡。
+func _cheat_heal_own_team() -> void:
+	for unit in _own_units:
+		if is_instance_valid(unit):
+			unit.reset_health()
+
+
+## 定身敌方开启时每帧刷新敌方眩晕；跳跃空中阶段不施加，落地后再定身。
+func _apply_cheat_enemy_stun() -> void:
+	for unit in _units:
+		if not is_instance_valid(unit) or unit.team != Unit.TEAM_ENEMY:
+			continue
+		if unit.is_invulnerable():
+			continue
+		unit.apply_stun(0.1)
+
+
+## 作弊面板开启时，Alt+滚轮在玩家第一技能栏中按技能表顺序循环；滚轮下为后、上为前。
 func _handle_debug_skill_wheel(event: InputEventMouseButton) -> void:
-	if not ai_debug_enabled or not event.pressed or not event.alt_pressed:
+	if not debug_cheats_enabled or not event.pressed or not event.alt_pressed:
 		return
 	if player == null or not is_instance_valid(player):
 		return
@@ -554,7 +701,7 @@ func _handle_debug_skill_wheel(event: InputEventMouseButton) -> void:
 		return
 
 	if _cycle_player_debug_skill(step):
-		_update_ai_debug()
+		_update_cheat_panel()
 		get_viewport().set_input_as_handled()
 
 
@@ -585,59 +732,49 @@ func _cycle_player_debug_skill(step: int) -> bool:
 	return false
 
 
-## 创建并显示/隐藏 AI 调试文本；不改变正式 HUD 的节点与布局。
-func _setup_ai_debug() -> void:
-	if _ai_debug_label == null:
-		if not ai_debug_enabled:
+## 创建并显示/隐藏比赛调试作弊面板；不改变正式 HUD 的节点与布局。
+func _setup_cheat_panel() -> void:
+	if _cheat_panel_label == null:
+		if not debug_cheats_enabled:
 			return
 
-		_ai_debug_label = Label.new()
-		_ai_debug_label.name = "AiDebug"
-		_ai_debug_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_ai_debug_label.anchor_top = 1.0
-		_ai_debug_label.anchor_bottom = 1.0
-		_ai_debug_label.offset_left = 16.0
-		_ai_debug_label.offset_top = -230.0
-		_ai_debug_label.offset_right = 900.0
-		_ai_debug_label.offset_bottom = -16.0
-		_ai_debug_label.add_theme_font_size_override("font_size", 12)
-		_ai_debug_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 1.0))
-		_ai_debug_label.add_theme_color_override("font_outline_color", Color.BLACK)
-		_ai_debug_label.add_theme_constant_override("outline_size", 4)
+		_cheat_panel_label = Label.new()
+		_cheat_panel_label.name = "CheatPanel"
+		_cheat_panel_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_cheat_panel_label.anchor_top = 1.0
+		_cheat_panel_label.anchor_bottom = 1.0
+		_cheat_panel_label.offset_left = 16.0
+		_cheat_panel_label.offset_top = -230.0
+		_cheat_panel_label.offset_right = 900.0
+		_cheat_panel_label.offset_bottom = -16.0
+		_cheat_panel_label.add_theme_font_size_override("font_size", 12)
+		_cheat_panel_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 1.0))
+		_cheat_panel_label.add_theme_color_override("font_outline_color", Color.BLACK)
+		_cheat_panel_label.add_theme_constant_override("outline_size", 4)
 
 		var ui_layer := get_node_or_null("UILayer")
 		if ui_layer != null:
-			ui_layer.add_child(_ai_debug_label)
+			ui_layer.add_child(_cheat_panel_label)
 
-	_ai_debug_label.visible = ai_debug_enabled
+	_cheat_panel_label.visible = debug_cheats_enabled
+	_update_cheat_panel()
 
 
-## 刷新调试文本：先列出玩家当前两个技能，再列出每个 AI 单位的职责、状态、主追球者、目标点与技能可用性。
-func _update_ai_debug() -> void:
-	if _ai_debug_label == null or not _ai_debug_label.visible:
+## 刷新作弊面板文本：列出数字快捷键、功能与开关状态。
+func _update_cheat_panel() -> void:
+	if _cheat_panel_label == null or not _cheat_panel_label.visible:
 		return
 
-	var lines := PackedStringArray()
-	if player != null and is_instance_valid(player):
-		lines.append("玩家技能  [右键] %s · [Shift] %s" % [
-			_debug_skill_name(player.get_skill(0)), _debug_skill_name(player.get_skill(1))])
-
-	for controller in _ai_controllers:
-		var team_text := "我" if controller.team == AiController.Team.OWN else "敌"
-		var role_text := "门将" if controller.role == AiController.Role.GOALKEEPER else "前锋"
-		var primary_text := " · 主追" if controller.is_primary_chaser else ""
-		var target := controller.target_position
-		var action_text := ""
-		if not controller.debug_skill_action.is_empty():
-			action_text = " · 上次技能 %s" % controller.debug_skill_action
-		lines.append("[%s]%s %s · %s%s · 目标(%.0f, %.0f) · 技能 %s%s" % [
-			team_text, role_text, controller.unit.display_name,
-			controller.debug_state, primary_text, target.x, target.y,
-			controller.debug_skill_state, action_text])
-		if not controller.debug_skill_decision.is_empty():
-			lines.append("    判断 %s" % controller.debug_skill_decision)
-		lines.append("    %s" % controller.get_personality_debug_text())
-	_ai_debug_label.text = "\n".join(lines)
+	var lines := PackedStringArray([
+		"比赛调试 · 作弊菜单（O 关闭）",
+		"1 玩家无敌：%s" % ("开" if _cheat_invulnerable else "关"),
+		"2 玩家 0 CD：%s" % ("开" if _cheat_zero_cooldown else "关"),
+		"3 直接得分（我方 +1）",
+		"4 我方回满生命",
+		"5 定身敌方：%s" % ("开" if _cheat_stun_enemies else "关"),
+		"Alt+滚轮：切换右键技能",
+	])
+	_cheat_panel_label.text = "\n".join(lines)
 
 
 ## 调试显示使用的技能名；空栏位显示“空”，缺少名称时退回技能 id。
@@ -660,9 +797,122 @@ func set_observation_hud_visible(visible: bool) -> void:
 		ui_layer.visible = visible
 
 
+## 作者观察用：只显示或隐藏左上角我方成员列表（头像、血条与技能图标）；不改变记分板与输入。
+func set_observation_team_list_visible(visible: bool) -> void:
+	if team_list != null:
+		team_list.visible = visible
+
+
+## 作者观察用：把球场画面等比收进指定视口区域，供右侧观察面板占用其余空间；不改变规则与输入。
+func set_observation_view_area(area: Rect2) -> void:
+	if area.size.x <= 0.0 or area.size.y <= 0.0:
+		_observation_view_framed = false
+		_observation_view_area = Rect2()
+		_base_camera_position = Vector2.ZERO
+		_base_camera_zoom = Vector2.ONE
+		_apply_observation_camera_framing()
+		return
+	_observation_view_framed = true
+	_observation_view_area = area
+	_refresh_observation_camera_framing()
+
+
+## 按当前场地范围与指定视口区域重算正常取景基准，并立即应用（进球慢动作期间保留动画）。
+func _refresh_observation_camera_framing() -> void:
+	var viewport_size := get_viewport_rect().size
+	if viewport_size.x <= 0.0 or viewport_size.y <= 0.0:
+		return
+	var world_bounds := field_bounds.grow(MapPreset.CELL_SIZE * 2.0)
+	var fit_scale := minf(
+		_observation_view_area.size.x / maxf(world_bounds.size.x, 1.0),
+		_observation_view_area.size.y / maxf(world_bounds.size.y, 1.0)) * 0.96
+	fit_scale = clampf(fit_scale, 0.05, 4.0)
+	_base_camera_zoom = Vector2.ONE * fit_scale
+	_base_camera_position = world_bounds.get_center() - (
+		_observation_view_area.get_center() - viewport_size * 0.5) / fit_scale
+	_apply_observation_camera_framing()
+
+
+## 把基准镜头应用到相机；慢动作或开场缩放动画期间不覆盖当前动画。
+func _apply_observation_camera_framing() -> void:
+	if _is_slow_motion:
+		return
+	if _intro_zoom_tween != null and _intro_zoom_tween.is_valid():
+		_intro_zoom_tween.kill()
+	camera.zoom = _base_camera_zoom
+	camera.position = _base_camera_position
+
+
 ## 按“观察倍率 × 进球慢动作倍率”更新全局时间倍率。
 func _apply_time_scale() -> void:
 	Engine.time_scale = _slow_motion_time_scale * _observation_time_scale
+
+
+## 作者观察用：返回全部 AI 的只读观测数据快照；观察场按这些字段显示全员与单人数据。
+func get_ai_observation_entries() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	for controller in _ai_controllers:
+		var unit := controller.unit
+		if unit == null or not is_instance_valid(unit):
+			continue
+		var skills: Array[Dictionary] = []
+		for slot in range(unit.get_skill_slot_count()):
+			var skill := unit.get_skill(slot)
+			skills.append({
+				"slot": slot,
+				"id": skill.id if skill != null else &"",
+				"name": _debug_skill_name(skill),
+				"cooldown_left": unit.get_skill_cooldown_left(slot),
+				"active": unit.is_skill_active(slot),
+				"charging": unit.is_skill_charging(slot),
+				"charge_elapsed": unit.get_skill_charge_elapsed(slot),
+				"heat": unit.get_skill_heat(slot),
+				"max_heat": unit.get_skill_max_heat(slot),
+			})
+		entries.append({
+			"name": unit.display_name,
+			"team": controller.team,
+			"role": controller.role,
+			"primary_chaser": controller.is_primary_chaser,
+			"target_position": controller.target_position,
+			"state": controller.debug_state,
+			"skill_state": controller.debug_skill_state,
+			"skill_decision": controller.debug_skill_decision,
+			"skill_action": controller.debug_skill_action,
+			"decision_temperature": controller.debug_decision_temperature,
+			"intent_hold_left": controller.get_intent_hold_left(),
+			"intent_purpose": controller.get_intent_purpose(),
+			"retaliation_left": controller.get_retaliation_time_left(),
+			"personality": {
+				"aggression": controller.personality_aggression,
+				"showmanship": controller.personality_showmanship,
+				"teamwork": controller.personality_teamwork,
+				"composure": controller.personality_composure,
+			},
+			"attributes": {
+				"health": unit.get_health(),
+				"max_health": unit.max_health,
+				"move_speed": unit.move_speed,
+				"attack_power": unit.attack_power,
+				"body_scale": unit.body_scale,
+				"strike_cooldown": unit.strike_cooldown,
+				"strike_cooldown_left": unit.get_strike_cooldown_left(),
+				"body_radius": unit.get_body_radius(),
+				"attack_radius": unit.get_attack_radius(),
+			},
+			"flags": {
+				"stunned": unit.is_stunned(),
+				"imbalanced": unit.is_imbalanced(),
+				"action_locked": unit.is_action_locked(),
+				"skill_use_blocked": unit.is_skill_use_locked(),
+				"invulnerable": unit.is_invulnerable(),
+				"rocket_charge_active": unit.is_rocket_charge_active(),
+				"strike_ready": unit.get_strike_cooldown_left() <= 0.0,
+				"ball_in_range": unit.has_ball_in_attack_range(),
+			},
+			"skills": skills,
+		})
+	return entries
 
 
 ## 作者观察用：返回带技能栏位的 AI 当前决策文本（只读）；没有时返回提示行。
@@ -731,9 +981,10 @@ func _play_intro_zoom() -> void:
 	if _intro_zoom_tween != null and _intro_zoom_tween.is_valid():
 		_intro_zoom_tween.kill()
 
-	camera.zoom = Vector2.ONE * intro_zoom_start
+	camera.position = _base_camera_position
+	camera.zoom = _base_camera_zoom * intro_zoom_start
 	_intro_zoom_tween = create_tween()
-	_intro_zoom_tween.tween_property(camera, "zoom", Vector2.ONE, COUNTDOWN_START * countdown_step).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_intro_zoom_tween.tween_property(camera, "zoom", _base_camera_zoom, COUNTDOWN_START * countdown_step).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
 ## 冻结球与所有单位：停止物理处理并清空运动状态，开球回位与倒计时期间使用。
@@ -778,6 +1029,86 @@ func configure_opponent_team(team: TeamPreset) -> void:
 ## 正式流程不调用；玩家位仍生成 Player 场景，只是由 ai_control_player 关闭键鼠输入。
 func configure_observation_own_team(team: TeamPreset) -> void:
 	_observation_own_team = team
+
+
+## 作者技能试验场用：挂载前调用，声明施放者角色与靶子开关。
+## 试验场不启动开球、计分与 AI 行动；沿用同一套 Unit / Skill / 地形规则与正式数值，正式流程不调用。
+func configure_skill_lab(
+	caster_character_id: StringName,
+	enemy_enabled: bool = true,
+	teammate_enabled: bool = true
+) -> void:
+	_skill_lab_enabled = true
+	_skill_lab_caster_id = caster_character_id
+	_skill_lab_enemy_enabled = enemy_enabled
+	_skill_lab_teammate_enabled = teammate_enabled
+	ai_enabled = false
+	ai_control_player = false
+	debug_cheats_enabled = false
+	if _map_preset == null and MAP_TABLE != null:
+		_map_preset = MAP_TABLE.get_by_id(&"standard")
+
+
+## 作者技能试验场用：返回本场试验单位（施放者与启用的靶子）的副本。
+func get_skill_lab_units() -> Array[Unit]:
+	var result: Array[Unit] = []
+	if _skill_lab_enabled:
+		result.assign(_units)
+	return result
+
+
+## 作者技能试验场用：设置单位或球的重置站位并立即移动；球同时停下并清除拖尾。
+## target 必须是本场试验单位或球；不改变生命、冷却或技能选择。
+func set_skill_lab_home(target: Node2D, world_position: Vector2) -> void:
+	if not _skill_lab_enabled or target == null:
+		return
+	if target == ball:
+		_skill_lab_ball_home = world_position
+		ball.global_position = world_position
+		ball.velocity = Vector2.ZERO
+		ball.clear_trail()
+		return
+	if target is Unit and _units.has(target):
+		_skill_lab_homes[target] = world_position
+		(target as Unit).global_position = world_position
+
+
+## 作者技能试验场用：清除临时效果与全部临时状态，恢复满血与球门生命；靶子与球回到各自站位，施放者保留当前位置，
+## 并清空两个技能栏位的冷却、热量与生效标记；不改变已装备的技能。正式流程不调用。
+func reset_skill_lab() -> void:
+	if not _skill_lab_enabled:
+		return
+	_clear_skill_effects()
+	for unit in _units:
+		if unit == null or not is_instance_valid(unit):
+			continue
+		unit.reset_state()
+		unit.reset_health()
+		# 以“替换为同一技能”复用现有调试规则：清空该栏位冷却、热量、生效标记与该栏位旧效果。
+		for slot in range(unit.get_skill_slot_count()):
+			unit.replace_skill_slot(slot, unit.get_skill(slot))
+		# 施放者只复位状态与数值，不搬回站位；靶子与球回到各自站位。
+		if unit != player and _skill_lab_homes.has(unit):
+			unit.global_position = _skill_lab_homes[unit]
+	if ball != null:
+		ball.global_position = _skill_lab_ball_home
+		ball.velocity = Vector2.ZERO
+		ball.clear_trail()
+	_ball_last_attacker = null
+	_ball_last_kicker = null
+	_ball_event_id = 0
+	_ball_last_direction = Vector2.ZERO
+	_ball_unstable_time_left = 0.0
+	if left_goal != null:
+		left_goal.reset_health()
+	if right_goal != null:
+		right_goal.reset_health()
+
+
+## 作者技能试验场用：球门每次被击中后立即恢复满血与碰撞，使命中照常反弹且不触发计分、破门与进球演出。
+func _on_skill_lab_goal_hit(_by_ball: bool, _attacker: Unit, goal: Goal) -> void:
+	if goal != null:
+		goal.reset_health()
 
 
 ## 根据当前地图预设构建外围墙/内部墙/屏障、场地尺寸、球门与重生点。
@@ -938,6 +1269,9 @@ func _spawn_cell_center(cell: Vector2i) -> Vector2:
 ## 按重生点生成双方：正式流程按 Run 的上场阵容生成我方单位，空位置不生成；
 ## 观察场按观察用队伍生成，未传入 Run 的调试模式只生成默认玩家本人。
 func _spawn_units() -> void:
+	if _skill_lab_enabled:
+		_spawn_skill_lab_units()
+		return
 	var own_spawns: Array[Marker2D] = [own_goal_spawn, own_forward_top_spawn, own_forward_bottom_spawn]
 	var enemy_spawns: Array[Marker2D] = [enemy_goal_spawn, enemy_forward_top_spawn, enemy_forward_bottom_spawn]
 
@@ -951,6 +1285,53 @@ func _spawn_units() -> void:
 		player = _spawn_player(own_goal_spawn)
 
 	_spawn_enemies(enemy_spawns)
+
+
+## 作者技能试验场：只生成施放者与启用的两个靶子；靶子由 AI 控制器接管但 ai_enabled 已关闭，不会主动行动。
+func _spawn_skill_lab_units() -> void:
+	if enemy_table == null or enemy_table.characters.is_empty():
+		push_error("Pitch：技能试验场缺少角色模板表。")
+		return
+	var caster_template: CharacterTemplate = null
+	if _skill_lab_caster_id != &"":
+		caster_template = enemy_table.get_by_id(_skill_lab_caster_id)
+	if caster_template == null:
+		caster_template = enemy_table.characters[0]
+		if _skill_lab_caster_id != &"":
+			push_error("Pitch：技能试验场找不到施放者角色 %s，改用 %s。" % [
+				String(_skill_lab_caster_id), String(caster_template.id)])
+	player = _spawn_player_profile(own_goal_spawn, UnitProfile.from_template(caster_template, true))
+	if player != null:
+		_skill_lab_homes[player] = player.global_position
+	if _skill_lab_enemy_enabled:
+		_spawn_skill_lab_dummy(enemy_forward_top_spawn, false)
+	if _skill_lab_teammate_enabled:
+		_spawn_skill_lab_dummy(own_forward_top_spawn, true)
+
+
+## 生成一个静止靶子：沿用角色模板数值，名字标成靶子；敌方使用球场敌方配色。
+func _spawn_skill_lab_dummy(spawn: Marker2D, is_own: bool) -> void:
+	var template: CharacterTemplate = null
+	for character in enemy_table.characters:
+		if character != null:
+			template = character
+			break
+	if template == null:
+		push_error("Pitch：技能试验场缺少可用的角色模板，无法生成靶子。")
+		return
+	var instance := UNIT_SCENE.instantiate()
+	var unit := instance as Unit
+	if unit == null:
+		instance.free()
+		push_error("Pitch：unit_scene 根节点不是 Unit。")
+		return
+	var profile := UnitProfile.from_template(template, false)
+	profile.display_name = "队友靶子" if is_own else "敌方靶子"
+	_apply_profile(unit, profile)
+	_register_unit(unit, spawn, is_own, profile)
+	if not is_own:
+		_tint(unit, enemy_color)
+	_skill_lab_homes[unit] = unit.global_position
 
 
 ## 正式流程：按 RunState.lineup 的 3 个位置槽位生成我方单位；没有分配队员的位置留空。
@@ -1101,6 +1482,8 @@ func _apply_profile(unit: Unit, profile: UnitProfile) -> void:
 	unit.attack_power = profile.attack_power
 	unit.body_scale = profile.body_scale
 	unit.strike_cooldown = profile.strike_cooldown
+	unit.skill_cooldown_tag = profile.trait_cooldown_tag
+	unit.skill_cooldown_reduction = profile.trait_cooldown_reduction
 	unit.configure_skill_slots(profile.skill_ids, SKILL_TABLE)
 	unit.set_level_progress(profile.level, profile.experience, profile.get_experience_to_next_level())
 
@@ -1113,7 +1496,13 @@ func _register_unit(
 	unit.team = Unit.TEAM_OWN if is_own else Unit.TEAM_ENEMY
 	unit.terrain_map = _terrain_map
 	add_child(unit)
+	_match_stats[unit] = {
+		"damage_to_players": 0.0,
+		"ball_hits": 0,
+		"goal_damage": 0,
+	}
 	unit.struck.connect(_on_unit_struck)
+	unit.damaged.connect(_on_unit_damaged)
 	unit.rocket_charge_wall_hit.connect(_on_rocket_charge_wall_hit)
 	_units.append(unit)
 	if is_own:
@@ -1130,7 +1519,7 @@ func _register_unit(
 		if profile != null:
 			controller.configure_personality(
 				profile.ai_aggression, profile.ai_showmanship,
-				profile.ai_teamwork, profile.ai_composure)
+				profile.ai_teamwork, profile.ai_composure, profile.ai_chase_priority)
 		_ai_controllers.append(controller)
 
 
@@ -1150,6 +1539,19 @@ func _on_ball_attacked(attacker: Node) -> void:
 	if unit == null:
 		return
 	_ball_last_attacker = unit
+	if _match_stats.has(unit):
+		var stats: Dictionary = _match_stats[unit]
+		stats["ball_hits"] = int(stats.get("ball_hits", 0)) + 1
+
+
+## 记录本场对球员造成的实际扣血；炮台、球门与无来源扣血不经过本信号。
+func _on_unit_damaged(amount: float, source: Unit) -> void:
+	if amount <= 0.0 or source == null or not is_instance_valid(source):
+		return
+	if not _match_stats.has(source):
+		return
+	var stats: Dictionary = _match_stats[source]
+	stats["damage_to_players"] = float(stats.get("damage_to_players", 0.0)) + amount
 
 
 ## 给指定我方单位的 Run 个体增加经验；敌方、观察场与未映射单位不累积（D-070）。
@@ -1216,6 +1618,79 @@ func get_match_experience_summary() -> Array[Dictionary]:
 	return entries
 
 
+## 本场比分：x 为我方（左门）得分，y 为对手（右门）得分。
+func get_match_score() -> Vector2i:
+	return Vector2i(_left_score, _right_score)
+
+
+## 本场选手数据摘要：按我方、对手的出场顺序返回全部上场球员的三项统计与 MVP 标记。
+## 由 flow 在收到 match_finished 后、释放球场前读取。
+func get_match_player_stats() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	var ordered_units: Array[Unit] = []
+	ordered_units.append_array(_own_units)
+	for unit in _units:
+		if unit.team == Unit.TEAM_ENEMY:
+			ordered_units.append(unit)
+	for unit in ordered_units:
+		if unit == null or not is_instance_valid(unit) or not _match_stats.has(unit):
+			continue
+		var stats: Dictionary = _match_stats[unit]
+		var display_name := unit.display_name.strip_edges()
+		if display_name.is_empty():
+			display_name = "球员"
+		entries.append({
+			"display_name": display_name,
+			"is_own": unit.team == Unit.TEAM_OWN,
+			"is_user": unit is Player,
+			"damage_to_players": float(stats.get("damage_to_players", 0.0)),
+			"ball_hits": int(stats.get("ball_hits", 0)),
+			"goal_damage": int(stats.get("goal_damage", 0)),
+			"is_mvp": false,
+		})
+	var mvp_index := _pick_mvp_index(entries)
+	if mvp_index >= 0:
+		entries[mvp_index]["is_mvp"] = true
+	return entries
+
+
+## 从胜方（平局时从全体）选出 MVP；全为零时按出场顺序取第一人。
+func _pick_mvp_index(entries: Array[Dictionary]) -> int:
+	if entries.is_empty():
+		return -1
+	var winner_team := -1
+	if _left_score > _right_score:
+		winner_team = Unit.TEAM_OWN
+	elif _right_score > _left_score:
+		winner_team = Unit.TEAM_ENEMY
+	var best_index := -1
+	for index in range(entries.size()):
+		if winner_team >= 0:
+			var entry_team := Unit.TEAM_OWN if bool(entries[index].get("is_own", false)) else Unit.TEAM_ENEMY
+			if entry_team != winner_team:
+				continue
+		if best_index < 0 or _is_better_mvp_entry(entries[index], entries[best_index]):
+			best_index = index
+	return best_index
+
+
+## 依次比较破门数、对人伤害与击球数；都相同时保留先出现（出场顺序靠前）的球员。
+func _is_better_mvp_entry(candidate: Dictionary, current: Dictionary) -> bool:
+	var candidate_goal := int(candidate.get("goal_damage", 0))
+	var current_goal := int(current.get("goal_damage", 0))
+	if candidate_goal != current_goal:
+		return candidate_goal > current_goal
+	var candidate_damage := float(candidate.get("damage_to_players", 0.0))
+	var current_damage := float(current.get("damage_to_players", 0.0))
+	if not is_equal_approx(candidate_damage, current_damage):
+		return candidate_damage > current_damage
+	var candidate_hits := int(candidate.get("ball_hits", 0))
+	var current_hits := int(current.get("ball_hits", 0))
+	if candidate_hits != current_hits:
+		return candidate_hits > current_hits
+	return false
+
+
 ## 用占位颜色区分敌我：身体与头顶血条一起改色，并同步闪白恢复的目标色。
 func _tint(unit: Unit, color: Color) -> void:
 	unit.set_body_color(color)
@@ -1245,16 +1720,31 @@ func _on_goal_depleted(goal: Goal) -> void:
 		_start_goal_reaction(goal)
 
 
-## 球击中球门：立即给最后攻击球的我方单位 +10 经验（D-070）。
-## 同步连接，保证终局进球在比赛结束前也能结算这次命中。
-func _on_goal_hit_experience(by_ball: bool) -> void:
-	if _is_finished or not by_ball:
+## 球门命中时同步结算：球撞门给最后攻击球的我方单位 +10 经验（D-070），
+## 并给攻击对方球门的球员记录 1 点破门数据（D-114）。
+func _on_goal_hit_scoring(by_ball: bool, attacker: Unit, goal: Goal) -> void:
+	if _is_finished:
 		return
-	_award_unit_experience(_ball_last_attacker, 10)
+	var credited := attacker
+	if by_ball:
+		credited = _ball_last_attacker
+		_award_unit_experience(_ball_last_attacker, 10)
+	if credited == null or not is_instance_valid(credited) or not _match_stats.has(credited):
+		return
+	var goal_team := Unit.TEAM_OWN
+	if goal == right_goal:
+		goal_team = Unit.TEAM_ENEMY
+	elif goal != left_goal:
+		return
+	# 只有对对方球门造成的伤害才计为破门；攻击本方球门不计。
+	if credited.team == goal_team:
+		return
+	var stats: Dictionary = _match_stats[credited]
+	stats["goal_damage"] = int(stats.get("goal_damage", 0)) + 1
 
 
 ## 球门每次被球或火箭冲撞带人击中（包括未击破的命中）：播放镜头震动。
-func _on_goal_hit(_by_ball: bool) -> void:
+func _on_goal_hit(_by_ball: bool, _attacker: Unit) -> void:
 	if _is_finished:
 		return
 	_play_camera_shake()
@@ -1305,7 +1795,7 @@ func _start_goal_reaction(goal: Goal) -> void:
 	_kickoff_tween.set_parallel(true)
 	_kickoff_tween.set_ignore_time_scale(true)
 	_kickoff_tween.tween_property(camera, "position", goal.position, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	_kickoff_tween.tween_property(camera, "zoom", Vector2.ONE * goal_camera_zoom, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_kickoff_tween.tween_property(camera, "zoom", _base_camera_zoom * goal_camera_zoom, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	_kickoff_tween.tween_method(_apply_slow_motion_scale, goal_slow_motion_scale_start, goal_slow_motion_scale_end, goal_slow_motion_duration)
 	_kickoff_tween.chain().tween_callback(_finish_goal_reaction)
 
@@ -1335,8 +1825,8 @@ func _finish_goal_reaction() -> void:
 		_camera_return_tween.kill()
 	_camera_return_tween = create_tween()
 	_camera_return_tween.set_parallel(true)
-	_camera_return_tween.tween_property(camera, "position", Vector2.ZERO, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	_camera_return_tween.tween_property(camera, "zoom", Vector2.ONE, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_camera_return_tween.tween_property(camera, "position", _base_camera_position, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_camera_return_tween.tween_property(camera, "zoom", _base_camera_zoom, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	_camera_return_tween.tween_property(ball, "global_position", ball_spawn.global_position, goal_camera_return_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	for unit in _units:
 		var spawn: Marker2D = _unit_spawns[unit]
@@ -1365,8 +1855,8 @@ func _finish_match() -> void:
 		_camera_return_tween.kill()
 	if _shake_tween != null and _shake_tween.is_valid():
 		_shake_tween.kill()
-	camera.position = Vector2.ZERO
-	camera.zoom = Vector2.ONE
+	camera.position = _base_camera_position
+	camera.zoom = _base_camera_zoom
 	camera.offset = Vector2.ZERO
 
 	_hide_countdown()

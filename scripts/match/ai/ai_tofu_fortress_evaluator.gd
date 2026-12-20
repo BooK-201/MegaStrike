@@ -1,0 +1,533 @@
+extends AiSkillEvaluator
+
+## 豆腐要塞的 AI 评估：先按真实几何与首次接触规则模拟球和八块屏障的整段互动，
+## 再比较“无屏障”与“有屏障”两种球路结果，只在长冷却的付出能换来明显优势时出手。
+##
+## 用途分三类：
+## 1. 即时保护球门：来球本来会进门，屏障能先挡住且反弹后不再进本方球门。
+## 2. 即时组织进攻：屏障把来球反弹进对方球门，或改变球路/球权归属，让我方在进攻半场先拿到球。
+## 3. 预判布置：对手明显会先拿到球、且屏障来得及铺满时，覆盖对手的射门线路或解围线路。
+##
+## 屏障碰撞按运行时的真实规则推演：展开中碰墙提前停止、被球挡住不重叠也不推球、
+## 相邻圆相切、球撞圆形屏障按法线反弹。
+
+## 推演步长与物理帧一致。
+const SIM_STEP := 1.0 / 60.0
+## 单次球路推演的最长时长；实际还受技能 lifetime 限制。
+const SIM_HORIZON := 2.0
+## 预判布置只看对手在这么多秒内就会拿到球的局面。
+const ZONE_LOOKAHEAD := 1.5
+## 屏障瞄准的球路采样时间（秒）。
+const BALL_AIM_TIMES := [0.0, 0.25, 0.6, 1.0, 1.5]
+## 球门开口上的射门采样位置，按 goal_half_height 的比例。
+const GOAL_SAMPLE_OFFSETS := [-0.85, -0.42, 0.0, 0.42, 0.85]
+## 对手解围方向的采样夹角（弧度），围绕“指向本方球门”的基准方向。
+const CLEARANCE_ANGLES := [-0.9, -0.45, 0.0, 0.45, 0.9]
+## 预判布置的最低覆盖比例。
+const ZONE_DEFENSE_MIN_COVERAGE := 0.75
+const ZONE_OFFENSE_MIN_COVERAGE := 0.6
+## 即时反弹组织的最低收益；长冷却不用于价值一般的碰撞。
+const REBOUND_MIN_VALUE := 1.0
+## 屏障圆与球碰撞时用于“射线是否穿过屏障”的容差比例。
+const COVERAGE_BALL_RADIUS_SCALE := 1.0
+
+
+func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var skill_name := "豆腐要塞"
+	var has_slot := false
+	var reason_code := "no_slot"
+	var reason_text := "无豆腐要塞栏位"
+	for slot in range(self_state.skills.size()):
+		var fortress := self_state.skills[slot] as TofuFortressSkill
+		if fortress == null:
+			continue
+		has_slot = true
+		var block_reason := ai._skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var option := _choose_fortress_option(world, self_state, fortress)
+		if not option.has("direction"):
+			reason_code = String(option.get("reason_code", "no_opportunity"))
+			reason_text = String(option.get("reason_text", "当前没有值得展开的防线"))
+			continue
+		var value := float(option["score"])
+		var purpose := String(option.get("purpose", "保护球门"))
+		ai._offer_skill(
+			slot, option["direction"], skill_name, String(option.get("target_label", "来球线路")),
+			purpose, value, "豆腐要塞·%s(%.2f)" % [purpose, value],
+			AiController.SKILL_MIN_ADVANTAGE, bool(option.get("ball_contact", false)))
+		return
+	if not has_slot:
+		ai._clear_skill_decision(skill_name)
+		return
+	ai._report_skill_decision(world, skill_name, false, "", 0.0, 0.0, reason_code, reason_text)
+
+
+## 先算无屏障的基准球路与预判布置的前提，再枚举瞄准方向逐一推演比较。
+func _choose_fortress_option(
+	world: WorldView, self_state: WorldView.UnitSnapshot, fortress: TofuFortressSkill
+) -> Dictionary:
+	var duration := maxf(fortress.lifetime, 0.0)
+	if duration <= 0.0 or maxf(fortress.barrier_radius, 0.0) <= 0.0:
+		return {"reason_code": "no_range", "reason_text": "豆腐要塞没有有效的屏障参数"}
+	var horizon := minf(duration, SIM_HORIZON)
+	var caster_pos := self_state.position
+	var baseline := _simulate_ball(
+		world, fortress, [], caster_pos, world.ball_position, world.ball_velocity, horizon)
+	var zone_context := _build_zone_context(world, self_state, fortress, baseline)
+	var directions := _collect_candidate_directions(world, self_state, baseline, horizon)
+	var best := {}
+	var best_score := -INF
+	var reject_code := "no_opportunity"
+	var reject_text := "当前没有值得展开的防线"
+
+	for base_direction in directions:
+		var direction := ai._apply_aim_error(world, base_direction, 1.0)
+		if direction.is_zero_approx():
+			continue
+		direction = direction.normalized()
+		var placements := fortress.get_barrier_placements(
+			self_state.unit, direction, world.wall_space)
+		if not _has_usable_barrier(placements, fortress):
+			continue
+		var simulated := _simulate_ball(
+			world, fortress, placements, caster_pos, world.ball_position, world.ball_velocity, horizon)
+		var options: Array[Dictionary] = []
+		options.append(_score_immediate(
+			world, self_state, fortress, baseline, simulated, horizon, direction))
+		options.append(_score_zone(
+			world, self_state, fortress, zone_context, placements, caster_pos, direction))
+		for option in options:
+			if option.is_empty():
+				continue
+			if option.has("reason_code"):
+				reject_code = String(option["reason_code"])
+				reject_text = String(option.get("reason_text", reject_text))
+				continue
+			if float(option["score"]) > best_score:
+				best_score = float(option["score"])
+				best = option
+	if best.is_empty():
+		return {"reason_code": reject_code, "reason_text": reject_text}
+	return best
+
+
+## 候选瞄准方向：沿无屏障球路的未来位置采样，再补上场地中心、两侧球门中心与球门开口两端。
+func _collect_candidate_directions(
+	world: WorldView, self_state: WorldView.UnitSnapshot, baseline: Dictionary, horizon: float
+) -> Array[Vector2]:
+	var directions: Array[Vector2] = []
+	var path: Array = baseline["path"]
+	for sample_time in BALL_AIM_TIMES:
+		var clamped_time := minf(float(sample_time), horizon)
+		var index := clampi(roundi(clamped_time / SIM_STEP), 0, path.size() - 1)
+		var point: Vector2 = path[index]
+		_add_candidate_direction(directions, point - self_state.position)
+	var field_center := world.field_bounds.get_center()
+	_add_candidate_direction(directions, field_center - self_state.position)
+	var own_goal := ai._own_goal_position(world)
+	var attack_goal := ai._attack_goal_position(world)
+	_add_candidate_direction(directions, own_goal - self_state.position)
+	_add_candidate_direction(directions, attack_goal - self_state.position)
+	for y_factor in [-0.8, 0.8]:
+		var y := world.goal_center_y + float(y_factor) * world.goal_half_height
+		_add_candidate_direction(directions, Vector2(own_goal.x, y) - self_state.position)
+		_add_candidate_direction(directions, Vector2(attack_goal.x, y) - self_state.position)
+	return directions
+
+
+func _has_usable_barrier(placements: Array, fortress: TofuFortressSkill) -> bool:
+	var minimum_radius := maxf(fortress.barrier_radius, 1.0)
+	for placement in placements:
+		if float(placement["stop_radius"]) >= minimum_radius:
+			return true
+	return false
+
+
+## 推演一段球路：球按预测规则减速/反弹/撞地形，八块屏障从起点向外展开，
+## 被墙截断的屏障提前停下、碰到球时停在球外不推挤；球撞圆形屏障按法线反弹。
+## placements 为空时就是无屏障基准球路。
+func _simulate_ball(
+	world: WorldView, fortress: TofuFortressSkill, placements: Array,
+	caster_pos: Vector2, start_position: Vector2, start_velocity: Vector2, horizon: float
+) -> Dictionary:
+	var barrier_radius := maxf(fortress.barrier_radius, 1.0)
+	var ball_radius := maxf(world.ball_radius, 0.0)
+	var travel_speed := maxf(fortress.travel_speed, 0.0)
+	var directions: Array[Vector2] = []
+	var radii: Array[float] = []
+	var target_radii: Array[float] = []
+	for placement in placements:
+		directions.append(placement["direction"])
+		var start_radius := maxf(float(placement["start_radius"]), 0.0)
+		radii.append(start_radius)
+		target_radii.append(maxf(float(placement["stop_radius"]), start_radius))
+	var barrier_count := directions.size()
+	var position := start_position
+	var velocity := start_velocity
+	var bounds := world.field_bounds.grow(-ball_radius)
+	var deceleration := maxf(world.ball_deceleration, 0.0)
+	var step_count := maxi(int(ceil(horizon / SIM_STEP)), 1)
+	var path: Array[Vector2] = [position]
+	var bounces: Array[Dictionary] = []
+	var goal := ""
+	var goal_time := INF
+
+	for step_index in range(1, step_count + 1):
+		var elapsed := float(step_index) * SIM_STEP
+		var speed := maxf(velocity.length() - deceleration * SIM_STEP, 0.0)
+		var next_velocity := Vector2.ZERO if speed <= 0.0 else velocity.normalized() * speed
+		var raw_position := position + next_velocity * SIM_STEP
+		var goal_side := _goal_side_at(world, raw_position)
+		if not goal_side.is_empty():
+			goal = "own" if ((goal_side == "left") == (ai._attack_sign() > 0.0)) else "enemy"
+			goal_time = elapsed
+			position = raw_position
+			velocity = next_velocity
+			path.append(position)
+			break
+		var state: Dictionary = world._advance_ball(position, next_velocity, SIM_STEP, bounds)
+		position = state["position"]
+		velocity = state["velocity"]
+
+		# 屏障向停止半径展开；下一步将碰到球时原地等待（运行时是被球挡住，不会推球或重叠）。
+		for barrier_index in range(barrier_count):
+			if radii[barrier_index] >= target_radii[barrier_index] - 0.0001:
+				continue
+			var next_radius := minf(
+				radii[barrier_index] + travel_speed * SIM_STEP, target_radii[barrier_index])
+			var next_center := caster_pos + directions[barrier_index] * next_radius
+			if next_center.distance_to(position) < barrier_radius + ball_radius - 0.001:
+				continue
+			radii[barrier_index] = next_radius
+
+		# 球撞到圆形屏障时按法线反弹；只处理正在靠近的接触，避免重叠期间反复反弹。
+		for barrier_index in range(barrier_count):
+			if radii[barrier_index] <= 0.0001:
+				continue
+			var center := caster_pos + directions[barrier_index] * radii[barrier_index]
+			var offset := position - center
+			var distance := offset.length()
+			var contact_distance := barrier_radius + ball_radius
+			if distance > contact_distance:
+				continue
+			var normal: Vector2
+			if distance > 0.0001:
+				normal = offset / distance
+			elif not velocity.is_zero_approx():
+				normal = -velocity.normalized()
+			else:
+				normal = directions[barrier_index]
+			if velocity.dot(normal) < 0.0:
+				var incoming := velocity
+				velocity = incoming.bounce(normal)
+				bounces.append({
+					"time": elapsed,
+					"position": position,
+					"incoming": incoming,
+					"outgoing": velocity,
+				})
+		path.append(position)
+
+		# 球已停下且所有屏障都铺满：之后不会再有新的变化，补满路径以继续计算谁先拿到球。
+		if velocity.length() < 0.5:
+			var all_settled := true
+			for barrier_index in range(barrier_count):
+				if radii[barrier_index] < target_radii[barrier_index] - 0.001:
+					all_settled = false
+					break
+			if all_settled:
+				break
+
+	var expected_length := step_count + 1
+	while path.size() < expected_length:
+		path.append(path[path.size() - 1])
+	var control := _control_times(world, path)
+	return {
+		"path": path,
+		"goal": goal,
+		"goal_time": goal_time,
+		"bounces": bounces,
+		"first_bounce_time": float(bounces[0]["time"]) if not bounces.is_empty() else INF,
+		"control": control,
+		"end_position": path[path.size() - 1],
+		"progress": ai._field_progress(world, path[path.size() - 1]),
+	}
+
+
+## 本帧球沿速度前进一小步时，是否会先撞上球门正面；返回 "left"/"right" 或空字符串。
+func _goal_side_at(world: WorldView, raw_position: Vector2) -> String:
+	var usable_half_height := world.goal_half_height - world.ball_radius
+	if usable_half_height <= 0.0:
+		return ""
+	if absf(raw_position.y - world.goal_center_y) > usable_half_height:
+		return ""
+	var left_plane_x := world.field_bounds.position.x + world.ball_radius
+	var right_plane_x := world.field_bounds.end.x - world.ball_radius
+	if raw_position.x <= left_plane_x:
+		return "left"
+	if raw_position.x >= right_plane_x:
+		return "right"
+	return ""
+
+
+## 沿给定球路，两队各自最早能进入击打范围的时间（不计地形绕行与反应延迟，尊重击打冷却）。
+func _control_times(world: WorldView, path: Array) -> Dictionary:
+	var own := INF
+	var enemy := INF
+	var last_index := path.size() - 1
+	for other in world.units:
+		if other.stunned or other.action_locked:
+			continue
+		var reach := other.attack_radius + world.ball_radius
+		var move_speed := maxf(other.move_speed, 1.0)
+		var control_time := INF
+		for index in range(last_index + 1):
+			var elapsed := float(index) * SIM_STEP
+			if elapsed + 0.0001 < other.strike_cooldown_left:
+				continue
+			var point: Vector2 = path[index]
+			if point.distance_to(other.position) <= reach + move_speed * elapsed:
+				control_time = elapsed
+				break
+		if other.team == ai.team:
+			own = minf(own, control_time)
+		else:
+			enemy = minf(enemy, control_time)
+	return {"own": own, "enemy": enemy}
+
+
+## 预判布置的前提：对手明显先拿到球、球不正在进本方球门、屏障来得及在对手拿球前铺满。
+func _build_zone_context(
+	world: WorldView, self_state: WorldView.UnitSnapshot, fortress: TofuFortressSkill,
+	baseline: Dictionary
+) -> Dictionary:
+	var context := {"enabled": false}
+	var control: Dictionary = baseline["control"]
+	var enemy_control := float(control["enemy"])
+	var own_control := float(control["own"])
+	var deploy_time := fortress.get_travel_time(self_state.unit)
+	if not is_finite(deploy_time):
+		return context
+	if enemy_control >= INF - 0.001 or (
+		own_control < INF - 0.001 and enemy_control + 0.1 >= own_control
+	):
+		return context
+	if enemy_control < deploy_time + 0.05 or enemy_control > ZONE_LOOKAHEAD:
+		return context
+	var path: Array = baseline["path"]
+	var index := clampi(roundi(enemy_control / SIM_STEP), 0, path.size() - 1)
+	var launch: Vector2 = path[index]
+	var own_goal := ai._own_goal_position(world)
+	var shot_range := maxf(ai.shot_range, 60.0)
+	var progress := ai._field_progress(world, launch)
+	context["enabled"] = true
+	context["enemy_control"] = enemy_control
+	context["launch"] = launch
+	context["progress"] = progress
+	context["can_defend"] = (
+		String(baseline["goal"]) != "own"
+		and launch.distance_to(own_goal) <= shot_range + world.ball_radius)
+	context["can_press"] = String(baseline["goal"]) != "own" and progress >= 0.2
+	return context
+
+
+## 即时结果评分：保门、反弹进球、或明显改善球权/推进的反弹。没有足够收益就不提交。
+func _score_immediate(
+	world: WorldView, self_state: WorldView.UnitSnapshot, fortress: TofuFortressSkill,
+	baseline: Dictionary, simulated: Dictionary, horizon: float, direction: Vector2
+) -> Dictionary:
+	var bounces: Array = simulated["bounces"]
+	if bounces.is_empty():
+		return {}
+	var pre_goal := String(baseline["goal"])
+	var post_goal := String(simulated["goal"])
+	if post_goal == "own":
+		return {"reason_code": "still_concedes", "reason_text": "屏障挡下后球仍进本方球门"}
+	var base_control: Dictionary = baseline["control"]
+	var post_control: Dictionary = simulated["control"]
+	var base_own := float(base_control["own"])
+	var base_enemy := float(base_control["enemy"])
+	var post_own := float(post_control["own"])
+	var post_enemy := float(post_control["enemy"])
+
+	# 1) 即时保门：基准球路会进本方球门，而且正常走位来不及在门前接到。
+	if pre_goal == "own":
+		var base_goal_time := float(baseline["goal_time"])
+		var own_can_intercept := base_own < INF - 0.001 and base_own <= base_goal_time - 0.02
+		if own_can_intercept:
+			return {}
+		var urgency := clampf(1.0 - base_goal_time / maxf(horizon, 0.001), 0.0, 1.0)
+		var own_first_after := post_own < INF - 0.001 and post_own <= post_enemy + 0.15
+		var defend_value := 1.55 + urgency * 0.55 + (0.22 if own_first_after else 0.0)
+		return _make_option(direction, defend_value, "保护球门", "来球线路", true)
+
+	# 2) 反弹制造进球：基准没有进对方球门，屏障反弹后进了。
+	if post_goal == "enemy" and pre_goal != "enemy":
+		var goal_speed_bonus := clampf(
+			1.0 - float(simulated["goal_time"]) / maxf(horizon, 0.001), 0.0, 1.0)
+		return _make_option(direction, 1.85 + goal_speed_bonus * 0.3, "射门", "反弹线路", true)
+	if pre_goal == "enemy":
+		# 本来就是我方的射门/攻势球，屏障没有带来进球，不值得打断。
+		return {}
+
+	# 3) 组织与球权：比较有/无屏障时谁先能拿球、球最终推进到哪。
+	var base_own_first := base_own < INF - 0.001 and base_own <= base_enemy + 0.05
+	var base_enemy_first := base_enemy < INF - 0.001 and base_enemy + 0.05 < base_own
+	var post_own_first := post_own < INF - 0.001 and post_own <= post_enemy + 0.05
+	var possession_flip := base_enemy_first and post_own_first
+	var simulated_progress := float(simulated["progress"])
+	var base_progress := float(baseline["progress"])
+	var progress_gain := simulated_progress - base_progress
+	var value := 0.0
+	if possession_flip:
+		value += 0.50
+		var race_margin := clampf((post_enemy - post_own) / 0.5, 0.0, 1.0)
+		value += race_margin * 0.25
+	if progress_gain > 0.05:
+		value += clampf(progress_gain, 0.0, 0.45)
+	if simulated_progress > 0.2 and (possession_flip or progress_gain > 0.08):
+		value += 0.16 + clampf(simulated_progress, 0.0, 1.0) * 0.2
+	var first_bounce_position: Vector2 = bounces[0]["position"]
+	var bounce_progress := ai._field_progress(world, first_bounce_position)
+	if bounce_progress < -0.05 and possession_flip:
+		value += 0.15 + clampf(-bounce_progress, 0.0, 1.0) * 0.15
+	# 我方本来就先能拿球时，除非明显把球推进到更有利的位置，否则不为一次普通反弹交长冷却。
+	if base_own_first and value < REBOUND_MIN_VALUE:
+		return {}
+	if value < REBOUND_MIN_VALUE:
+		return {"reason_code": "low_rebound_value", "reason_text": "屏障反弹带来的球权/推进收益不足"}
+	var purpose := "推进"
+	if possession_flip and not (progress_gain > 0.08 and simulated_progress > base_progress):
+		purpose = "争抢球权"
+	return _make_option(direction, value, purpose, "反弹落点", true)
+
+
+## 预判布置评分：不依赖当前球真的撞上屏障，而是检查铺满后的防线能否覆盖对手的射门/解围线路。
+func _score_zone(
+	world: WorldView, self_state: WorldView.UnitSnapshot, fortress: TofuFortressSkill,
+	context: Dictionary, placements: Array, caster_pos: Vector2, direction: Vector2
+) -> Dictionary:
+	if not bool(context.get("enabled", false)):
+		return {}
+	var launch: Vector2 = context["launch"]
+	var enemy_control := float(context["enemy_control"])
+	var urgency := clampf(1.0 - enemy_control / ZONE_LOOKAHEAD, 0.0, 1.0)
+	var best := {}
+	if bool(context.get("can_defend", false)):
+		var coverage_info := _goal_shot_coverage(world, placements, caster_pos, fortress, launch)
+		var coverage := float(coverage_info["coverage"])
+		if int(coverage_info["feasible"]) > 0 and coverage >= ZONE_DEFENSE_MIN_COVERAGE:
+			var goal_distance := launch.distance_to(ai._own_goal_position(world))
+			var danger := clampf(1.0 - goal_distance / maxf(maxf(ai.shot_range, 1.0), 1.0), 0.0, 1.0)
+			var defend_value := 1.0 + coverage * 0.3 + danger * 0.3 + urgency * 0.15
+			best = _make_option(direction, defend_value, "封锁球路", "射门线路", false)
+	if bool(context.get("can_press", false)):
+		var coverage_info := _clearance_coverage(world, placements, caster_pos, fortress, launch)
+		var coverage := float(coverage_info["coverage"])
+		if int(coverage_info["feasible"]) > 0 and coverage >= ZONE_OFFENSE_MIN_COVERAGE:
+			var progress := clampf(float(context["progress"]), 0.0, 1.0)
+			var press_value := 0.95 + coverage * 0.32 + progress * 0.3 + urgency * 0.12
+			if press_value > float(best.get("score", -INF)):
+				best = _make_option(direction, press_value, "封锁球路", "解围线路", false)
+	return best
+
+
+## 从对手拿球位置射向本方球门各采样点的线路中，有多少条会先碰到我方最终位置的屏障。
+func _goal_shot_coverage(
+	world: WorldView, placements: Array, caster_pos: Vector2, fortress: TofuFortressSkill,
+	launch: Vector2
+) -> Dictionary:
+	var attack_sign := ai._attack_sign()
+	var goal_line_x := world.field_bounds.position.x if attack_sign > 0.0 else world.field_bounds.end.x
+	var inside_offset := attack_sign * (world.ball_radius + 2.0)
+	var feasible := 0
+	var blocked := 0
+	for factor in GOAL_SAMPLE_OFFSETS:
+		var target := Vector2(
+			goal_line_x + inside_offset,
+			world.goal_center_y + float(factor) * world.goal_half_height)
+		if not world.has_ball_line(launch, target):
+			continue
+		feasible += 1
+		if _segment_hits_fortress(
+			launch, target, placements, caster_pos, fortress, world.ball_radius):
+			blocked += 1
+	var coverage := 0.0 if feasible == 0 else float(blocked) / float(feasible)
+	return {"feasible": feasible, "blocked": blocked, "coverage": coverage}
+
+
+## 从对手拿球位置朝我方半场解围的各采样方向中，有多少条会被屏障挡下。
+func _clearance_coverage(
+	world: WorldView, placements: Array, caster_pos: Vector2, fortress: TofuFortressSkill,
+	launch: Vector2
+) -> Dictionary:
+	var own_goal := ai._own_goal_position(world)
+	var reference := own_goal - launch
+	if reference.length_squared() <= 1.0:
+		return {"feasible": 0, "blocked": 0, "coverage": 0.0}
+	var base_angle := reference.angle()
+	var clear_length := maxf(world.field_bounds.size.x * 0.5, 1.0)
+	var feasible := 0
+	var blocked := 0
+	for angle_offset in CLEARANCE_ANGLES:
+		var end := launch + Vector2.RIGHT.rotated(base_angle + float(angle_offset)) * clear_length
+		end = world.clamp_to_field(end, 2.0)
+		if end.distance_to(launch) <= 1.0 or not world.has_ball_line(launch, end):
+			continue
+		feasible += 1
+		if _segment_hits_fortress(
+			launch, end, placements, caster_pos, fortress, world.ball_radius):
+			blocked += 1
+	var coverage := 0.0 if feasible == 0 else float(blocked) / float(feasible)
+	return {"feasible": feasible, "blocked": blocked, "coverage": coverage}
+
+
+## 线段是否穿过任一屏障的最终圆形位置。
+func _segment_hits_fortress(
+	from_position: Vector2, to_position: Vector2, placements: Array, caster_pos: Vector2,
+	fortress: TofuFortressSkill, ball_radius: float
+) -> bool:
+	var clearance := maxf(fortress.barrier_radius, 1.0) + ball_radius * COVERAGE_BALL_RADIUS_SCALE
+	for placement in placements:
+		var stop_radius := float(placement["stop_radius"])
+		if stop_radius <= 0.001:
+			continue
+		var radial_direction: Vector2 = placement["direction"]
+		var center := caster_pos + radial_direction * stop_radius
+		if _segment_distance(center, from_position, to_position) <= clearance:
+			return true
+	return false
+
+
+func _make_option(
+	direction: Vector2, value: float, purpose: String, target_label: String, ball_contact: bool
+) -> Dictionary:
+	return {
+		"direction": direction,
+		"score": value,
+		"purpose": purpose,
+		"target_label": target_label,
+		"ball_contact": ball_contact,
+	}
+
+
+func _add_candidate_direction(directions: Array[Vector2], offset: Vector2) -> void:
+	if offset.length_squared() <= 0.0001:
+		return
+	var direction := offset.normalized()
+	for existing in directions:
+		if existing.dot(direction) >= 0.9995:
+			return
+	directions.append(direction)
+
+
+func _segment_distance(point: Vector2, from_position: Vector2, to_position: Vector2) -> float:
+	var segment := to_position - from_position
+	var length_squared := segment.length_squared()
+	if length_squared <= 0.000001:
+		return point.distance_to(to_position)
+	var weight := clampf((point - from_position).dot(segment) / length_squared, 0.0, 1.0)
+	return point.distance_to(from_position + segment * weight)

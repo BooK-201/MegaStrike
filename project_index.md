@@ -27,18 +27,18 @@
 | 模块 | 现状摘要 | 明细文档 |
 | --- | --- | --- |
 | core | 框架外壳已实现：`World`/`UILayer` 挂载点、外壳显隐与退出 | [docs/core.md](docs/core.md) 第 0 节 |
-| flow | 流程骨架已实现：主界面 → 角色选择 → 比赛准备（把队友拖到前锋位） → 比赛 → 结算 → 下一场准备 | [docs/flow.md](docs/flow.md) 第 0 节 |
-| run（部分） | Run 数据已实现：随机种子、队伍、上场位置、经验与独立随机流；金币/战术/战绩/招募/训练/结算未实现 | [docs/run.md](docs/run.md) 第 0 节 |
-| match（部分） | 球场、球、球员、玩家、十六个带词条标签的技能、球门、HUD、开球倒计时与进球演出、基础 AI 与技能决策、地图地形、角色/队伍表、作者工具、先到 3 分已实现；AI 技能按目的与收益统一择优，不再仅为碰到球而释放（D-103）；角色模板带好斗/表现欲/团队意识/冷静四轴，按性格权重与决策温度确定性抽样，并有短期意愿与受伤还手倾向（D-104）；飞弹/爆裂飞弹/连射的 AI 按预判不确定性、执行误差与冷却机会成本把命中率折入期望收益（D-108）；火箭冲撞 AI 优先撞敌、提前停止改为击退且不伤害、冲撞不阻挡无位移词条的近战技能，重拳/重锤挥击/摆锤击范围跟随施放者（D-094、D-095、D-097、D-098）；火箭冲撞统一识别围墙/开口/球门，撞门扣门血并令被撞目标眩晕（D-099）；球门直接占据边界开口格并绘制剩余血量数字，地图预设可配置球门长度、上下偏移与血量（D-101、D-102）；重攻击/轻攻击按攻击部分分类，轻攻击只在目标没有生命值时击退，含重攻击部分的技能带“重攻击”词条；飞弹与连射改为轻攻击并移除该词条（D-106、D-107）；完整比赛状态机与结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
+| flow | 流程骨架与首版赛事已实现：主界面 → 角色选择 → 淘汰赛对阵表 → 比赛准备 → 比赛 → 结算 | [docs/flow.md](docs/flow.md) 第 0 节 |
+| run（部分） | Run 数据与赛事已实现：随机种子、队伍、上场位置、经验、16 队淘汰赛对阵与晋级/夺冠结果、独立地图随机流；金币/战术/战绩/招募/训练/完整奖励结算未实现 | [docs/run.md](docs/run.md) 第 0 节 |
+| match（部分） | 球场、球、球员、玩家、二十九个带词条标签的技能、球门、HUD、开球倒计时与进球演出、AI 与技能决策、地图地形、角色/队伍表、作者工具已实现；先到 3 分已接通，完整比赛状态机与金币/战绩结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
 
 - 主场景：`res://scenes/flow/game_flow.tscn`；由 `flow` 在运行时实例化 `scenes/core/main.tscn` 作为框架外壳。
-- 输入映射：玩家移动 `player_move_up/down/left/right`（WASD 与方向键）、击打 `player_strike`（鼠标左键）、第一技能 `player_skill_1`（鼠标右键）与第二技能 `player_skill_2`（Shift）；两个技能均为按住显示预览、松开释放；核心外壳只用内置 `ui_cancel`（Esc）退出，外壳隐藏后 Esc 归玩法，当前流程未实现返回或退出。
+- 输入映射：玩家移动 `player_move_up/down/left/right`（WASD 与方向键）、击打 `player_strike`（鼠标左键）、第一技能 `player_skill_1`（鼠标右键）与第二技能 `player_skill_2`（Shift）、瞄准时取消 `player_skill_cancel`（C，只取消非蓄力技能的瞄准，不取消超新星与冰锥的蓄力）；两个技能均为按住显示预览、松开释放；核心外壳只用内置 `ui_cancel`（Esc）退出，外壳隐藏后 Esc 归玩法，当前流程未实现返回或退出。
 - 渲染呈现：`rendering/rendering_device/vsync/swapchain_image_count` 使用双缓冲，降低窗口拖动时的呈现延迟；未关闭 V-Sync。
 - Autoload：无。
 - 第三方插件：无。
 - 正式决策：见 [docs/design_decisions.md](docs/design_decisions.md)；草案文档与正式决策冲突时，以正式决策为准。
 - 版本管理：Git 已初始化；`main` 分支跟踪 `origin`（`git@github.com:BooK-201/MegaStrike.git`）。
-- 已知未实现（摘要）：完整比赛状态机与完整结算、`meta` 模块、`run` 的养成与结算、AI 战术接入与难度曲线、存档；明细以各模块文档的“未实现/设计态”小节为准，设计态不得视为现状。
+- 已知未实现（摘要）：完整比赛状态机与完整奖励结算、`meta` 模块、`run` 的金币/训练/招募/战术、AI 战术接入与难度曲线、赛事存档；首版 16 队淘汰赛已实现（D-139），明细以各模块文档的“未实现/设计态”小节为准，设计态不得视为现状。
 
 ## 2. 目录结构（现状）
 
@@ -49,44 +49,49 @@ E:\Godot\MegaStrike\
 ├── AGENTS.md / project_rules.md / project_index.md / project.godot
 ├── docs\
 │   ├── design_decisions.md / game_framework.md / history.md
+│   ├── team_design_template.md / team_design_draft.md
 │   └── core.md / flow.md / run.md / meta.md / match.md
 ├── scenes\
 │   ├── core\main.tscn
-│   ├── flow\ game_flow.tscn, main_menu.tscn, character_select.tscn, match_prepare.tscn, match_result.tscn
+│   ├── flow\ game_flow.tscn, main_menu.tscn, character_select.tscn, tournament_bracket.tscn, match_prepare.tscn, match_result.tscn
 │   ├── match\
 │   │   ├── pitch.tscn, goal.tscn, ball.tscn, ball_spawn.tscn, ball_visual.tscn
 │   │   ├── unit.tscn, unit_visual.tscn, player.tscn, team_member_row.tscn
 │   │   ├── character_table.tres, skill_table.tres, map_table.tres, team_table.tres
-│   │   ├── skill_missile.tscn, skill_burst_missile.tscn, skill_hook_projectile.tscn, skill_barrier.tscn
-│   │   ├── skill_turret.tscn, skill_turret_projectile.tscn
-│   │   ├── maps\ map_standard.tres, map_central_walls.tres, map_barrier_lanes.tres, map_compact_court.tres, map_wide_court.tres
-│   │   └── teams\ team_iron_wall.tres, team_gale.tres, team_blaze.tres, team_allround.tres, team_hammer.tres
-│   └── tools\ map_editor.tscn, ai_observation.tscn
+│   │   ├── skill_missile.tscn, skill_burst_missile.tscn, skill_hook_projectile.tscn, skill_barrier.tscn, tofu_barrier.tscn
+│   │   ├── skill_turret.tscn, skill_turret_projectile.tscn, skill_slime_projectile.tscn, skill_slime_summon.tscn
+│   │   ├── maps\ map_standard.tres, map_central_walls.tres, map_barrier_lanes.tres, map_compact_court.tres, map_wide_court.tres, map_custom_1.tres
+│   │   └── teams\ team_iron_wall.tres, team_gale.tres, team_blaze.tres, team_allround.tres, team_hammer.tres, team_grey_rats.tres, team_slime.tres, team_circus.tres
+│   └── tools\ map_editor.tscn, ai_observation.tscn, skill_lab.tscn
 ├── scripts\
 │   ├── core\main.gd
-│   ├── flow\ game_flow.gd, flow_screen.gd, match_result.gd, character_select.gd, match_prepare.gd, map_preview.gd, prepare_drag_avatar.gd
-│   ├── run\ run_state.gd, unit_profile.gd
+│   ├── flow\ game_flow.gd, flow_screen.gd, tournament_bracket.gd, match_result.gd, character_select.gd, match_prepare.gd, map_preview.gd, prepare_drag_avatar.gd
+│   ├── run\ run_state.gd, tournament_state.gd, unit_profile.gd
 │   ├── match\
 │   │   ├── pitch.gd, ball.gd, ball_spawn.gd, ball_visual.gd, goal.gd
 │   │   ├── unit.gd, unit_visual.gd, player.gd, team_hud.gd, team_member_row.gd
-│   │   ├── rocket_charge_runtime.gd, jump_runtime.gd, fly_kick_runtime.gd, dash_runtime.gd
+│   │   ├── rocket_charge_runtime.gd, jump_runtime.gd, fly_kick_runtime.gd, dash_runtime.gd, rolling_attack_runtime.gd
 │   │   ├── speed_boost_runtime.gd, skill_action_runtime.gd, skill_loadout_runtime.gd
 │   │   ├── ai_controller.gd, ai_intent.gd, team_ai.gd, world_view.gd
-│   │   ├── ai\ ai_skill_evaluator.gd, ai_move_policy.gd, ai_kick_policy.gd, 十六个 ai_*_evaluator.gd
+│   │   ├── ai\ ai_skill_evaluator.gd, ai_move_policy.gd, ai_kick_policy.gd, 其余二十八个 ai_*_evaluator.gd
 │   │   ├── map_preset.gd, map_table.gd, team_preset.gd, team_table.gd, map_terrain.gd, terrain_map.gd
 │   │   ├── character_table.gd, character_template.gd
 │   │   ├── skill.gd, skill_table.gd, skill_area.gd, skill_area_visual.gd, skill_preview.gd, skill_telegraph_visual.gd, skill_punch_visual.gd
-│   │   ├── missile_skill.gd, heavy_punch_skill.gd, speed_boost_skill.gd, jump_skill.gd, barrier_skill.gd, supernova_skill.gd
+│   │   ├── missile_skill.gd, heavy_punch_skill.gd, speed_boost_skill.gd, jump_skill.gd, slime_bounce_skill.gd, barrier_skill.gd, supernova_skill.gd
 │   │   ├── burst_missile_skill.gd, hook_skill.gd, volley_skill.gd, flying_kick_skill.gd, rocket_charge_skill.gd, hammer_swing_skill.gd
 │   │   ├── overdrive_skill.gd, deploy_turret_skill.gd, flail_smash_skill.gd, shield_bash_skill.gd
-│   │   ├── skill_missile.gd, skill_burst_missile.gd, skill_hook_projectile.gd, skill_volley.gd, skill_barrier.gd
-│   │   └── skill_turret.gd, skill_turret_projectile.gd
-│   └── tools\ map_editor.gd, ai_observation.gd
+│   │   ├── ice_spike_skill.gd, ice_ring_skill.gd, wind_blade_skill.gd, heal_bomb_skill.gd, ignite_skill.gd, light_blade_skill.gd, slime_launch_skill.gd, slime_summon_profile.gd, balloon_skill.gd, spring_jump_skill.gd, boomerang_ring_skill.gd, rolling_attack_skill.gd, tofu_fortress_skill.gd
+│   │   ├── skill_missile.gd, skill_burst_missile.gd, skill_hook_projectile.gd, skill_volley.gd, skill_barrier.gd, skill_slime_projectile.gd, tofu_barrier.gd
+│   │   ├── skill_turret.gd, skill_turret_projectile.gd, skill_slime_summon.gd, slime_summon_factory.gd
+│   │   └── skill_ice_spike.gd, skill_ice_spike_volley.gd, skill_ice_ring.gd, skill_wind_blade.gd, skill_heal_bomb.gd, skill_heal_pulse.gd, skill_ignite.gd, skill_balloon.gd, skill_boomerang_ring.gd, skill_spring_jump_preview.gd, skill_spring_jump_damage_telegraph.gd, skill_spring_jump_impact.gd
+│   └── tools\ map_editor.gd, ai_observation.gd, skill_lab.gd
 ├── assets\match\wall_black.png (+ .import)
 └── addons\（暂空，保留 .gitkeep）
 ```
 
 `meta` 等未实现模块与 `scenes/run/` 尚未创建，按需再建；**设计文档不等于已实现模块**。
+
+新队伍与新角色的轻量填写模板见 [docs/team_design_template.md](docs/team_design_template.md)；按该模板整理的四队草案见 [docs/team_design_draft.md](docs/team_design_draft.md)。均不代表已确认设计或已授权实现。
 
 ## 3. 构建规范
 
@@ -135,8 +140,8 @@ E:\Godot\MegaStrike\
 | 模块 | 入口 | 文档 | 一句话职责 |
 | --- | --- | --- | --- |
 | core | `scenes/core/main.tscn` | [docs/core.md](docs/core.md) | 框架外壳与挂载点 |
-| flow | `scenes/flow/game_flow.tscn`（主场景） | [docs/flow.md](docs/flow.md) | 流程界面切换与比赛挂载 |
-| run（部分） | `scripts/run/run_state.gd` | [docs/run.md](docs/run.md) | Run 数据与养成（仅数据部分已实现） |
+| flow | `scenes/flow/game_flow.tscn`（主场景） | [docs/flow.md](docs/flow.md) | 流程界面切换、赛事对阵与比赛挂载 |
+| run（部分） | `scripts/run/run_state.gd` | [docs/run.md](docs/run.md) | Run 数据、赛事与养成（数据与赛事部分已实现） |
 | match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 单场比赛运行时、技能、AI 与地图地形 |
 
 ## 6. 设计态模块（未建，勿当现状）
@@ -173,4 +178,4 @@ E:\Godot\MegaStrike\
 - **无 Autoload/事件总线/存档**：目前没有；是否需要、何时加，要在实现前确认并登记。
 - **空目录**：`addons/` 仍为空并保留 `.gitkeep`；新增空目录同理。
 - **框架来源**：只参考 `E:\Godot\Dash` 与 `E:\Godot\Mist` 的工程结构与协作方式，没有继承它们的玩法、场景、脚本或数值。
-- **验证方式**：静态核对优先；headless 只做只读验证（`--import`、场景 smoke load、`--check-only`），执行前说明、设固定硬超时、超时即杀且不自动重试。同类验证合并执行：一次 `--import` + 一次场景 smoke 覆盖被引用的脚本；`--check-only` 只给新增或大改脚本，不重复跑。仍禁止自写 headless 测试脚本；headless 通过不等于视觉验收。弹窗运行项目或打开编辑器前先说明。
+- **验证方式**：静态核对优先；headless 只做只读验证（`--import`、场景 smoke load、`--check-only`），执行前说明、设固定硬超时、超时即杀且不自动重试。同类验证合并执行：一次 `--import` + 一次场景 smoke 覆盖被引用的脚本；`--check-only` 只给新增或大改脚本，不重复跑。仍禁止自写 headless 测试脚本；headless 通过只代表加载与脚本检查通过。不做窗口验证：除用户当轮明确要求外，不弹窗运行项目或打开编辑器做验证。

@@ -21,6 +21,15 @@ const SKILL_SLOT_COUNT: int = 2
 ## 角色特质分类，用于角色池筛选与分组。
 @export var tag: StringName = &""
 
+## 角色描述：展示给玩家的角色说明文本；允许为空，空字符串表示暂无描述。
+@export_multiline var description: String = ""
+
+@export_group("特质效果")
+## 特质减免冷却所针对的技能词条；与 tag 一起描述“某特质对某词条生效”，不绑定具体技能或角色 id。
+@export var trait_cooldown_tag: StringName = &""
+## 对带有 trait_cooldown_tag 词条的已装备技能，冷却缩减的比例（0..0.95）；0 表示没有此效果。
+@export_range(0.0, 0.95, 0.01) var trait_cooldown_reduction: float = 0.0
+
 ## AI 性格：四轴取值 0..1，仅影响 AI 决策偏好与稳定性，不改变角色数值、判定或玩家操作。
 ## 好斗：越倾向打伤害、打失衡、争抢与压制；表现欲：越倾向射门、范围爆发与使用技能；
 ## 团队意识：越倾向保护球门、解围、接应与让队友击球；冷静：数值越高决策温度越低、越稳定。
@@ -29,6 +38,8 @@ const SKILL_SLOT_COUNT: int = 2
 @export_range(0.0, 1.0, 0.01) var ai_showmanship: float = 0.5
 @export_range(0.0, 1.0, 0.01) var ai_teamwork: float = 0.5
 @export_range(0.0, 1.0, 0.01) var ai_composure: float = 0.5
+## 动态球权认领的主动性倍率；越低越不愿追球，默认 1 保持原有认领比较。
+@export_range(0.05, 1.0, 0.01) var ai_chase_priority: float = 1.0
 
 @export_group("基础属性")
 ## 移动速度，单位：像素/秒。

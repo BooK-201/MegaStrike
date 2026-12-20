@@ -48,6 +48,8 @@ func _choose_flying_kick_option(
 	if dash <= 0.0:
 		return {"reason_code": "no_range", "reason_text": "飞踢距离为零"}
 	var min_distance := maxf(self_state.attack_radius, 0.0)
+	# 命中区域是沿瞄准方向、长度为 dash 的矩形，半宽为施放者体型加 hit_radius_padding；
+	# 瞄准目标中心时，沿瞄准线可到达的目标中心距离为 dash 加目标体型半径（D-129）。
 	var ball_floor := maxf(AiController.SKILL_MIN_ADVANTAGE, maxf(ai.missile_min_ball_score, 0.0))
 	var best := {}
 	var best_value := -INF
@@ -55,7 +57,7 @@ func _choose_flying_kick_option(
 
 	var ball_offset := world.ball_position - self_state.position
 	var ball_distance := ball_offset.length()
-	if ball_distance > min_distance and ball_distance <= dash:
+	if ball_distance > min_distance and ball_distance <= dash + world.ball_radius:
 		if _can_fly_kick_line(world, self_state.position, world.ball_position):
 			var ball_direction := ball_offset / ball_distance
 			var route := ai._evaluate_ball_skill_route(world, world.ball_position, ball_direction)
@@ -80,7 +82,7 @@ func _choose_flying_kick_option(
 			continue
 		var offset := other.position - self_state.position
 		var distance := offset.length()
-		if distance <= min_distance or distance > dash:
+		if distance <= min_distance or distance > dash + other.body_radius:
 			continue
 		if not _can_fly_kick_line(world, self_state.position, other.position):
 			continue

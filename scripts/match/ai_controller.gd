@@ -50,7 +50,7 @@ var role: int = Role.FORWARD
 ## 该单位的初始重生点，用作回位/接应的基准位置。
 var home_position := Vector2.ZERO
 
-## 本帧是否被 TeamAI 选为主追球者。
+## 本帧是否被 TeamAI 选为球权认领者（主追球者，可能是门将）。
 var is_primary_chaser := false
 
 ## 本帧输出的行动意图。
@@ -88,6 +88,8 @@ var personality_aggression := 0.5
 var personality_showmanship := 0.5
 var personality_teamwork := 0.5
 var personality_composure := 0.5
+## 动态球权认领的主动性倍率；越低，队伍越倾向让其他队友去追球。
+var chase_priority := 1.0
 ## 当前帧决策温度（供观察调试）；温度越高，越可能在接近的方案中选择非最高收益者。
 var debug_decision_temperature := 0.0
 ## 短期意愿：上一技能目的与剩余的保持时间（秒）。
@@ -122,6 +124,12 @@ var support_cover_fraction := 0.35
 var support_rebound_depth_fraction := 0.18
 ## 副前锋选位的最短保持时间，单位：秒。
 var support_hold_time := 0.35
+## 同一队当前球权认领者的控制器；由 TeamAI 每帧注入，供其他成员判断临时接管。
+var team_primary_chaser: AiController
+## 副前锋站位受球位置牵引的最大平移距离，单位：像素。
+var support_ball_dead_zone := 64.0
+## 副前锋临时接管普通击球时，允许比主追球者离球更远的容差，单位：像素。
+var support_takeover_margin := 24.0
 ## 预测球速时按比例低估的幅度；0 表示完全准确。
 var prediction_error := 0.0
 ## 瞄准方向上的摆动误差，单位：弧度；0 表示无误差。
@@ -181,6 +189,7 @@ const MISSILE_AIM_ITERATIONS := 6
 ## 技能评估顺序是 AI 优先级的一部分；每帧最多写入一个技能意图。
 const MISSILE_EVALUATOR_SCRIPT := preload("res://scripts/match/ai/ai_missile_evaluator.gd")
 const ROCKET_CHARGE_EVALUATOR_SCRIPT := preload("res://scripts/match/ai/ai_rocket_charge_evaluator.gd")
+const SPRING_JUMP_EVALUATOR_SCRIPT := preload("res://scripts/match/ai/ai_spring_jump_evaluator.gd")
 const SKILL_EVALUATOR_SCRIPTS := [
 	MISSILE_EVALUATOR_SCRIPT,
 	preload("res://scripts/match/ai/ai_barrier_evaluator.gd"),
@@ -198,6 +207,18 @@ const SKILL_EVALUATOR_SCRIPTS := [
 	preload("res://scripts/match/ai/ai_overdrive_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_deploy_turret_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_shield_bash_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_ice_spike_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_ice_ring_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_wind_blade_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_heal_bomb_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_ignite_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_light_blade_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_slime_launch_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_balloon_evaluator.gd"),
+	SPRING_JUMP_EVALUATOR_SCRIPT,
+	preload("res://scripts/match/ai/ai_boomerang_ring_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_rolling_attack_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_tofu_fortress_evaluator.gd"),
 ]
 
 ## 球被踢出后的个人反应计时。
@@ -212,6 +233,7 @@ var _last_move_direction := Vector2.ZERO
 var _skill_evaluators: Array[AiSkillEvaluator] = []
 var _missile_evaluator: AiSkillEvaluator
 var _rocket_charge_evaluator: AiSkillEvaluator
+var _spring_jump_evaluator: AiSkillEvaluator
 ## 走位与普通击球策略各自持有自己的短期状态，控制器只负责输出意图。
 var _move_policy := AiMovePolicy.new()
 var _kick_policy := AiKickPolicy.new()
@@ -227,15 +249,19 @@ func _init() -> void:
 			_missile_evaluator = evaluator
 		elif script == ROCKET_CHARGE_EVALUATOR_SCRIPT:
 			_rocket_charge_evaluator = evaluator
+		elif script == SPRING_JUMP_EVALUATOR_SCRIPT:
+			_spring_jump_evaluator = evaluator
 
 ## 从角色模板快照注入 AI 性格；不修改角色数值、技能或输入。
 func configure_personality(
-	aggression: float, showmanship: float, teamwork: float, composure: float
+	aggression: float, showmanship: float, teamwork: float, composure: float,
+	claim_priority: float = 1.0
 ) -> void:
 	personality_aggression = clampf(aggression, 0.0, 1.0)
 	personality_showmanship = clampf(showmanship, 0.0, 1.0)
 	personality_teamwork = clampf(teamwork, 0.0, 1.0)
 	personality_composure = clampf(composure, 0.0, 1.0)
+	chase_priority = clampf(claim_priority, 0.05, 1.0)
 
 
 ## 供 AI 调试与观察场读取的性格/当前温度摘要；只读，不参与决策。
@@ -245,10 +271,31 @@ func get_personality_debug_text() -> String:
 		personality_teamwork, personality_composure, debug_decision_temperature]
 
 
+## 供观察场读取的短期决策状态；只读，不参与决策。
+func get_intent_hold_left() -> float:
+	return _intent_hold_left
+
+
+## 上一次选中技能的目的；只读，空字符串表示没有短期意愿。
+func get_intent_purpose() -> String:
+	return _last_action_purpose
+
+
+## 受伤后还手倾向的剩余时间；只读，不参与其他逻辑。
+func get_retaliation_time_left() -> float:
+	return _retaliation_time_left
+
+
+## 门将当前符合主动接球条件时的接球点；不满足返回 Vector2.INF。供 TeamAI 动态认领比较，不改变门将站位。
+func get_keeper_claim_target(world: WorldView, self_state: WorldView.UnitSnapshot) -> Vector2:
+	return _move_policy.keeper_claim_target(world, self_state)
+
+
 ## 重新开球/冻结时清空控制状态，单位由 Pitch 复位。
 func reset() -> void:
 	intent.reset()
 	is_primary_chaser = false
+	team_primary_chaser = null
 	debug_state = "待机"
 	debug_skill_state = "待机"
 	debug_skill_action = ""
@@ -296,27 +343,64 @@ func update(world: WorldView, delta: float) -> void:
 	_refresh_skill_debug(self_state)
 	target_position = self_state.position
 
+	# 按住蓄力由对应评估器逐帧接管（逐步转向、蓄满即松开）；不进入反应延迟与统一择优。
+	var hold_controlled := _update_charging_skills(world, self_state)
+
+	# 弹簧连跳空中：每帧按最新局面重新决定下一跳的落点，落地时运行时读取这份目标。
+	if unit.is_chained_jump_active():
+		_update_chained_jump_decision(world, self_state, step)
+		return
+
 	# 冲撞中优先判断能否撞到人：能撞到就继续冲撞，不主动停下打球。
 	# 火箭冲撞不影响近战技能释放：能撞到人时只额外评估近战词条技能，让它们与冲撞并行；
 	# 不能撞到人时仍可停止击球或尝试其他技能；减速期间继续评估蓄力释放与其他技能。
 	if self_state.rocket_charge_active:
 		var prioritize_hit := _rocket_charge_evaluator.update_active(world, self_state)
 		_last_move_direction = Vector2.ZERO
-		_try_use_skills(world, self_state, prioritize_hit)
+		if not hold_controlled:
+			_try_use_skills(world, self_state, prioritize_hit)
 		return
 
 	_update_reaction(world, delta)
 	if _reaction_left > 0.0:
 		intent.move_direction = _last_move_direction
-		debug_state = "反应中"
+		if not hold_controlled:
+			debug_state = "反应中"
 		if _missile_evaluator.has_skill(self_state):
 			_report_skill_decision(world, "飞弹", false, "", 0.0, 0.0, "reaction", "反应中")
 		return
 
 	_move_policy.update(world, self_state, delta)
-	_kick_policy.strike_if_possible(world, self_state, delta)
-	_try_use_skills(world, self_state)
+	_kick_policy.strike_if_possible(world, self_state, delta, _can_strike_ball(world, self_state))
+	if hold_controlled:
+		# 走位与普通击球策略仍可运行，但显示保留蓄力评估器的文本，且本帧不再统一择优技能。
+		debug_state = debug_skill_action
+	else:
+		_try_use_skills(world, self_state)
 	_last_move_direction = intent.move_direction
+
+
+## 弹簧连跳的逐跳决策：仍用通用走位策略给出当前移动目标，再据此重新选下一跳落点。
+## 空中不能移动或使用其他技能，因此只写入单位上的下一跳目标并结束本帧决策。
+func _update_chained_jump_decision(
+	world: WorldView, self_state: WorldView.UnitSnapshot, delta: float
+) -> void:
+	_move_policy.update(world, self_state, delta)
+	intent.move_direction = Vector2.ZERO
+	if _spring_jump_evaluator == null:
+		return
+	for slot in range(self_state.skills.size()):
+		var spring := self_state.skills[slot] as SpringJumpSkill
+		if spring == null:
+			continue
+		var offset: Vector2 = _spring_jump_evaluator.call(
+			"choose_chained_hop_offset", world, self_state, spring,
+			unit.get_chained_jump_hops_left())
+		unit.set_chained_jump_ai_offset(offset)
+		debug_state = "弹簧连跳中"
+		debug_skill_action = "%s·重新选落点" % spring.name
+		return
+
 
 ## 刷新技能栏位的调试描述：列出每个已装备栏位是否就绪，或当前不可用的原因。
 ## 只用于观测，不写入技能意图。
@@ -405,6 +489,38 @@ func _offer_skill(
 	})
 
 
+## 逐帧处理正在进行的按住蓄力：由对应评估器接管瞄准与松开。
+## 返回 true 表示本帧已有蓄力被接管，调用方本次不再评估其他技能候选。
+func _update_charging_skills(world: WorldView, self_state: WorldView.UnitSnapshot) -> bool:
+	for evaluator in _skill_evaluators:
+		if evaluator.handle_charge(world, self_state):
+			return true
+	return false
+
+
+## 蓄力评估器直接请求松开：方向传零向量，由运行时沿用蓄力期间逐步转到的当前实际瞄准方向。
+## 蓄满后的松开不再参与收益比较、性格权重或反应延迟，避免被其他候选长期压住而不松手。
+func _request_charge_release(
+	world: WorldView, slot: int, skill_name: String, target_label: String,
+	purpose: String, score: float, action_text: String
+) -> void:
+	intent.skill_slot = slot
+	intent.skill_direction = Vector2.ZERO
+	intent.skill_release = true
+	intent.strike = false
+	intent.strike_direction = Vector2.ZERO
+	intent.power_scale = 1.0
+	debug_skill_action = action_text
+	debug_state = action_text
+	_report_skill_decision(world, skill_name, true, target_label, score, 0.0, "", "", purpose)
+	if not _pending_skill_events.is_empty():
+		# 蓄满松开不走抽样：加权收益等于原始收益，温度记为 0，便于观察场与普通择优区分。
+		var event: Dictionary = _pending_skill_events[_pending_skill_events.size() - 1]
+		event["raw_score"] = score
+		event["weighted_score"] = score
+		event["temperature"] = 0.0
+
+
 ## 收集本帧所有可用技能的候选行动，再与普通击打/让队友击球一起按目的权重与温度抽样一项。
 ## 原始收益低于 floor 的候选仍不参与（目的不成立或收益不足）；性格只影响合格方案间的倾向与稳定性。
 ## melee_only 为真时只收集近战词条技能，供火箭冲撞能继续撞人时放行并行近战。
@@ -432,11 +548,12 @@ func _try_use_skills(
 				String(offer["target_label"]), int(offer["slot"])],
 		})
 
-	var strike_available := intent.strike and not self_state.rocket_charge_active
+	var has_active_charge := self_state.skill_charging.has(true)
+	var strike_available := intent.strike and not self_state.rocket_charge_active and not has_active_charge
 	if strike_available:
 		candidates.append({
 			"kind": "strike", "raw": STRIKE_BASELINE_ADVANTAGE, "key": "普通击打"})
-	elif _teammate_can_strike_ball(world):
+	elif not has_active_charge and _teammate_can_strike_ball(world):
 		var has_ball_offer := false
 		for candidate in candidates:
 			var ball_offer: Dictionary = _skill_offers[int(candidate["offer_index"])]
@@ -549,6 +666,25 @@ func _annotate_last_offer(option: Dictionary) -> void:
 			offer[key] = option[key]
 
 
+## 当前是否可以执行普通击球：球权认领者，或满足临时接管条件的副前锋；未认领的门将不出脚。
+## 临时接管包括认领者无法行动，或副前锋到球的距离不比认领者远出容差；球滚到脚边时正常接球。
+func _can_strike_ball(world: WorldView, self_state: WorldView.UnitSnapshot) -> bool:
+	if is_primary_chaser:
+		return true
+	if role == Role.GOALKEEPER:
+		return false
+	if team_primary_chaser == null:
+		return true
+	var primary_state := world.find_unit(team_primary_chaser.unit)
+	if primary_state == null:
+		return true
+	if primary_state.action_locked or primary_state.stunned:
+		return true
+	var self_distance := self_state.position.distance_to(world.ball_position)
+	var primary_distance := primary_state.position.distance_to(world.ball_position)
+	return self_distance <= primary_distance + support_takeover_margin
+
+
 ## 队友（含玩家）当前是否可击球；只用于把“让队友处理”作为击球类候选的竞争者。
 func _teammate_can_strike_ball(world: WorldView) -> bool:
 	for other in world.units:
@@ -579,6 +715,12 @@ func _personality_multiplier(purpose: String, skill_name: String) -> float:
 			mult += team_drive * 0.14 + calm * 0.04
 		"接应来球", "前插接应", "回位", "机动占位", "布置", "布置火力", "封锁球路":
 			mult += team_drive * 0.10 + calm * 0.03
+		"治疗支援":
+			mult += team_drive * 0.22 + calm * 0.04 - show * 0.05
+		"范围冰冻", "范围压制":
+			mult += team_drive * 0.09 + calm * 0.05 - aggression * 0.02
+		"穿刺压制", "灼伤压制":
+			mult += aggression * 0.10 + show * 0.04
 		"普通击打":
 			mult -= show * 0.08
 		"团队让球":

@@ -56,7 +56,7 @@ func _update_goalkeeper(world: WorldView, self_state: WorldView.UnitSnapshot) ->
 
 ## 门将选点：纵深由球到门线的距离决定；横向取球门到球连线在当前纵深的交点。
 ## 球已远离球门、纵深被限制在最大前压边界时，不按球速向门线回收，避免在边界来回抽动。
-## 能提前接到球时优先去接球，而不是先退到门线沿球路后退。
+## 成为本队球权认领者且能提前接到球时优先去接球，否则留在门线站位与封堵。
 func _choose_keeper_target(world: WorldView, self_state: WorldView.UnitSnapshot, goal_x: float) -> Vector2:
 	var attack_sign := ai._attack_sign()
 	var goal := ai._own_goal_position(world)
@@ -75,7 +75,9 @@ func _choose_keeper_target(world: WorldView, self_state: WorldView.UnitSnapshot,
 	var ball_behind := (self_state.position.x - world.ball_position.x) * attack_sign > 0.0
 	_keeper_debug = "出击" if depth > home_depth + 1.0 else "守位"
 
-	var challenge_target := _keeper_challenge_target(world, self_state, goal_x)
+	var challenge_target := Vector2.INF
+	if ai.is_primary_chaser:
+		challenge_target = _keeper_challenge_target(world, self_state, goal_x)
 	if challenge_target != Vector2.INF:
 		_keeper_debug = "接球"
 		return world.clamp_to_field(challenge_target, ai.EDGE_MARGIN)
@@ -118,6 +120,15 @@ func _keeper_challenge_target(world: WorldView, self_state: WorldView.UnitSnapsh
 		if time_to_goal >= 0.0 and reach_time > time_to_goal:
 			return Vector2.INF
 	return intercept
+
+
+## 门将当前符合主动接球条件时返回接球点，否则返回 Vector2.INF；不要求已经是认领者，供 TeamAI 比较。
+func keeper_claim_target(world: WorldView, self_state: WorldView.UnitSnapshot) -> Vector2:
+	if ai.role != Role.GOALKEEPER:
+		return Vector2.INF
+	var attack_sign := ai._attack_sign()
+	var goal_x := _own_goal_line_x(world, attack_sign)
+	return _keeper_challenge_target(world, self_state, goal_x)
 
 
 ## 本方球门线所在的 x：我方进攻向右时是场地左边界，敌方进攻向左时是场地右边界。
@@ -204,6 +215,7 @@ func _update_support(world: WorldView, self_state: WorldView.UnitSnapshot, delta
 		_support_hold_left = maxf(ai.support_hold_time, 0.0)
 
 	ai.debug_state = _support_mode_label(_support_mode)
+	# 球到脚边时按击球者门槛正常接球；站位目标不再被球或主追球者推开，避免“球过来人躲开”。
 	_set_move_target(world, self_state, _support_target, 0.8)
 
 
@@ -234,21 +246,24 @@ func _support_mode_for(world: WorldView) -> int:
 	return SupportMode.RUN
 
 
-## 前插：在球前方生成两档深度、三个横向通道的候选点，按空当与线路评分选择。
+## 前插：以场地中线与出生点边路为基准，球只在死区内平移；两档深度、出生点附近三个横向位置按空当与线路评分。
 func _choose_support_run_target(world: WorldView, self_state: WorldView.UnitSnapshot) -> Vector2:
 	var field := world.field_bounds
 	var center := field.position + field.size * 0.5
 	var half_height := maxf(field.size.y * 0.5, 1.0)
 	var attack_sign := ai._attack_sign()
 	var depth := maxf(ai.support_advance, field.size.x * clampf(ai.support_depth_fraction, 0.0, 1.0))
-	var lane := half_height * clampf(ai.support_width_fraction, 0.0, 1.0)
+	var lane := half_height * clampf(ai.support_width_fraction, 0.0, 1.0) * 0.35
+	var home_y := _support_lane_y(world)
+	var anchor := Vector2(center.x + attack_sign * depth, home_y)
+	var shift := _support_ball_shift(world, anchor)
 
-	var best := world.ball_position
+	var best := world.clamp_to_field(anchor + shift, ai.EDGE_MARGIN)
 	var best_score := -INF
 	for depth_scale: float in [0.75, 1.0]:
-		var x: float = world.ball_position.x + attack_sign * depth * depth_scale
+		var x := center.x + attack_sign * depth * depth_scale + shift.x
 		for y_offset: float in [-lane, 0.0, lane]:
-			var candidate := world.clamp_to_field(Vector2(x, center.y + y_offset), ai.EDGE_MARGIN)
+			var candidate := world.clamp_to_field(Vector2(x, home_y + shift.y + y_offset), ai.EDGE_MARGIN)
 			var score := _score_support_run_target(world, self_state, candidate)
 			if score > best_score:
 				best_score = score
@@ -278,25 +293,39 @@ func _score_support_run_target(world: WorldView, self_state: WorldView.UnitSnaps
 	return progress * 0.7 + depth * 0.5 + spacing * 0.4 + openness * 0.5 + lane * 0.4 + safety * 0.2 + home_side_bonus
 
 
-## 抢二点/抢点：站到对方球门前的空当区域，纵向跟随球的位置。
+## 抢二点/抢点：站到对方球门前，横向与纵向以出生点边路为基准，并受球位死区平移。
 func _support_rebound_target(world: WorldView) -> Vector2:
 	var field := world.field_bounds
-	var center := field.position + field.size * 0.5
 	var field_width := maxf(field.size.x, 1.0)
 	var attack_goal := ai._attack_goal_position(world)
-	var target_x := attack_goal.x - ai._attack_sign() * field_width * clampf(ai.support_rebound_depth_fraction, 0.0, 1.0)
-	var target_y := lerpf(center.y, world.ball_position.y, 0.5)
-	return world.clamp_to_field(Vector2(target_x, target_y), ai.EDGE_MARGIN)
+	var anchor := Vector2(
+		attack_goal.x - ai._attack_sign() * field_width * clampf(ai.support_rebound_depth_fraction, 0.0, 1.0),
+		_support_lane_y(world))
+	return world.clamp_to_field(anchor + _support_ball_shift(world, anchor), ai.EDGE_MARGIN)
 
 
-## 回收：退到球与本方球门之间，并向中路靠拢保护。
+## 回收：退到本方半场与球门之间，横向留在出生点边路，并受球位死区平移。
 func _support_cover_target(world: WorldView) -> Vector2:
 	var field := world.field_bounds
 	var center := field.position + field.size * 0.5
 	var own_goal := ai._own_goal_position(world)
-	var target := world.ball_position.lerp(own_goal, clampf(ai.support_cover_fraction, 0.0, 1.0))
-	target.y = lerpf(target.y, center.y, 0.5)
-	return world.clamp_to_field(target, ai.EDGE_MARGIN)
+	var anchor := Vector2(
+		lerpf(center.x, own_goal.x, clampf(ai.support_cover_fraction, 0.0, 1.0)),
+		_support_lane_y(world))
+	return world.clamp_to_field(anchor + _support_ball_shift(world, anchor), ai.EDGE_MARGIN)
+
+
+## 副前锋的出生点边路 y；作为横向站位基准，不再跟随球左右漂移。
+func _support_lane_y(world: WorldView) -> float:
+	var field := world.field_bounds
+	return clampf(ai.home_position.y, field.position.y + ai.EDGE_MARGIN, field.end.y - ai.EDGE_MARGIN)
+
+
+## 球相对站位锚点的平移量，限制在死区内；避免副前锋随球整体收缩。
+func _support_ball_shift(world: WorldView, anchor: Vector2) -> Vector2:
+	var dead_zone := maxf(ai.support_ball_dead_zone, 0.0)
+	var delta := world.ball_position - anchor
+	return Vector2(clampf(delta.x, -dead_zone, dead_zone), clampf(delta.y, -dead_zone, dead_zone))
 
 
 ## 某一队距离球最近的单位与球的距离；用于判断球权倾向。

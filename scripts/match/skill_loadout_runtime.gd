@@ -86,6 +86,12 @@ func tick_cooldowns(delta: float) -> void:
 		_cooldown_left[index] = maxf(_cooldown_left[index] - delta, 0.0)
 
 
+## 比赛调试作弊用：把全部技能栏位的剩余冷却清零；不取消生效中的效果或热量。
+func clear_cooldowns() -> void:
+	for index in range(_cooldown_left.size()):
+		_cooldown_left[index] = 0.0
+
+
 func get_heat(slot: int) -> float:
 	if slot < 0 or slot >= _heat.size():
 		return 0.0

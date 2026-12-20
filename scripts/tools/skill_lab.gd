@@ -1,0 +1,2651 @@
+extends Node
+
+## 作者用角色 + 技能双重设计试验场：单人控制一名球员，在无 AI、无计分、无开球流程的干净场地上调试角色与技能。
+## 复用同一个 Pitch / Unit / Skill 规则与正式数值；只替换输入来源、站位、时间控制与显示。
+## 可修改或新建角色、预设队伍，修改当前技能的数值、词条与简介；分别保存到角色表、队伍表与技能表。
+## 不参与 flow / run；只有点击对应保存按钮才会写回正式数据。
+
+const PITCH_SCENE: PackedScene = preload("res://scenes/match/pitch.tscn")
+const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
+const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
+const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
+const TEAM_TABLE: TeamTable = preload("res://scenes/match/team_table.tres")
+
+## 试验场固定使用无内部障碍的标准球场。
+const LAB_MAP_ID: StringName = &"standard"
+
+## 可切换的时间倍率循环顺序。
+const SPEED_OPTIONS: Array[float] = [1.0, 0.5, 0.25, 2.0]
+## 试验场界面所在 CanvasLayer 层级（高于球场自带 UI）。
+const UI_LAYER := 20
+## 右侧信息面板宽度；球场画面只占用其余区域。
+const SIDEBAR_WIDTH := 336.0
+## 事件记录最多保留的条数。
+const EVENT_LIMIT := 80
+## 回血事件的最小单次增幅；过滤逐帧缓慢恢复产生的细碎变化。
+const HEAL_LOG_THRESHOLD := 0.5
+## 拖动靶子或球时离场地内部边缘的最小留白。
+const DRAG_FIELD_MARGIN := 3.0
+## 点击选取拖动目标的额外容差。
+const DRAG_PICK_PADDING := 10.0
+## 未启用靶子时的占位提示。
+const MISSING_TEXT := "未放置"
+## 技能表路径；数值页唯一“保存到技能表”按钮会直接写回这里。
+const SKILL_TABLE_PATH := "res://scenes/match/skill_table.tres"
+## 角色表路径；“保存到角色表”按钮会直接写回这里。
+const CHARACTER_TABLE_PATH := "res://scenes/match/character_table.tres"
+## 队伍表与队伍资源目录；“保存到队伍表”会写回队伍表，并写回本次修改过的队伍文件。
+const TEAM_TABLE_PATH := "res://scenes/match/team_table.tres"
+const TEAMS_DIR := "res://scenes/match/teams"
+## 预设队伍的槽位数：门将位、前锋 1、前锋 2。
+const TEAM_SLOT_COUNT := 3
+const TEAM_SLOT_LABELS: Array[String] = ["门将位", "前锋 1", "前锋 2"]
+## 修改/信息面板的标签页下标：角色、队伍、数值、词条、简介、状态/记录。
+const TAB_CHARACTER := 0
+const TAB_TEAM := 1
+const TAB_TUNING := 2
+const TAB_TAGS := 3
+const TAB_DESCRIPTION := 4
+const TAB_INFO := 5
+## 角色设计页的可编辑数值字段：属性名、显示标签、分组、范围与步长。
+const CHARACTER_NUMBER_FIELDS := [
+	{"property": "ai_aggression", "label": "好斗", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
+	{"property": "ai_showmanship", "label": "表现欲", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
+	{"property": "ai_teamwork", "label": "团队意识", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
+	{"property": "ai_composure", "label": "冷静", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
+	{"property": "ai_chase_priority", "label": "追球主动性", "group": "AI 性格", "min": 0.05, "max": 1.0, "step": 0.01},
+	{"property": "trait_cooldown_reduction", "label": "特质冷却缩减", "group": "特质效果", "min": 0.0, "max": 0.95, "step": 0.01},
+	{"property": "move_speed", "label": "移动速度", "group": "基础属性", "min": 0.0, "max": 1000.0, "step": 0.01},
+	{"property": "attack_power", "label": "攻击力", "group": "基础属性", "min": 0.0, "max": 1000.0, "step": 0.01},
+	{"property": "body_scale", "label": "体型倍率", "group": "基础属性", "min": 0.05, "max": 5.0, "step": 0.01},
+	{"property": "strike_cooldown", "label": "击打冷却", "group": "基础属性", "min": 0.0, "max": 10.0, "step": 0.01},
+]
+
+## 球场所在的世界节点；子节点按暂停状态一起停止。
+var _world: Node2D
+## 界面根控件。
+var _ui_root: Control
+## 根窗口与进入场景前的内容缩放设置；离开场景时还原。
+var _window: Window
+var _saved_content_scale_mode := Window.CONTENT_SCALE_MODE_DISABLED
+var _saved_content_scale_aspect := Window.CONTENT_SCALE_ASPECT_KEEP
+var _saved_content_scale_size := Vector2i.ZERO
+var _saved_content_scale_factor := 1.0
+## 当前试验用球场；重建时会替换。
+var _pitch: Pitch
+
+## 角色模板、技能选项（第 0 项为空栏位）与当前角色。
+var _characters: Array[CharacterTemplate] = []
+var _skill_options: Array[Skill] = []
+## 全部预设队伍与队伍页当前选择。
+var _teams: Array[TeamPreset] = []
+var _current_team_index := 0
+var _caster_id: StringName = &""
+var _caster_index := 0
+## 当前两个技能栏位选中的技能；null 表示空栏位。
+var _selected_skills: Array[Skill] = [null, null]
+## 是否生成敌方 / 队友靶子。
+var _enemy_enabled := true
+var _teammate_enabled := true
+## 当前时间倍率在 SPEED_OPTIONS 中的下标。
+var _speed_index := 0
+## 可调数值：全部技能与可编辑属性定义。
+var _tune_skills: Array[Skill] = []
+var _prop_defs := {}
+## 数值页当前调整的技能栏位（0 = 右键，1 = Shift）；只编辑该栏位实际装备的技能。
+var _tune_slot := 0
+## 是否有尚未写回技能表的数值修改。
+var _tuning_dirty := false
+## 是否有尚未写回角色表的角色修改（属性、描述、名称、特质或默认技能）。
+var _character_dirty := false
+## 是否有尚未写回队伍表的队伍修改；_dirty_teams 记录具体需要写回文件的队伍。
+var _team_dirty := false
+var _dirty_teams: Array[TeamPreset] = []
+## 角色 id 改名后，角色表与引用它的队伍文件必须一起写回；在成功写回前保持为 true。
+var _character_id_changed := false
+## 数值页最近一次操作提示（已应用、保存结果）。
+var _tune_notice := ""
+## 无限冷却开关：开启时每帧清零施放者两个技能栏位的剩余冷却。
+var _infinite_cooldown := false
+## 是否正在执行一次单步推进。
+var _stepping := false
+## 是否处于布置模式（暂停并允许左键拖动靶子或球）。
+var _layout_mode := false
+## 当前正在拖动的靶子或球。
+var _drag_target: Node2D
+
+## 试验场累计运行时间（游戏时间），只用于事件记录时间戳。
+var _lab_clock := 0.0
+## 重置 / 重建期间抑制由重置本身产生的生命与状态事件。
+var _resetting := false
+## 正在程序化同步下拉与按钮状态；此时忽略信号。
+var _syncing_ui := false
+
+## 每个技能栏位上帧的状态快照：冷却、生效、蓄力与“本次使用是否已记一条”。
+var _slot_prev: Array[Dictionary] = [{}, {}]
+var _cast_in_progress: Array[bool] = [false, false]
+## 每个单位上帧的状态与生命值快照。
+var _unit_prev := {}
+var _health_prev := {}
+## 事件记录文本与是否需要滚到底部。
+var _event_lines := PackedStringArray()
+var _log_dirty := false
+
+var _lower_tabs: TabContainer
+## 修改/信息面板顶部的“调整栏位”行；只在技能编辑页显示。
+var _edit_header: HBoxContainer
+var _pause_button: Button
+var _step_button: Button
+var _speed_button: Button
+var _reset_button: Button
+var _clear_cooldown_button: Button
+var _layout_button: Button
+var _infinite_cd_button: CheckBox
+var _caster_option: OptionButton
+var _skill_selectors: Array[OptionButton] = []
+var _enemy_check: CheckBox
+var _teammate_check: CheckBox
+var _status_label: Label
+var _log_scroll: ScrollContainer
+var _log_label: Label
+var _tune_slot_option: OptionButton
+var _tune_current_label: Label
+var _tune_fields_box: VBoxContainer
+var _tune_status_label: Label
+## 技能词条编辑区：当前技能的词条行与标题；每行一个可改文本框和删除按钮。
+var _tag_rows_box: VBoxContainer
+var _tag_inputs: Array[LineEdit] = []
+## 技能简介输入框：多行文本，即时写入当前技能的 description。
+var _description_input: TextEdit
+## 角色设计页：当前施放者对应的角色模板输入框、数值控件与摘要。
+var _character_summary_label: Label
+var _character_name_input: LineEdit
+var _character_id_input: LineEdit
+var _character_tag_input: LineEdit
+var _character_trait_cd_tag_input: LineEdit
+var _character_description_input: TextEdit
+var _character_fields_box: VBoxContainer
+var _character_spins := {}
+## 队伍页：队伍选择、名称、三个槽位的角色下拉与成员摘要。
+var _team_option: OptionButton
+var _team_summary_label: Label
+var _team_name_input: LineEdit
+var _team_id_input: LineEdit
+var _team_slot_options: Array[OptionButton] = []
+var _team_members_label: Label
+## 新建角色/队伍的小表单：名称与 ID 两栏，校验通过后才创建。
+var _new_item_dialog: ConfirmationDialog
+var _new_item_kind := ""
+var _new_item_name_input: LineEdit
+var _new_item_id_input: LineEdit
+var _new_item_hint_label: Label
+var _new_item_id_manual := false
+var _syncing_new_item_dialog := false
+
+
+func _ready() -> void:
+	# 试验场界面在暂停时仍需响应；Pitch 子树单独设为可暂停，避免一起被固定。
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().paused = false
+	_apply_content_scale()
+	_load_tables()
+	_init_selection()
+	_world = Node2D.new()
+	_world.name = "World"
+	_world.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(_world)
+	_build_ui()
+	var viewport := get_viewport()
+	if viewport != null:
+		viewport.size_changed.connect(_on_viewport_size_changed)
+	_create_pitch()
+
+
+## 让试验场界面与球场随窗口一起缩放；只改本场景打开期间的窗口设置，离开时还原。
+func _apply_content_scale() -> void:
+	_window = get_window()
+	if _window == null:
+		return
+	_saved_content_scale_mode = _window.content_scale_mode
+	_saved_content_scale_aspect = _window.content_scale_aspect
+	_saved_content_scale_size = _window.content_scale_size
+	_saved_content_scale_factor = _window.content_scale_factor
+	_window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	_window.content_scale_size = Vector2i(
+		int(ProjectSettings.get_setting("display/window/size/viewport_width")),
+		int(ProjectSettings.get_setting("display/window/size/viewport_height")))
+	_window.content_scale_factor = 1.0
+
+
+## 还原进入试验场前的窗口内容缩放设置。
+func _restore_content_scale() -> void:
+	if _window == null or not is_instance_valid(_window):
+		return
+	_window.content_scale_mode = _saved_content_scale_mode
+	_window.content_scale_aspect = _saved_content_scale_aspect
+	_window.content_scale_size = _saved_content_scale_size
+	_window.content_scale_factor = _saved_content_scale_factor
+
+
+## 离开场景树时解除暂停并还原窗口缩放设置，避免影响随后运行的场景。
+func _exit_tree() -> void:
+	var tree := get_tree()
+	if tree != null:
+		tree.paused = false
+	var viewport := get_viewport()
+	if viewport != null and viewport.size_changed.is_connected(_on_viewport_size_changed):
+		viewport.size_changed.disconnect(_on_viewport_size_changed)
+	_restore_content_scale()
+	Engine.time_scale = 1.0
+
+
+func _process(delta: float) -> void:
+	if _pitch == null or not is_instance_valid(_pitch):
+		return
+	if not get_tree().paused:
+		_lab_clock += delta
+	if not _resetting:
+		_observe_skill_transitions()
+		_apply_infinite_cooldown()
+		_observe_unit_changes()
+	_refresh_status()
+	if _log_dirty and _log_scroll != null:
+		_log_dirty = false
+		_log_scroll.scroll_vertical = int(_log_scroll.get_v_scroll_bar().max_value)
+
+
+func _load_tables() -> void:
+	_characters.clear()
+	for character in CHARACTER_TABLE.characters:
+		if character != null:
+			_characters.append(character)
+	_teams.clear()
+	for team in TEAM_TABLE.teams:
+		if team != null:
+			_teams.append(team)
+	_skill_options.clear()
+	_skill_options.append(null)
+	for skill in SKILL_TABLE.skills:
+		if skill != null:
+			_skill_options.append(skill)
+	_tune_skills.clear()
+	for skill in _skill_options:
+		if skill != null:
+			_tune_skills.append(skill)
+	_prop_defs.clear()
+	for skill in _tune_skills:
+		_prop_defs[String(skill.id)] = _editable_properties(skill)
+
+
+func _init_selection() -> void:
+	_caster_index = 0
+	if not _characters.is_empty():
+		_caster_id = _characters[_caster_index].id
+	_load_character_skills()
+	_tune_slot = 0
+
+
+## 取当前施放者角色的默认技能作为初始两个栏位；用户仍可在下拉里换成任意技能。
+func _load_character_skills() -> void:
+	for slot in range(2):
+		_selected_skills[slot] = null
+	var template := _find_character(_caster_id)
+	if template == null:
+		return
+	for slot in range(mini(template.skill_ids.size(), 2)):
+		_selected_skills[slot] = SKILL_TABLE.get_by_id(template.skill_ids[slot])
+
+
+func _find_character(character_id: StringName) -> CharacterTemplate:
+	for character in _characters:
+		if character != null and character.id == character_id:
+			return character
+	return null
+
+
+func _build_ui() -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "SkillLabUI"
+	layer.layer = UI_LAYER
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(layer)
+
+	var root := Control.new()
+	root.name = "Root"
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ui_root = root
+
+	# 右侧分两块独立面板：上方控制面板，下方修改/信息面板，中间留空。
+	var column := VBoxContainer.new()
+	column.name = "SideColumn"
+	column.anchor_left = 1.0
+	column.anchor_right = 1.0
+	column.anchor_bottom = 1.0
+	column.offset_left = -SIDEBAR_WIDTH + 4.0
+	column.offset_right = -4.0
+	column.offset_top = 4.0
+	column.offset_bottom = -4.0
+	# 万一内容最小宽度超过侧栏宽度，也向左扩展，保证右边缘始终留在画面内。
+	column.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	column.add_theme_constant_override("separation", 8)
+	root.add_child(column)
+	_build_control_panel(column)
+	_build_edit_panel(column)
+	_refresh_controls()
+	_refresh_tune_fields()
+	_refresh_character_fields()
+	_refresh_team_fields()
+	_on_lower_tab_changed(_lower_tabs.current_tab)
+
+
+## 创建右侧独立面板并返回其内容容器；控制面板不纵向扩展，修改/信息面板占满剩余高度。
+func _make_side_panel(parent: Control, panel_name: String, expand_vertical: bool) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.name = panel_name
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL if expand_vertical else Control.SIZE_SHRINK_BEGIN
+	parent.add_child(panel)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 8)
+	margin.add_theme_constant_override("margin_right", 8)
+	margin.add_theme_constant_override("margin_top", 6)
+	margin.add_theme_constant_override("margin_bottom", 6)
+	panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 4)
+	margin.add_child(box)
+	return box
+
+
+## 控制面板：只放播放/场地控制、靶子开关、施放者与两个技能栏位选择。
+func _build_control_panel(column: VBoxContainer) -> void:
+	var box := _make_side_panel(column, "ControlPanel", false)
+	var controls := GridContainer.new()
+	controls.columns = 3
+	controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(controls)
+	_pause_button = _make_button("暂停", _on_pause_pressed)
+	controls.add_child(_pause_button)
+	_step_button = _make_button("单步", _on_step_pressed)
+	controls.add_child(_step_button)
+	_speed_button = _make_button("速度 1x", _on_speed_pressed)
+	controls.add_child(_speed_button)
+	_reset_button = _make_button("重置（R）", _on_reset_pressed)
+	controls.add_child(_reset_button)
+	_clear_cooldown_button = _make_button("清空冷却", _on_clear_cooldown_pressed)
+	controls.add_child(_clear_cooldown_button)
+	_layout_button = Button.new()
+	_layout_button.text = "布置靶子"
+	_layout_button.focus_mode = Control.FOCUS_NONE
+	_layout_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_layout_button.add_theme_font_size_override("font_size", 11)
+	_layout_button.toggle_mode = true
+	_layout_button.toggled.connect(_on_layout_toggled)
+	controls.add_child(_layout_button)
+
+	var quick_row := HBoxContainer.new()
+	box.add_child(quick_row)
+	_infinite_cd_button = _make_checkbox("无限冷却", false, _on_infinite_cd_toggled)
+	quick_row.add_child(_infinite_cd_button)
+	_enemy_check = _make_checkbox("敌方靶子", _enemy_enabled, _on_enemy_toggled)
+	quick_row.add_child(_enemy_check)
+	_teammate_check = _make_checkbox("队友靶子", _teammate_enabled, _on_teammate_toggled)
+	quick_row.add_child(_teammate_check)
+
+	# 施放者选择：换角色后用该角色的默认技能重建场地。
+	var caster_row := HBoxContainer.new()
+	box.add_child(caster_row)
+	caster_row.add_child(_make_row_label("施放者"))
+	_caster_option = OptionButton.new()
+	_caster_option.focus_mode = Control.FOCUS_NONE
+	_caster_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_caster_option.add_theme_font_size_override("font_size", 11)
+	_fit_option_width(_caster_option)
+	for character in _characters:
+		_caster_option.add_item(_character_option_name(character))
+	if not _characters.is_empty():
+		_caster_option.select(_caster_index)
+	_caster_option.item_selected.connect(_on_caster_selected)
+	caster_row.add_child(_caster_option)
+
+	# 两个技能栏位：任意技能可选，第 0 项为空栏位。
+	_skill_selectors.clear()
+	for slot in range(2):
+		var row := HBoxContainer.new()
+		box.add_child(row)
+		row.add_child(_make_row_label("右键技能" if slot == 0 else "Shift 技能"))
+		var option := OptionButton.new()
+		option.focus_mode = Control.FOCUS_NONE
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		option.add_theme_font_size_override("font_size", 11)
+		_fit_option_width(option)
+		for skill in _skill_options:
+			option.add_item("（空）" if skill == null else _skill_display_name(skill))
+		option.select(_skill_option_index(_selected_skills[slot]))
+		option.item_selected.connect(_on_skill_selected.bind(slot))
+		row.add_child(option)
+		var tune_button := Button.new()
+		tune_button.text = "调数值"
+		tune_button.focus_mode = Control.FOCUS_NONE
+		tune_button.add_theme_font_size_override("font_size", 10)
+		tune_button.custom_minimum_size = Vector2(50.0, 0.0)
+		tune_button.pressed.connect(_on_tune_slot_pressed.bind(slot))
+		row.add_child(tune_button)
+		_skill_selectors.append(option)
+
+
+## 修改/信息面板：上方是“角色 / 队伍 / 数值 / 词条 / 简介 / 状态·记录”标签页；技能页另有调整栏位行。
+## 下方是三张表的共用状态反馈，以及分别写入角色表、队伍表与技能表的保存按钮。
+func _build_edit_panel(column: VBoxContainer) -> void:
+	var box := _make_side_panel(column, "EditPanel", true)
+	_edit_header = HBoxContainer.new()
+	box.add_child(_edit_header)
+	_edit_header.add_child(_make_row_label("调整栏位"))
+	_tune_slot_option = OptionButton.new()
+	_tune_slot_option.focus_mode = Control.FOCUS_NONE
+	_tune_slot_option.add_theme_font_size_override("font_size", 11)
+	_fit_option_width(_tune_slot_option)
+	_tune_slot_option.add_item("右键技能")
+	_tune_slot_option.add_item("Shift 技能")
+	_tune_slot_option.select(_tune_slot)
+	_tune_slot_option.item_selected.connect(_on_tune_slot_option_selected)
+	_edit_header.add_child(_tune_slot_option)
+	_tune_current_label = Label.new()
+	_tune_current_label.add_theme_font_size_override("font_size", 11)
+	_tune_current_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tune_current_label.clip_text = true
+	_tune_current_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_edit_header.add_child(_tune_current_label)
+
+	_lower_tabs = TabContainer.new()
+	_lower_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lower_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(_lower_tabs)
+
+	var character_tab := VBoxContainer.new()
+	character_tab.name = "CharacterTab"
+	character_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	character_tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	character_tab.add_theme_constant_override("separation", 4)
+	_lower_tabs.add_child(character_tab)
+	_build_character_ui(character_tab)
+
+	var team_tab := VBoxContainer.new()
+	team_tab.name = "TeamTab"
+	team_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	team_tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	team_tab.add_theme_constant_override("separation", 4)
+	_lower_tabs.add_child(team_tab)
+	_build_team_ui(team_tab)
+
+	var tuning_tab := VBoxContainer.new()
+	tuning_tab.name = "TuningTab"
+	tuning_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tuning_tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tuning_tab.add_theme_constant_override("separation", 4)
+	_lower_tabs.add_child(tuning_tab)
+	_build_tuning_ui(tuning_tab)
+
+	var tags_tab := VBoxContainer.new()
+	tags_tab.name = "TagsTab"
+	tags_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tags_tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tags_tab.add_theme_constant_override("separation", 4)
+	_lower_tabs.add_child(tags_tab)
+	_build_tag_ui(tags_tab)
+
+	var description_tab := VBoxContainer.new()
+	description_tab.name = "DescriptionTab"
+	description_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	description_tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	description_tab.add_theme_constant_override("separation", 4)
+	_lower_tabs.add_child(description_tab)
+	_build_description_ui(description_tab)
+
+	var info_tab := VBoxContainer.new()
+	info_tab.name = "InfoTab"
+	info_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	info_tab.add_theme_constant_override("separation", 4)
+	_lower_tabs.add_child(info_tab)
+	_lower_tabs.set_tab_title(TAB_CHARACTER, "角色")
+	_lower_tabs.set_tab_title(TAB_TEAM, "队伍")
+	_lower_tabs.set_tab_title(TAB_TUNING, "数值")
+	_lower_tabs.set_tab_title(TAB_TAGS, "词条")
+	_lower_tabs.set_tab_title(TAB_DESCRIPTION, "简介")
+	_lower_tabs.set_tab_title(TAB_INFO, "状态/记录")
+	_lower_tabs.tab_changed.connect(_on_lower_tab_changed)
+
+	_status_label = Label.new()
+	_status_label.add_theme_font_size_override("font_size", 10)
+	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info_tab.add_child(_status_label)
+
+	var log_title := Label.new()
+	log_title.text = "事件记录"
+	log_title.add_theme_font_size_override("font_size", 11)
+	info_tab.add_child(log_title)
+
+	_log_scroll = ScrollContainer.new()
+	_log_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_log_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_log_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_tab.add_child(_log_scroll)
+
+	_log_label = Label.new()
+	_log_label.add_theme_font_size_override("font_size", 10)
+	_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_log_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_log_scroll.add_child(_log_label)
+
+	_tune_status_label = Label.new()
+	_tune_status_label.add_theme_font_size_override("font_size", 10)
+	_tune_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_tune_status_label)
+	var save_row := HBoxContainer.new()
+	box.add_child(save_row)
+	save_row.add_child(_make_button("保存到角色表", _on_save_character_table_pressed))
+	save_row.add_child(_make_button("保存到队伍表", _on_save_team_table_pressed))
+	save_row.add_child(_make_button("保存到技能表", _on_save_table_pressed))
+
+
+## 角色页：编辑当前施放者对应角色模板的名称、特质、描述、AI 性格与基础属性。
+func _build_character_ui(parent: VBoxContainer) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(scroll)
+	_character_fields_box = VBoxContainer.new()
+	_character_fields_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_character_fields_box.add_theme_constant_override("separation", 3)
+	scroll.add_child(_character_fields_box)
+
+	_character_summary_label = Label.new()
+	_character_summary_label.add_theme_font_size_override("font_size", 10)
+	_character_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_character_summary_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var character_header := HBoxContainer.new()
+	_character_fields_box.add_child(character_header)
+	character_header.add_child(_character_summary_label)
+	var add_character_button := _make_button("新建角色", _on_add_character_pressed)
+	add_character_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	add_character_button.add_theme_font_size_override("font_size", 10)
+	character_header.add_child(add_character_button)
+
+	_character_id_input = _make_id_line_edit(
+		"输入角色 ID（字母、数字、下划线）", _on_character_id_submitted, _on_character_id_focus_exited)
+	_character_fields_box.add_child(_make_labeled_row("ID", _character_id_input))
+	_character_name_input = _make_character_line_edit("输入角色名", _on_character_name_changed)
+	_character_fields_box.add_child(_make_labeled_row("名称", _character_name_input))
+	_character_tag_input = _make_character_line_edit("输入特质分类", _on_character_tag_changed)
+	_character_fields_box.add_child(_make_labeled_row("特质", _character_tag_input))
+	_character_trait_cd_tag_input = _make_character_line_edit(
+		"输入享受特质冷却缩减的技能词条", _on_character_trait_cd_tag_changed)
+	_character_fields_box.add_child(_make_labeled_row("减免词条", _character_trait_cd_tag_input))
+
+	var description_label := Label.new()
+	description_label.text = "描述"
+	description_label.add_theme_font_size_override("font_size", 11)
+	_character_fields_box.add_child(description_label)
+	_character_description_input = TextEdit.new()
+	_character_description_input.placeholder_text = "输入角色描述"
+	_character_description_input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_character_description_input.custom_minimum_size = Vector2(0.0, 96.0)
+	_character_description_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_character_description_input.add_theme_font_size_override("font_size", 10)
+	_character_description_input.text_changed.connect(_on_character_description_changed)
+	_character_description_input.focus_entered.connect(_on_text_input_focus_entered)
+	_character_description_input.focus_exited.connect(_on_text_input_focus_exited)
+	_character_fields_box.add_child(_character_description_input)
+
+	var shown_groups := {}
+	for info in CHARACTER_NUMBER_FIELDS:
+		var group_title := String(info["group"])
+		if not shown_groups.has(group_title):
+			shown_groups[group_title] = true
+			var group_label := Label.new()
+			group_label.text = group_title
+			group_label.add_theme_font_size_override("font_size", 11)
+			_character_fields_box.add_child(group_label)
+		_add_character_number_row(info)
+
+
+## 角色页的单行文本输入框：与技能简介、词条共用“聚焦时暂停施放者输入”的焦点回调。
+func _make_character_line_edit(placeholder: String, callback: Callable) -> LineEdit:
+	var input := LineEdit.new()
+	input.placeholder_text = placeholder
+	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	input.add_theme_font_size_override("font_size", 10)
+	input.text_changed.connect(callback)
+	input.focus_entered.connect(_on_text_input_focus_entered)
+	input.focus_exited.connect(_on_text_input_focus_exited)
+	return input
+
+
+## ID 输入框：输入过程中不直接改共享资源，回车或失焦时才提交并校验，避免半截 id 把引用改坏。
+func _make_id_line_edit(placeholder: String, submitted_callback: Callable, focus_exited_callback: Callable) -> LineEdit:
+	var input := LineEdit.new()
+	input.placeholder_text = placeholder
+	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	input.add_theme_font_size_override("font_size", 10)
+	input.text_submitted.connect(submitted_callback)
+	input.focus_entered.connect(_on_text_input_focus_entered)
+	input.focus_exited.connect(focus_exited_callback)
+	input.focus_exited.connect(_on_text_input_focus_exited)
+	return input
+
+
+func _make_labeled_row(text: String, control: Control) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = text
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_font_size_override("font_size", 10)
+	row.add_child(label)
+	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(control)
+	return row
+
+
+func _add_character_number_row(info: Dictionary) -> void:
+	var prop_name := String(info["property"])
+	var row := HBoxContainer.new()
+	_character_fields_box.add_child(row)
+	var label := Label.new()
+	label.text = String(info["label"])
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_font_size_override("font_size", 10)
+	row.add_child(label)
+	var spin := SpinBox.new()
+	spin.min_value = float(info["min"])
+	spin.max_value = float(info["max"])
+	spin.step = float(info["step"])
+	spin.update_on_text_changed = true
+	spin.custom_minimum_size = Vector2(120.0, 0.0)
+	spin.size_flags_horizontal = Control.SIZE_SHRINK_END
+	spin.add_theme_font_size_override("font_size", 10)
+	spin.value_changed.connect(_on_character_number_changed.bind(prop_name))
+	row.add_child(spin)
+	_character_spins[prop_name] = spin
+
+
+## 切换标签时只在技能编辑页显示“调整栏位”；角色、队伍与状态/记录页不显示。
+func _on_lower_tab_changed(tab: int) -> void:
+	if _edit_header != null:
+		_edit_header.visible = (
+			tab == TAB_TUNING or tab == TAB_TAGS or tab == TAB_DESCRIPTION
+		)
+
+
+## 队伍页：选择并修改预设队伍，或新建一支预设队伍。
+## 队伍成员只保存角色 id，显示名按当前角色模板实时解析，因此角色改名不会让队伍丢失成员。
+func _build_team_ui(parent: VBoxContainer) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(scroll)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 3)
+	scroll.add_child(box)
+
+	var select_row := HBoxContainer.new()
+	box.add_child(select_row)
+	select_row.add_child(_make_row_label("队伍"))
+	_team_option = OptionButton.new()
+	_team_option.focus_mode = Control.FOCUS_NONE
+	_team_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_team_option.add_theme_font_size_override("font_size", 11)
+	_fit_option_width(_team_option)
+	for team in _teams:
+		_team_option.add_item(_team_display_name(team))
+	if not _teams.is_empty():
+		_team_option.select(_current_team_index)
+	_team_option.item_selected.connect(_on_team_selected)
+	select_row.add_child(_team_option)
+	var add_team_button := _make_button("新建队伍", _on_add_team_pressed)
+	add_team_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	add_team_button.add_theme_font_size_override("font_size", 10)
+	select_row.add_child(add_team_button)
+
+	_team_summary_label = Label.new()
+	_team_summary_label.add_theme_font_size_override("font_size", 10)
+	_team_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_team_summary_label)
+
+	_team_id_input = _make_id_line_edit(
+		"输入队伍 ID（字母、数字、下划线）", _on_team_id_submitted, _on_team_id_focus_exited)
+	box.add_child(_make_labeled_row("ID", _team_id_input))
+	_team_name_input = _make_character_line_edit("输入队伍名", _on_team_name_changed)
+	box.add_child(_make_labeled_row("名称", _team_name_input))
+
+	_team_slot_options.clear()
+	for slot in range(TEAM_SLOT_COUNT):
+		var row := HBoxContainer.new()
+		box.add_child(row)
+		var label := Label.new()
+		label.text = TEAM_SLOT_LABELS[slot]
+		label.custom_minimum_size = Vector2(58.0, 0.0)
+		label.add_theme_font_size_override("font_size", 10)
+		row.add_child(label)
+		var option := OptionButton.new()
+		option.focus_mode = Control.FOCUS_NONE
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		option.add_theme_font_size_override("font_size", 10)
+		_fit_option_width(option)
+		option.item_selected.connect(_on_team_slot_selected.bind(slot))
+		row.add_child(option)
+		_team_slot_options.append(option)
+
+	_team_members_label = Label.new()
+	_team_members_label.add_theme_font_size_override("font_size", 10)
+	_team_members_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_team_members_label)
+
+
+func _team_display_name(team: TeamPreset) -> String:
+	if team == null:
+		return ""
+	var code := String(team.id)
+	var display := team.display_name if not team.display_name.is_empty() else ""
+	if display.is_empty():
+		return code
+	if code.is_empty() or display == code:
+		return display
+	return "%s · %s" % [display, code]
+
+
+func _get_current_team() -> TeamPreset:
+	if _current_team_index < 0 or _current_team_index >= _teams.size():
+		return null
+	return _teams[_current_team_index]
+
+
+## 成员显示名按角色 id 查当前角色模板；找不到时保留原 id 的提示，不静默换成别的角色。
+func _team_member_name(character_id: StringName) -> String:
+	if character_id == &"":
+		return "（空）"
+	var character := _find_character(character_id)
+	if character == null:
+		return "（未找到：%s）" % String(character_id)
+	return _character_option_name(character)
+
+
+func _mark_team_dirty(team: TeamPreset) -> void:
+	_team_dirty = true
+	if team != null and not _dirty_teams.has(team):
+		_dirty_teams.append(team)
+
+
+func _refresh_team_summary() -> void:
+	if _team_summary_label == null:
+		return
+	var team := _get_current_team()
+	if team == null:
+		_team_summary_label.text = "当前没有可编辑的队伍。"
+		if _team_members_label != null:
+			_team_members_label.text = ""
+		return
+	_team_summary_label.text = "当前：%s" % _team_display_name(team)
+	if _team_members_label != null:
+		var names := PackedStringArray()
+		for slot in range(TEAM_SLOT_COUNT):
+			var character_id: StringName = team.character_ids[slot] if slot < team.character_ids.size() else &""
+			names.append(_team_member_name(character_id))
+		_team_members_label.text = "成员：" + "、".join(names)
+
+
+## 重建三个槽位的角色下拉并保留各槽位已选角色 id；角色改名或新增角色后也调用这里刷新显示。
+## 选择位置始终按 id 找回，不按名字查找。
+func _refresh_team_slot_options() -> void:
+	if _team_slot_options.is_empty():
+		return
+	var team := _get_current_team()
+	_syncing_ui = true
+	for slot in range(_team_slot_options.size()):
+		var option := _team_slot_options[slot]
+		option.clear()
+		var selected_id: StringName = &""
+		if team != null and slot < team.character_ids.size():
+			selected_id = team.character_ids[slot]
+		for character in _characters:
+			option.add_item(_character_option_name(character))
+		var selected_index := -1
+		for index in range(_characters.size()):
+			if _characters[index].id == selected_id:
+				selected_index = index
+				break
+		if selected_index < 0:
+			# 保留空 id 或未知 id 的提示项，避免打开队伍时静默改掉成员。
+			var missing_text := "（空）" if selected_id == &"" else "（未找到：%s）" % String(selected_id)
+			option.add_item(missing_text)
+			selected_index = option.item_count - 1
+		if option.item_count > 0:
+			option.select(selected_index)
+	_syncing_ui = false
+
+
+## 把当前队伍的名字与成员填入队伍页；成员名字按当前角色模板实时解析。
+func _refresh_team_fields() -> void:
+	if _team_slot_options.is_empty():
+		return
+	var team := _get_current_team()
+	_syncing_ui = true
+	_team_name_input.text = team.display_name if team != null else ""
+	_team_id_input.text = String(team.id) if team != null else ""
+	_syncing_ui = false
+	_refresh_team_slot_options()
+	_refresh_team_summary()
+
+
+## 校验 id 的文本格式；返回空字符串表示通过，否则返回给用户看的原因。
+func _is_valid_entity_id(candidate: String) -> bool:
+	var pattern := RegEx.new()
+	pattern.compile("^[\\p{L}_][\\p{L}\\p{N}_]*$")
+	return pattern.search(candidate) != null
+
+
+func _validate_entity_id_text(candidate: String, kind_label: String) -> String:
+	if candidate.is_empty():
+		return "%s ID 不能为空。" % kind_label
+	if candidate.length() > 48:
+		return "%s ID 不能超过 48 个字符。" % kind_label
+	if not _is_valid_entity_id(candidate):
+		return "%s ID 只能由字母（中文也行）、数字和下划线组成，且不能以数字开头。" % kind_label
+	return ""
+
+
+func _character_id_conflict(candidate: String, ignore_character: CharacterTemplate) -> bool:
+	var lowered := candidate.to_lower()
+	for character in _characters:
+		if character == null or character == ignore_character:
+			continue
+		if String(character.id).to_lower() == lowered:
+			return true
+	return false
+
+
+func _team_id_conflict(candidate: String, ignore_team: TeamPreset) -> bool:
+	var lowered := candidate.to_lower()
+	for team in _teams:
+		if team == null or team == ignore_team:
+			continue
+		if String(team.id).to_lower() == lowered:
+			return true
+	return false
+
+
+func _validate_character_id(candidate: String, ignore_character: CharacterTemplate) -> String:
+	var problem := _validate_entity_id_text(candidate, "角色")
+	if problem.is_empty() and _character_id_conflict(candidate, ignore_character):
+		problem = "角色 ID「%s」已被其他角色占用。" % candidate
+	return problem
+
+
+func _validate_team_id(candidate: String, ignore_team: TeamPreset) -> String:
+	var problem := _validate_entity_id_text(candidate, "队伍")
+	if problem.is_empty() and _team_id_conflict(candidate, ignore_team):
+		problem = "队伍 ID「%s」已被其他队伍占用。" % candidate
+	return problem
+
+
+## 按名称给出 id 建议：英文转小写、空白与标点转下划线；中文名保留中文。重复时追加序号。
+func _suggest_id_from_name(name_text: String, kind: String) -> String:
+	var slug := name_text.strip_edges().to_lower()
+	var invalid := RegEx.new()
+	invalid.compile("[^\\p{L}\\p{N}_]+")
+	slug = invalid.sub(slug, "_", true)
+	var repeated := RegEx.new()
+	repeated.compile("_+")
+	slug = repeated.sub(slug, "_", true).trim_prefix("_").trim_suffix("_")
+	if slug.is_empty() or slug.length() > 48 or not _is_valid_entity_id(slug):
+		return ""
+	var candidate := slug
+	var suffix := 2
+	while _entity_id_in_use(candidate, kind):
+		candidate = "%s_%d" % [slug, suffix]
+		suffix += 1
+	return candidate
+
+
+func _entity_id_in_use(candidate: String, kind: String) -> bool:
+	if kind == "character":
+		return _character_id_conflict(candidate, null)
+	return _team_id_conflict(candidate, null)
+
+
+func _on_team_id_submitted(_new_text: String) -> void:
+	_apply_team_id_input()
+
+
+func _on_team_id_focus_exited() -> void:
+	_apply_team_id_input()
+
+
+## 队伍 id 改名：只改当前队伍资源的 id；队伍文件路径与赛事种子按资源路径认队，不受影响。
+func _apply_team_id_input() -> void:
+	if _syncing_ui or _team_id_input == null:
+		return
+	var team := _get_current_team()
+	if team == null:
+		return
+	var old_id := team.id
+	var candidate := _team_id_input.text.strip_edges()
+	if candidate == String(old_id):
+		_team_id_input.text = String(old_id)
+		return
+	var problem := _validate_team_id(candidate, team)
+	if not problem.is_empty():
+		_team_id_input.text = String(old_id)
+		_tune_notice = "队伍 ID 未修改：%s" % problem
+		_refresh_tuning_status()
+		return
+	team.id = StringName(candidate)
+	_mark_team_dirty(team)
+	_team_id_input.text = candidate
+	if _team_option != null and _current_team_index >= 0 and _current_team_index < _team_option.item_count:
+		_team_option.set_item_text(_current_team_index, _team_display_name(team))
+	_refresh_team_summary()
+	_tune_notice = "已应用：队伍 ID %s → %s（成员不变；保存到队伍表后生效）" % [String(old_id), candidate]
+	_refresh_tuning_status()
+	_append_event("队伍 ID 改名：%s → %s" % [String(old_id), candidate])
+
+
+func _on_team_selected(index: int) -> void:
+	if _syncing_ui or index < 0 or index >= _teams.size():
+		return
+	_commit_pending_id_inputs()
+	_current_team_index = index
+	_refresh_team_fields()
+
+
+func _on_team_name_changed(new_text: String) -> void:
+	if _syncing_ui:
+		return
+	var team := _get_current_team()
+	if team == null:
+		return
+	team.display_name = new_text
+	_mark_team_dirty(team)
+	if _team_option != null and _current_team_index >= 0 and _current_team_index < _team_option.item_count:
+		_team_option.set_item_text(_current_team_index, _team_display_name(team))
+	_refresh_team_summary()
+	_tune_notice = "已应用：队伍名 = %s" % (new_text if not new_text.is_empty() else "（空）")
+	_refresh_tuning_status()
+
+
+func _on_team_slot_selected(index: int, slot: int) -> void:
+	if _syncing_ui or slot < 0 or slot >= TEAM_SLOT_COUNT:
+		return
+	var team := _get_current_team()
+	if team == null:
+		return
+	if index < 0 or index >= _characters.size():
+		# “未找到”的提示项不是可选成员；恢复为按当前 id 重建的显示。
+		_refresh_team_slot_options()
+		return
+	var new_id := _characters[index].id
+	while team.character_ids.size() <= slot:
+		team.character_ids.append(&"")
+	team.character_ids[slot] = new_id
+	_mark_team_dirty(team)
+	_refresh_team_summary()
+	_tune_notice = "已应用：%s 的%s = %s" % [
+		_team_display_name(team), TEAM_SLOT_LABELS[slot], _team_member_name(new_id)]
+	_refresh_tuning_status()
+
+
+func _team_path_in_use(path: String) -> bool:
+	for team in _teams:
+		if team != null and team.resource_path == path:
+			return true
+	return false
+
+
+func _is_ascii_snake_id(text: String) -> bool:
+	var pattern := RegEx.new()
+	pattern.compile("^[a-z][a-z0-9_]*$")
+	return pattern.search(text) != null
+
+
+## 队伍资源文件名只是存储位置，不随 id 后续改名而迁移；新队伍优先用 team_<id>.tres，中文等 id 用安全文件名。
+func _make_new_team_file_path(team_id: StringName) -> String:
+	var slug := String(team_id)
+	if _is_ascii_snake_id(slug):
+		var candidate := "%s/team_%s.tres" % [TEAMS_DIR, slug]
+		if not FileAccess.file_exists(candidate) and not _team_path_in_use(candidate):
+			return candidate
+	var suffix := 1
+	while true:
+		var fallback := "%s/team_custom_%d.tres" % [TEAMS_DIR, suffix]
+		if not FileAccess.file_exists(fallback) and not _team_path_in_use(fallback):
+			return fallback
+		suffix += 1
+	return ""
+
+
+## 点击“新建队伍”：先填名称与 id 的小表单，通过校验后才写入队伍文件。
+func _on_add_team_pressed() -> void:
+	_commit_pending_id_inputs()
+	_open_new_item_dialog("team")
+
+
+## 用表单给出的名称与 id 创建预设队伍：当前施放者先填入三个槽位，写入独立队伍文件并追加到队伍表后选中。
+func _create_team(new_id: StringName, new_name: String) -> void:
+	var member_id := _caster_id
+	if member_id == &"" and not _characters.is_empty():
+		member_id = _characters[0].id
+	var team := TeamPreset.new()
+	team.id = new_id
+	team.display_name = new_name
+	team.character_ids.assign([member_id, member_id, member_id])
+	var path := _make_new_team_file_path(new_id)
+	var error := ResourceSaver.save(team, path)
+	if error != OK:
+		_tune_notice = "新建队伍失败：队伍文件未能写入（错误码 %d）" % error
+		_refresh_tuning_status()
+		return
+	# 重新读取刚写入的文件，确保放进队伍表的是带资源路径的独立 TeamPreset。
+	var saved_team := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE) as TeamPreset
+	if saved_team == null:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		_tune_notice = "新建队伍失败：无法读取新的队伍文件"
+		_refresh_tuning_status()
+		return
+	TEAM_TABLE.teams.append(saved_team)
+	var save_problem := ""
+	if _character_id_changed:
+		save_problem = _save_character_and_team_tables()
+	else:
+		save_problem = _save_team_state()
+	if not save_problem.is_empty():
+		TEAM_TABLE.teams.erase(saved_team)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		_tune_notice = "新建队伍失败：%s" % save_problem
+		_refresh_tuning_status()
+		return
+	_teams.append(saved_team)
+	_current_team_index = _teams.size() - 1
+	_syncing_ui = true
+	if _team_option != null:
+		_team_option.add_item(_team_display_name(saved_team))
+		_team_option.select(_current_team_index)
+	_syncing_ui = false
+	_refresh_team_fields()
+	_tune_notice = "已新建并保存队伍：%s（三个槽位均为 %s）" % [
+		_team_display_name(saved_team), _team_member_name(member_id)]
+	_refresh_tuning_status()
+	_append_event("新建队伍：%s（成员 %s ×3）" % [_team_display_name(saved_team), _team_member_name(member_id)])
+
+
+## 数值页：滚动列出当前调整栏位技能的全部数值 / 布尔导出参数。
+func _build_tuning_ui(parent: VBoxContainer) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(scroll)
+	_tune_fields_box = VBoxContainer.new()
+	_tune_fields_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tune_fields_box.add_theme_constant_override("separation", 3)
+	scroll.add_child(_tune_fields_box)
+
+
+## 词条页：滚动列出当前调整栏位技能的可编辑词条行，底部单独放“添加词条”按钮。
+func _build_tag_ui(parent: VBoxContainer) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(scroll)
+	_tag_rows_box = VBoxContainer.new()
+	_tag_rows_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tag_rows_box.add_theme_constant_override("separation", 3)
+	scroll.add_child(_tag_rows_box)
+	var add_button := Button.new()
+	add_button.text = "添加词条"
+	add_button.focus_mode = Control.FOCUS_NONE
+	add_button.add_theme_font_size_override("font_size", 10)
+	add_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_button.pressed.connect(_on_add_tag_pressed)
+	parent.add_child(add_button)
+
+
+## 简介页：多行文本框直接编辑当前技能的 description，输入即写入共享技能资源。
+func _build_description_ui(parent: VBoxContainer) -> void:
+	_description_input = TextEdit.new()
+	_description_input.placeholder_text = "输入技能简介"
+	_description_input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_description_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_description_input.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_description_input.add_theme_font_size_override("font_size", 10)
+	_description_input.text_changed.connect(_on_description_text_changed)
+	_description_input.focus_entered.connect(_on_text_input_focus_entered)
+	_description_input.focus_exited.connect(_on_text_input_focus_exited)
+	parent.add_child(_description_input)
+
+
+func _get_tune_skill() -> Skill:
+	return _selected_skills[_tune_slot]
+
+
+## 列出某技能的数值 / 布尔导出参数（@export 的脚本变量，跳过名字、词条等非数值字段）；
+## 资源型导出参数（如共享的史莱姆召唤物配置）把其数值 / 布尔字段展开为“属性名.字段名”。
+func _editable_properties(skill: Skill) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var base_defs: Array[Dictionary] = []
+	var subclass_defs: Array[Dictionary] = []
+	for entry in skill.get_property_list():
+		var usage := int(entry.get("usage", 0))
+		if (usage & PROPERTY_USAGE_SCRIPT_VARIABLE) == 0 or (usage & PROPERTY_USAGE_EDITOR) == 0:
+			continue
+		var prop_type := int(entry.get("type", TYPE_NIL))
+		var prop_name := String(entry.get("name", ""))
+		if prop_name.is_empty():
+			continue
+		if prop_type == TYPE_FLOAT or prop_type == TYPE_INT or prop_type == TYPE_BOOL:
+			if prop_name == "cooldown":
+				base_defs.append({"name": prop_name, "type": prop_type})
+			else:
+				subclass_defs.append({"name": prop_name, "type": prop_type})
+			continue
+		if prop_type != TYPE_OBJECT:
+			continue
+		var nested := skill.get(prop_name) as Resource
+		if nested == null:
+			continue
+		var nested_name := String(nested.resource_name)
+		var nested_group := nested_name if not nested_name.is_empty() else prop_name
+		for subentry in nested.get_property_list():
+			var sub_usage := int(subentry.get("usage", 0))
+			if (
+				(sub_usage & PROPERTY_USAGE_SCRIPT_VARIABLE) == 0
+				or (sub_usage & PROPERTY_USAGE_EDITOR) == 0
+			):
+				continue
+			var sub_type := int(subentry.get("type", TYPE_NIL))
+			if sub_type != TYPE_FLOAT and sub_type != TYPE_INT and sub_type != TYPE_BOOL:
+				continue
+			var sub_name := String(subentry.get("name", ""))
+			if sub_name.is_empty():
+				continue
+			subclass_defs.append({
+				"name": "%s.%s" % [prop_name, sub_name],
+				"type": sub_type,
+				"label": sub_name,
+				"group": nested_group,
+			})
+	result.append_array(base_defs)
+	result.append_array(subclass_defs)
+	return result
+
+
+## 重建数值页字段列表：只显示当前栏位实际装备的技能；冷却排第一，再列技能参数。
+func _refresh_tune_fields() -> void:
+	if _tune_fields_box == null:
+		return
+	_restore_player_input()
+	for child in _tune_fields_box.get_children():
+		_tune_fields_box.remove_child(child)
+		child.queue_free()
+	_tag_inputs.clear()
+	if _tag_rows_box != null:
+		for child in _tag_rows_box.get_children():
+			_tag_rows_box.remove_child(child)
+			child.queue_free()
+	var skill := _get_tune_skill()
+	if skill == null:
+		_tune_current_label.text = "当前栏位：空"
+		_tune_status_label.text = ""
+		_syncing_ui = true
+		if _description_input != null:
+			_description_input.text = ""
+		_syncing_ui = false
+		return
+	_tune_current_label.text = "当前：%s · %s" % [_skill_display_name(skill), _slot_label(_tune_slot)]
+	var skill_id := String(skill.id)
+	var defs: Array = _prop_defs.get(skill_id, _editable_properties(skill))
+	if not _prop_defs.has(skill_id):
+		_prop_defs[skill_id] = defs
+	var defs_by_name := {}
+	for info in defs:
+		defs_by_name[String(info["name"])] = info
+
+	# 属性列表里导出变量先于基类变量出现；先记下每个参数所属的导出分组，再按“冷却 → 技能参数”的顺序排。
+	var group_by_prop := {}
+	var current_group := ""
+	for entry in skill.get_property_list():
+		var usage := int(entry.get("usage", 0))
+		if (usage & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP)) != 0:
+			current_group = String(entry.get("name", ""))
+			continue
+		var prop_name := String(entry.get("name", ""))
+		if defs_by_name.has(prop_name):
+			group_by_prop[prop_name] = current_group
+	if group_by_prop.has("cooldown"):
+		group_by_prop["cooldown"] = ""
+	_syncing_ui = true
+	var shown_groups := {}
+	for info in defs:
+		var prop_name := String(info["name"])
+		var group_title := String(group_by_prop.get(prop_name, String(info.get("group", ""))))
+		if not group_title.is_empty() and not shown_groups.has(group_title):
+			shown_groups[group_title] = true
+			var group_label := Label.new()
+			group_label.text = group_title
+			group_label.add_theme_font_size_override("font_size", 11)
+			_tune_fields_box.add_child(group_label)
+		_add_tune_field_row(skill, info)
+	for tag in skill.tags:
+		_append_tag_row(skill, String(tag))
+	if _description_input != null:
+		_description_input.text = skill.description
+	_syncing_ui = false
+	_refresh_tuning_status()
+
+
+func _add_tune_field_row(skill: Skill, info: Dictionary) -> void:
+	var prop_name := String(info["name"])
+	var prop_type := int(info["type"])
+	var row := HBoxContainer.new()
+	_tune_fields_box.add_child(row)
+	var label := Label.new()
+	label.text = String(info.get("label", prop_name))
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_font_size_override("font_size", 10)
+	row.add_child(label)
+	if prop_type == TYPE_BOOL:
+		var checkbox := CheckBox.new()
+		checkbox.focus_mode = Control.FOCUS_NONE
+		checkbox.button_pressed = bool(_get_tune_value(skill, prop_name))
+		checkbox.toggled.connect(_on_tune_bool_changed.bind(prop_name, skill.id))
+		row.add_child(checkbox)
+		return
+	var spin := SpinBox.new()
+	spin.min_value = -1000000.0
+	spin.max_value = 1000000.0
+	spin.allow_greater = true
+	spin.allow_lesser = true
+	spin.step = 1.0 if prop_type == TYPE_INT else 0.01
+	if prop_type == TYPE_INT:
+		spin.rounded = true
+	# 输入时就提交，不用回车或点别处；否则改完直接去放技能仍会用旧值。
+	spin.update_on_text_changed = true
+	spin.custom_minimum_size = Vector2(120.0, 0.0)
+	spin.size_flags_horizontal = Control.SIZE_SHRINK_END
+	spin.add_theme_font_size_override("font_size", 10)
+	spin.value = float(_get_tune_value(skill, prop_name))
+	spin.value_changed.connect(_on_tune_value_changed.bind(prop_name, prop_type, skill.id))
+	row.add_child(spin)
+
+
+func _append_tag_row(skill: Skill, text: String) -> LineEdit:
+	var row := HBoxContainer.new()
+	_tag_rows_box.add_child(row)
+	var input := LineEdit.new()
+	input.text = text
+	input.placeholder_text = "输入词条"
+	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	input.add_theme_font_size_override("font_size", 10)
+	input.text_changed.connect(_on_tag_text_changed.bind(skill.id))
+	input.focus_entered.connect(_on_text_input_focus_entered)
+	input.focus_exited.connect(_on_text_input_focus_exited)
+	row.add_child(input)
+	var remove_button := Button.new()
+	remove_button.text = "删除"
+	remove_button.focus_mode = Control.FOCUS_NONE
+	remove_button.add_theme_font_size_override("font_size", 10)
+	remove_button.custom_minimum_size = Vector2(42.0, 0.0)
+	remove_button.pressed.connect(_on_remove_tag_pressed.bind(input, skill.id))
+	row.add_child(remove_button)
+	_tag_inputs.append(input)
+	return input
+
+
+## 编辑词条或简介文本框时暂停施放者的键鼠输入，避免输入字母时同时移动或释放技能；离开文本框后恢复。
+func _on_text_input_focus_entered() -> void:
+	if _pitch != null and is_instance_valid(_pitch) and _pitch.player != null:
+		_pitch.player.input_enabled = false
+		_pitch.player.move_in_direction(Vector2.ZERO)
+
+
+func _on_text_input_focus_exited() -> void:
+	_restore_player_input()
+
+
+func _restore_player_input() -> void:
+	if _pitch != null and is_instance_valid(_pitch) and _pitch.player != null and is_instance_valid(_pitch.player):
+		_pitch.player.input_enabled = true
+
+
+func _on_add_tag_pressed() -> void:
+	var skill := _get_tune_skill()
+	if _syncing_ui or skill == null or _tag_rows_box == null:
+		return
+	var input := _append_tag_row(skill, "")
+	input.call_deferred("grab_focus")
+
+
+func _on_tag_text_changed(_new_text: String, skill_id: StringName) -> void:
+	if _syncing_ui:
+		return
+	_apply_tag_inputs_to_skill(SKILL_TABLE.get_by_id(skill_id))
+
+
+func _on_remove_tag_pressed(input: LineEdit, skill_id: StringName) -> void:
+	if _syncing_ui:
+		return
+	_tag_inputs.erase(input)
+	var row := input.get_parent()
+	if row != null and _tag_rows_box != null:
+		_tag_rows_box.remove_child(row)
+		row.queue_free()
+	_apply_tag_inputs_to_skill(SKILL_TABLE.get_by_id(skill_id))
+
+
+## 用当前词条输入行的文本重建该技能的 tags：去掉首尾空白与空行，重复词条只保留第一个。
+func _apply_tag_inputs_to_skill(skill: Skill) -> void:
+	if skill == null:
+		return
+	var new_tags: Array[StringName] = []
+	var had_duplicate := false
+	for input in _tag_inputs:
+		if not is_instance_valid(input):
+			continue
+		var tag_text := input.text.strip_edges()
+		if tag_text.is_empty():
+			continue
+		var tag := StringName(tag_text)
+		if new_tags.has(tag):
+			had_duplicate = true
+			continue
+		new_tags.append(tag)
+	skill.tags = new_tags
+	_tuning_dirty = true
+	var display_tags := skill.get_tags_text()
+	if display_tags.is_empty():
+		display_tags = "（无）"
+	_tune_notice = "已应用：%s 的词条 = %s" % [_skill_display_name(skill), display_tags]
+	if had_duplicate:
+		_tune_notice += "（重复的词条只保留第一个）"
+	if new_tags.is_empty():
+		_tune_notice += "（技能表校验要求至少一个词条）"
+	_refresh_tuning_status()
+
+
+## 简介输入框：文本即时写入共享技能资源的 description，与词条共用保存按钮。
+func _on_description_text_changed() -> void:
+	if _syncing_ui or _description_input == null:
+		return
+	var skill := _get_tune_skill()
+	if skill == null:
+		return
+	skill.description = _description_input.text
+	_tuning_dirty = true
+	var text := skill.description.strip_edges()
+	if text.is_empty():
+		_tune_notice = "已应用：%s 的简介已清空" % _skill_display_name(skill)
+	else:
+		_tune_notice = "已应用：%s 的简介（%d 字）" % [_skill_display_name(skill), text.length()]
+	_refresh_tuning_status()
+
+
+func _refresh_tuning_status() -> void:
+	if _tune_status_label == null:
+		return
+	var text := "角色表：%s · 队伍表：%s · 技能表：%s" % [
+		"● 有未保存的修改" if _character_dirty else "已保存",
+		"● 有未保存的修改" if _team_dirty else "已保存",
+		"● 有未保存的修改" if _tuning_dirty else "已保存"]
+	if not _tune_notice.is_empty():
+		text += "\n%s" % _tune_notice
+	_tune_status_label.text = text
+
+
+func _on_tune_slot_option_selected(index: int) -> void:
+	if _syncing_ui or index < 0 or index > 1:
+		return
+	_tune_slot = index
+	_tune_notice = ""
+	_refresh_tune_fields()
+
+
+## 技能行旁的“调数值”：把同页下方的数值区定位到该栏位当前技能。
+func _on_tune_slot_pressed(slot: int) -> void:
+	if slot < 0 or slot >= _selected_skills.size():
+		return
+	_tune_slot = slot
+	_syncing_ui = true
+	if _tune_slot_option != null:
+		_tune_slot_option.select(_tune_slot)
+	_syncing_ui = false
+	_tune_notice = ""
+	_refresh_tune_fields()
+	if _lower_tabs != null:
+		_lower_tabs.current_tab = TAB_TUNING
+
+
+func _on_tune_value_changed(value: float, prop_name: String, prop_type: int, skill_id: StringName) -> void:
+	if _syncing_ui:
+		return
+	var skill := SKILL_TABLE.get_by_id(skill_id)
+	if skill == null:
+		return
+	var new_value: Variant = value
+	if prop_type == TYPE_INT:
+		new_value = int(round(value))
+	_set_tune_value(skill, prop_name, new_value)
+	_tuning_dirty = true
+	_tune_notice = "已应用：%s.%s = %s（之后的释放生效）" % [_skill_display_name(skill), prop_name, str(new_value)]
+	_refresh_tuning_status()
+
+
+func _on_tune_bool_changed(pressed: bool, prop_name: String, skill_id: StringName) -> void:
+	if _syncing_ui:
+		return
+	var skill := SKILL_TABLE.get_by_id(skill_id)
+	if skill == null:
+		return
+	_set_tune_value(skill, prop_name, pressed)
+	_tuning_dirty = true
+	_tune_notice = "已应用：%s.%s = %s（之后的释放生效）" % [_skill_display_name(skill), prop_name, str(pressed)]
+	_refresh_tuning_status()
+
+
+## 读取直接导出字段或“资源型字段.子字段”的当前值。
+func _get_tune_value(target: Object, prop_path: String) -> Variant:
+	var value: Variant = target
+	for part in prop_path.split("."):
+		if not (value is Object):
+			return null
+		value = (value as Object).get(part)
+	return value
+
+
+## 写入直接导出字段或“资源型字段.子字段”；嵌套资源由多个技能共享时只修改同一个实例。
+func _set_tune_value(target: Object, prop_path: String, new_value: Variant) -> void:
+	var parts := prop_path.split(".")
+	var owner: Object = target
+	for index in range(parts.size() - 1):
+		var child: Variant = owner.get(parts[index])
+		if not (child is Object):
+			return
+		owner = child as Object
+	owner.set(parts[parts.size() - 1], new_value)
+
+
+## 唯一保存入口：把当前全部技能数值、词条与简介直接写回共享技能表；不设预设、不弹确认。
+func _on_save_table_pressed() -> void:
+	var error := ResourceSaver.save(SKILL_TABLE, SKILL_TABLE_PATH)
+	if error != OK:
+		_tune_notice = "保存失败：技能表文件未能写入（错误码 %d）" % error
+		_refresh_tuning_status()
+		return
+	_tuning_dirty = false
+	_tune_notice = "已保存到技能表：%s（正式比赛使用这些数值、词条与简介）" % SKILL_TABLE_PATH
+	_refresh_tune_fields()
+	_append_event("已保存技能表：%s" % SKILL_TABLE_PATH)
+
+
+## 保存入口：把当前全部角色模板的属性、描述、名称、特质与默认技能写回共享角色表；不设预设、不弹确认。
+func _on_save_character_table_pressed() -> void:
+	_commit_pending_id_inputs()
+	if _character_id_changed:
+		var problem := _save_character_and_team_tables()
+		if not problem.is_empty():
+			_tune_notice = "保存失败：%s" % problem
+			_refresh_tuning_status()
+			return
+		_tune_notice = "已保存：角色表与引用过改名角色的队伍文件一起写回（%s）" % CHARACTER_TABLE_PATH
+		_refresh_character_fields()
+		_refresh_team_fields()
+		_refresh_tuning_status()
+		_append_event("已保存角色表与队伍表（角色 ID 改名联动）")
+		return
+	var error := ResourceSaver.save(CHARACTER_TABLE, CHARACTER_TABLE_PATH)
+	if error != OK:
+		_tune_notice = "保存失败：角色表文件未能写入（错误码 %d）" % error
+		_refresh_tuning_status()
+		return
+	_character_dirty = false
+	_tune_notice = "已保存到角色表：%s（正式比赛与观察场使用这些角色数据）" % CHARACTER_TABLE_PATH
+	_refresh_character_fields()
+	_refresh_tuning_status()
+	_append_event("已保存角色表：%s" % CHARACTER_TABLE_PATH)
+
+
+## 保存入口：先写回本次修改过的队伍文件，再写回队伍表；新建队伍已在创建时写入文件与队伍表。
+func _on_save_team_table_pressed() -> void:
+	_commit_pending_id_inputs()
+	if _character_id_changed:
+		var problem := _save_character_and_team_tables()
+		if not problem.is_empty():
+			_tune_notice = "保存失败：%s" % problem
+			_refresh_tuning_status()
+			return
+		_tune_notice = "已保存：队伍表、修改过的队伍文件与角色表一起写回（角色 ID 改名联动）"
+		_refresh_team_fields()
+		_refresh_character_fields()
+		_refresh_tuning_status()
+		_append_event("已保存队伍表与角色表（角色 ID 改名联动）")
+		return
+	var problem := _save_team_state()
+	if not problem.is_empty():
+		_tune_notice = "保存失败：%s" % problem
+		_refresh_tuning_status()
+		return
+	_tune_notice = "已保存到队伍表：%s（修改过的队伍文件同步写回；赛事种子映射不变）" % TEAM_TABLE_PATH
+	_refresh_team_fields()
+	_refresh_tuning_status()
+	_append_event("已保存队伍表：%s" % TEAM_TABLE_PATH)
+
+
+func _team_save_path(team: TeamPreset) -> String:
+	if team == null:
+		return ""
+	var path := team.resource_path
+	if path.is_empty():
+		path = "%s/%s.tres" % [TEAMS_DIR, String(team.id)]
+		team.take_over_path(path)
+	return path
+
+
+func _snapshot_files(paths: Array[String]) -> Dictionary:
+	var snapshots := {}
+	for path in paths:
+		if snapshots.has(path):
+			continue
+		var exists := FileAccess.file_exists(path)
+		var text := ""
+		if exists:
+			text = FileAccess.get_file_as_string(path)
+		snapshots[path] = {"exists": exists, "text": text}
+	return snapshots
+
+
+func _restore_files(snapshots: Dictionary) -> void:
+	for path in snapshots.keys():
+		var snapshot: Dictionary = snapshots[path]
+		if bool(snapshot.get("exists", false)):
+			var file := FileAccess.open(String(path), FileAccess.WRITE)
+			if file != null:
+				file.store_string(String(snapshot.get("text", "")))
+				file.close()
+		elif FileAccess.file_exists(String(path)):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(String(path)))
+
+
+## 把本次修改过的队伍文件与队伍表一起写回；任一写入失败时恢复写入前的文件并保留未保存标记。
+func _save_team_state() -> String:
+	var save_teams: Array[TeamPreset] = []
+	var team_paths: Array[String] = []
+	var paths: Array[String] = [TEAM_TABLE_PATH]
+	for team in _dirty_teams:
+		if team == null:
+			continue
+		var path := _team_save_path(team)
+		if path.is_empty():
+			return "存在没有保存路径的队伍。"
+		save_teams.append(team)
+		team_paths.append(path)
+		if not paths.has(path):
+			paths.append(path)
+	var snapshots := _snapshot_files(paths)
+	for index in range(save_teams.size()):
+		var error := ResourceSaver.save(save_teams[index], team_paths[index])
+		if error != OK:
+			_restore_files(snapshots)
+			return "队伍文件 %s 未能写入（错误码 %d），已恢复保存前的文件" % [team_paths[index], error]
+	var table_error := ResourceSaver.save(TEAM_TABLE, TEAM_TABLE_PATH)
+	if table_error != OK:
+		_restore_files(snapshots)
+		return "队伍表文件未能写入（错误码 %d），已恢复保存前的文件" % table_error
+	_dirty_teams.clear()
+	_team_dirty = false
+	return ""
+
+
+## 角色 id 改动后，角色表与引用它的队伍文件必须一起落盘；任一写入失败时恢复写入前的文件。
+## 成功返回空字符串并清除角色表、队伍表的未保存标记；失败返回给用户看的原因。
+func _save_character_and_team_tables() -> String:
+	var save_teams: Array[TeamPreset] = []
+	var team_paths: Array[String] = []
+	var paths: Array[String] = [CHARACTER_TABLE_PATH, TEAM_TABLE_PATH]
+	for team in _dirty_teams:
+		if team == null:
+			continue
+		var path := _team_save_path(team)
+		if path.is_empty():
+			return "存在没有保存路径的队伍。"
+		save_teams.append(team)
+		team_paths.append(path)
+		if not paths.has(path):
+			paths.append(path)
+	var snapshots := _snapshot_files(paths)
+	for index in range(save_teams.size()):
+		var error := ResourceSaver.save(save_teams[index], team_paths[index])
+		if error != OK:
+			_restore_files(snapshots)
+			return "队伍文件 %s 未能写入（错误码 %d），已恢复保存前的文件" % [team_paths[index], error]
+	var table_error := ResourceSaver.save(TEAM_TABLE, TEAM_TABLE_PATH)
+	if table_error != OK:
+		_restore_files(snapshots)
+		return "队伍表文件未能写入（错误码 %d），已恢复保存前的文件" % table_error
+	var character_error := ResourceSaver.save(CHARACTER_TABLE, CHARACTER_TABLE_PATH)
+	if character_error != OK:
+		_restore_files(snapshots)
+		return "角色表文件未能写入（错误码 %d），已恢复保存前的文件" % character_error
+	_dirty_teams.clear()
+	_team_dirty = false
+	_character_dirty = false
+	_character_id_changed = false
+	return ""
+
+
+## 点击“新建角色”：先填名称与 id 的小表单，通过校验后才写入角色表。
+func _on_add_character_pressed() -> void:
+	_commit_pending_id_inputs()
+	_open_new_item_dialog("character")
+
+
+## 用表单给出的名称与 id 创建角色：使用默认属性与性格，立即保存角色表并切换为当前施放者。
+func _create_character(new_id: StringName, new_name: String) -> void:
+	var character := CharacterTemplate.new()
+	character.id = new_id
+	character.name = new_name
+	CHARACTER_TABLE.characters.append(character)
+	var save_problem := ""
+	if _character_id_changed:
+		save_problem = _save_character_and_team_tables()
+	else:
+		var error := ResourceSaver.save(CHARACTER_TABLE, CHARACTER_TABLE_PATH)
+		if error != OK:
+			save_problem = "无法写入角色表（错误码 %d）" % error
+		else:
+			# 新建时已连同此前未保存的角色修改一起写回角色表。
+			_character_dirty = false
+	if not save_problem.is_empty():
+		CHARACTER_TABLE.characters.erase(character)
+		_tune_notice = "新建角色失败：%s" % save_problem
+		_refresh_tuning_status()
+		return
+	_characters.append(character)
+	var new_index := _characters.size() - 1
+	_syncing_ui = true
+	if _caster_option != null:
+		_caster_option.add_item(_character_option_name(character))
+		_caster_option.select(new_index)
+	_syncing_ui = false
+	_on_caster_selected(new_index)
+	_refresh_team_slot_options()
+	_refresh_team_summary()
+	_tune_notice = "已新建并保存角色：%s（默认技能为空，可在上方技能栏选择）" % _character_option_name(character)
+	_refresh_character_summary()
+	_refresh_character_fields()
+	_refresh_tuning_status()
+	_append_event("新建角色：%s" % _character_option_name(character))
+
+
+## 打开“新建角色 / 新建队伍”的模态小表单；名称与 id 都校验通过后“创建”按钮才可用。
+func _open_new_item_dialog(kind: String) -> void:
+	_dismiss_new_item_dialog()
+	_new_item_kind = kind
+	_new_item_id_manual = false
+	var is_character := kind == "character"
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "新建角色" if is_character else "新建队伍"
+	dialog.ok_button_text = "创建"
+	dialog.cancel_button_text = "取消"
+	dialog.min_size = Vector2i(380, 0)
+	_new_item_dialog = dialog
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 4)
+	dialog.add_child(content)
+	var name_input := LineEdit.new()
+	name_input.placeholder_text = "输入角色名" if is_character else "输入队伍名"
+	name_input.add_theme_font_size_override("font_size", 11)
+	name_input.focus_entered.connect(_on_text_input_focus_entered)
+	name_input.focus_exited.connect(_on_text_input_focus_exited)
+	content.add_child(_make_labeled_row("名称", name_input))
+	var id_input := LineEdit.new()
+	id_input.placeholder_text = "按名称自动生成，可修改"
+	id_input.add_theme_font_size_override("font_size", 11)
+	id_input.focus_entered.connect(_on_text_input_focus_entered)
+	id_input.focus_exited.connect(_on_text_input_focus_exited)
+	content.add_child(_make_labeled_row("ID", id_input))
+	var hint := Label.new()
+	hint.add_theme_font_size_override("font_size", 10)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size = Vector2(330.0, 0.0)
+	content.add_child(hint)
+	_new_item_name_input = name_input
+	_new_item_id_input = id_input
+	_new_item_hint_label = hint
+	name_input.text_changed.connect(_on_new_item_name_changed)
+	id_input.text_changed.connect(_on_new_item_id_changed)
+	dialog.confirmed.connect(_on_new_item_confirmed)
+	dialog.canceled.connect(_on_new_item_dialog_canceled)
+	add_child(dialog)
+	_refresh_new_item_dialog_validity()
+	dialog.popup_centered()
+	name_input.call_deferred("grab_focus")
+
+
+func _dismiss_new_item_dialog() -> void:
+	var dialog := _new_item_dialog
+	_new_item_dialog = null
+	_new_item_name_input = null
+	_new_item_id_input = null
+	_new_item_hint_label = null
+	_new_item_kind = ""
+	_new_item_id_manual = false
+	_syncing_new_item_dialog = false
+	if dialog != null and is_instance_valid(dialog):
+		dialog.hide()
+		dialog.queue_free()
+
+
+func _on_new_item_dialog_canceled() -> void:
+	_dismiss_new_item_dialog()
+
+
+func _on_new_item_name_changed(_text: String) -> void:
+	if _syncing_new_item_dialog or _new_item_id_input == null:
+		return
+	if not _new_item_id_manual:
+		_syncing_new_item_dialog = true
+		_new_item_id_input.text = _suggest_id_from_name(_new_item_name_input.text, _new_item_kind)
+		_syncing_new_item_dialog = false
+	_refresh_new_item_dialog_validity()
+
+
+func _on_new_item_id_changed(_text: String) -> void:
+	if _syncing_new_item_dialog:
+		return
+	_new_item_id_manual = true
+	_refresh_new_item_dialog_validity()
+
+
+func _refresh_new_item_dialog_validity() -> void:
+	if _new_item_dialog == null or not is_instance_valid(_new_item_dialog):
+		return
+	if _new_item_name_input == null or _new_item_id_input == null:
+		return
+	var name_text := _new_item_name_input.text.strip_edges()
+	var id_text := _new_item_id_input.text.strip_edges()
+	var problem := ""
+	if name_text.is_empty():
+		problem = "请填写名称。"
+	elif _new_item_kind == "character":
+		problem = _validate_character_id(id_text, null)
+	else:
+		problem = _validate_team_id(id_text, null)
+	var ok_button := _new_item_dialog.get_ok_button()
+	if ok_button != null:
+		ok_button.disabled = not problem.is_empty()
+	if _new_item_hint_label != null:
+		if not problem.is_empty():
+			_new_item_hint_label.text = problem
+		elif _new_item_kind == "character":
+			_new_item_hint_label.text = "创建后立即写入角色表；之后仍可修改 ID。"
+		else:
+			_new_item_hint_label.text = "创建后立即写入队伍表与队伍文件；之后仍可修改 ID。"
+
+
+func _on_new_item_confirmed() -> void:
+	if _new_item_dialog == null or _new_item_name_input == null or _new_item_id_input == null:
+		return
+	var kind := _new_item_kind
+	var name_text := _new_item_name_input.text.strip_edges()
+	var id_text := _new_item_id_input.text.strip_edges()
+	if name_text.is_empty():
+		_refresh_new_item_dialog_validity()
+		return
+	var problem := ""
+	if kind == "character":
+		problem = _validate_character_id(id_text, null)
+	else:
+		problem = _validate_team_id(id_text, null)
+	if not problem.is_empty():
+		_refresh_new_item_dialog_validity()
+		return
+	_dismiss_new_item_dialog()
+	if kind == "character":
+		_create_character(StringName(id_text), name_text)
+	else:
+		_create_team(StringName(id_text), name_text)
+
+
+## 角色页当前显示的是施放者对应的角色模板。
+func _character_option_name(character: CharacterTemplate) -> String:
+	if character == null:
+		return ""
+	var code := String(character.id)
+	var display := character.name if not character.name.is_empty() else ""
+	if display.is_empty():
+		return code
+	if code.is_empty() or display == code:
+		return display
+	return "%s · %s" % [display, code]
+
+
+func _character_field_label(prop_name: String) -> String:
+	for info in CHARACTER_NUMBER_FIELDS:
+		if String(info["property"]) == prop_name:
+			return String(info["label"])
+	return prop_name
+
+
+func _refresh_character_summary() -> void:
+	if _character_summary_label == null:
+		return
+	var character := _find_character(_caster_id)
+	if character == null:
+		_character_summary_label.text = "当前没有可编辑的角色。"
+		return
+	_character_summary_label.text = "当前：%s" % _character_option_name(character)
+
+
+## 把当前施放者对应模板的字段填入角色页；不触发修改事件。
+func _refresh_character_fields() -> void:
+	if _character_fields_box == null:
+		return
+	var character := _find_character(_caster_id)
+	_syncing_ui = true
+	_refresh_character_summary()
+	if character != null:
+		_character_id_input.text = String(character.id)
+		_character_name_input.text = character.name
+		_character_tag_input.text = String(character.tag)
+		_character_trait_cd_tag_input.text = String(character.trait_cooldown_tag)
+		_character_description_input.text = character.description
+		for info in CHARACTER_NUMBER_FIELDS:
+			var prop_name := String(info["property"])
+			var spin := _character_spins.get(prop_name) as SpinBox
+			if spin != null:
+				spin.set_value_no_signal(float(character.get(prop_name)))
+	else:
+		_character_id_input.text = ""
+		_character_name_input.text = ""
+		_character_tag_input.text = ""
+		_character_trait_cd_tag_input.text = ""
+		_character_description_input.text = ""
+	_syncing_ui = false
+
+
+## 角色名改变时同步施放者显示名与施放者下拉文字。
+func _refresh_caster_option_text() -> void:
+	if _caster_option == null:
+		return
+	for index in range(mini(_characters.size(), _caster_option.item_count)):
+		_caster_option.set_item_text(index, _character_option_name(_characters[index]))
+
+
+## 把当前角色模板中会影响当前施放者的属性立即应用到场上单位。
+## 名称、移动速度、攻击力、击打冷却与体型倍率直接写入；体型变化后重算碰撞、外观与攻击范围。
+func _apply_character_design_to_caster() -> void:
+	if _pitch == null or not is_instance_valid(_pitch) or _pitch.player == null:
+		return
+	var character := _find_character(_caster_id)
+	if character == null:
+		return
+	var caster := _pitch.player
+	caster.display_name = character.name
+	caster.move_speed = character.move_speed
+	caster.attack_power = character.attack_power
+	caster.body_scale = character.body_scale
+	caster.strike_cooldown = character.strike_cooldown
+	caster.skill_cooldown_tag = character.trait_cooldown_tag
+	caster.skill_cooldown_reduction = character.trait_cooldown_reduction
+	caster.refresh_body_scale()
+
+
+func _on_character_id_submitted(_new_text: String) -> void:
+	_apply_character_id_input()
+
+
+func _on_character_id_focus_exited() -> void:
+	_apply_character_id_input()
+
+
+## 切换角色/队伍、打开新建表单或点保存前，先把尚未失焦的 ID 输入提交掉。
+func _commit_pending_id_inputs() -> void:
+	_apply_character_id_input()
+	_apply_team_id_input()
+
+
+## 角色 id 改名：当前角色与所有队伍槽位的成员引用同步换成新 id，不改变成员关系与显示名。
+func _apply_character_id_input() -> void:
+	if _syncing_ui or _character_id_input == null:
+		return
+	var character := _find_character(_caster_id)
+	if character == null:
+		return
+	var old_id := character.id
+	var candidate := _character_id_input.text.strip_edges()
+	if candidate == String(old_id):
+		_character_id_input.text = String(old_id)
+		return
+	var problem := _validate_character_id(candidate, character)
+	if not problem.is_empty():
+		_character_id_input.text = String(old_id)
+		_tune_notice = "角色 ID 未修改：%s" % problem
+		_refresh_tuning_status()
+		return
+	var new_id := StringName(candidate)
+	character.id = new_id
+	_character_dirty = true
+	_caster_id = new_id
+	var changed_teams := 0
+	for team in _teams:
+		if team == null:
+			continue
+		var team_changed := false
+		for slot in range(team.character_ids.size()):
+			if team.character_ids[slot] == old_id:
+				team.character_ids[slot] = new_id
+				team_changed = true
+		if team_changed:
+			_mark_team_dirty(team)
+			changed_teams += 1
+	if changed_teams > 0:
+		# 角色表与这些队伍文件必须同一次写回；单独保存任一表时都会走成对保存。
+		_character_id_changed = true
+	_character_id_input.text = candidate
+	_refresh_caster_option_text()
+	_refresh_character_summary()
+	_refresh_team_slot_options()
+	_refresh_team_summary()
+	_tune_notice = "已应用：角色 ID %s → %s（同步更新 %d 支队伍的成员引用）" % [
+		String(old_id), candidate, changed_teams]
+	if changed_teams > 0:
+		_tune_notice += "；保存时角色表与队伍文件一起写回"
+	_refresh_tuning_status()
+	_append_event("角色 ID 改名：%s → %s（同步更新 %d 支队伍）" % [
+		String(old_id), candidate, changed_teams])
+
+
+func _on_character_name_changed(new_text: String) -> void:
+	if _syncing_ui:
+		return
+	var character := _find_character(_caster_id)
+	if character == null:
+		return
+	character.name = new_text
+	_character_dirty = true
+	_apply_character_design_to_caster()
+	_refresh_caster_option_text()
+	_refresh_character_summary()
+	# 队伍成员只存角色 id；改名后重建队伍下拉文字与成员摘要，不改变成员的 id。
+	_refresh_team_slot_options()
+	_refresh_team_summary()
+	_tune_notice = "已应用：角色名 = %s" % (new_text if not new_text.is_empty() else "（空）")
+	if new_text.is_empty():
+		_tune_notice += "（角色表校验要求角色名非空）"
+	_refresh_tuning_status()
+
+
+func _on_character_tag_changed(new_text: String) -> void:
+	if _syncing_ui:
+		return
+	var character := _find_character(_caster_id)
+	if character == null:
+		return
+	character.tag = StringName(new_text.strip_edges())
+	_character_dirty = true
+	var tag_text := String(character.tag)
+	_tune_notice = "已应用：%s 的特质 = %s" % [
+		_character_option_name(character), tag_text if not tag_text.is_empty() else "（空）"]
+	_refresh_tuning_status()
+
+
+func _on_character_trait_cd_tag_changed(new_text: String) -> void:
+	if _syncing_ui:
+		return
+	var character := _find_character(_caster_id)
+	if character == null:
+		return
+	character.trait_cooldown_tag = StringName(new_text.strip_edges())
+	_character_dirty = true
+	_apply_character_design_to_caster()
+	var cd_tag := String(character.trait_cooldown_tag)
+	_tune_notice = "已应用：%s 的冷却减免词条 = %s" % [
+		_character_option_name(character), cd_tag if not cd_tag.is_empty() else "（空）"]
+	_refresh_tuning_status()
+
+
+func _on_character_description_changed() -> void:
+	if _syncing_ui or _character_description_input == null:
+		return
+	var character := _find_character(_caster_id)
+	if character == null:
+		return
+	character.description = _character_description_input.text
+	_character_dirty = true
+	var text := character.description.strip_edges()
+	if text.is_empty():
+		_tune_notice = "已应用：%s 的角色描述已清空" % _character_option_name(character)
+	else:
+		_tune_notice = "已应用：%s 的角色描述（%d 字）" % [_character_option_name(character), text.length()]
+	_refresh_tuning_status()
+
+
+func _on_character_number_changed(value: float, prop_name: String) -> void:
+	if _syncing_ui:
+		return
+	var character := _find_character(_caster_id)
+	if character == null:
+		return
+	character.set(prop_name, value)
+	_character_dirty = true
+	_apply_character_design_to_caster()
+	_tune_notice = "已应用：%s.%s = %s" % [
+		_character_option_name(character), _character_field_label(prop_name), _format_seconds(value)]
+	if prop_name.begins_with("ai_"):
+		_tune_notice += "（AI 行为在观察场/正式比赛生效）"
+	elif prop_name == "strike_cooldown":
+		_tune_notice += "（下一次击打生效）"
+	elif prop_name == "trait_cooldown_reduction":
+		_tune_notice += "（之后开始的技能冷却生效）"
+	_refresh_tuning_status()
+
+
+func _make_row_label(text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.custom_minimum_size = Vector2(58.0, 0.0)
+	label.add_theme_font_size_override("font_size", 11)
+	return label
+
+
+## 下拉框不按最长选项撑宽：文本过长时省略显示，展开的列表仍显示完整选项，避免侧栏被挤出画面。
+func _fit_option_width(option: OptionButton) -> void:
+	option.fit_to_longest_item = false
+	option.clip_text = true
+	option.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+
+func _make_button(text: String, callback: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.focus_mode = Control.FOCUS_NONE
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.add_theme_font_size_override("font_size", 11)
+	button.pressed.connect(callback)
+	return button
+
+
+func _make_checkbox(text: String, pressed: bool, callback: Callable) -> CheckBox:
+	var checkbox := CheckBox.new()
+	checkbox.text = text
+	checkbox.focus_mode = Control.FOCUS_NONE
+	checkbox.add_theme_font_size_override("font_size", 11)
+	checkbox.button_pressed = pressed
+	checkbox.toggled.connect(callback)
+	return checkbox
+
+
+func _skill_display_name(skill: Skill) -> String:
+	if skill == null:
+		return "空"
+	return skill.name if not skill.name.is_empty() else String(skill.id)
+
+
+func _skill_option_index(skill: Skill) -> int:
+	var index := _skill_options.find(skill)
+	return index if index >= 0 else 0
+
+
+## 当前选择的施放者技能栏位文本，供日志使用。
+func _slot_label(slot: int) -> String:
+	return "右键" if slot == 0 else "Shift"
+
+
+## 按当前设置重建试验球场：保留已选技能、角色、靶子开关、暂停状态与速度。
+func _create_pitch() -> void:
+	_drag_target = null
+	if _pitch != null and is_instance_valid(_pitch):
+		_world.remove_child(_pitch)
+		_pitch.queue_free()
+		_pitch = null
+
+	_event_lines.clear()
+	_slot_prev = [{}, {}]
+	_cast_in_progress = [false, false]
+	_unit_prev.clear()
+	_health_prev.clear()
+	_lab_clock = 0.0
+
+	var map_preset := MAP_TABLE.get_by_id(LAB_MAP_ID)
+	_pitch = PITCH_SCENE.instantiate() as Pitch
+	if _pitch == null:
+		push_error("技能试验场：pitch_scene 根节点不是 Pitch。")
+		return
+	_pitch.configure_skill_lab(_caster_id, _enemy_enabled, _teammate_enabled)
+	if map_preset != null:
+		_pitch.configure_map(map_preset)
+	_pitch.process_mode = Node.PROCESS_MODE_PAUSABLE
+	_world.add_child(_pitch)
+	_pitch.set_observation_hud_visible(false)
+	_pitch.set_observation_time_scale(_current_speed())
+	_pitch.set_observation_view_area(_lab_view_area())
+
+	var caster := _pitch.player
+	if caster != null:
+		for slot in range(2):
+			caster.replace_skill_slot(slot, _selected_skills[slot])
+
+	_place_default_layout()
+	_connect_pitch_events()
+	_snapshot_all_states()
+	_append_event("新场地：%s · 右键 %s · Shift %s" % [
+		_find_character(_caster_id).name if _find_character(_caster_id) != null else String(_caster_id),
+		_skill_display_name(_pitch.player.get_skill(0)) if _pitch.player != null else MISSING_TEXT,
+		_skill_display_name(_pitch.player.get_skill(1)) if _pitch.player != null else MISSING_TEXT])
+	_refresh_controls()
+	_refresh_status()
+
+
+## 默认站位：施放者、敌方靶子、队友靶子与球分开放置；可用“布置靶子”拖动。
+func _place_default_layout() -> void:
+	var center := _pitch.field_bounds.get_center()
+	var caster := _pitch.player
+	if caster != null:
+		_pitch.set_skill_lab_home(caster, center + Vector2(-60.0, 0.0))
+	for unit in _pitch.get_skill_lab_units():
+		if unit == caster:
+			continue
+		if unit.team == Unit.TEAM_ENEMY:
+			_pitch.set_skill_lab_home(unit, center + Vector2(60.0, 0.0))
+		else:
+			_pitch.set_skill_lab_home(unit, center + Vector2(-60.0, 72.0))
+	if _pitch.ball != null:
+		_pitch.set_skill_lab_home(_pitch.ball, center)
+
+
+func _connect_pitch_events() -> void:
+	for unit in _pitch.get_skill_lab_units():
+		unit.damaged.connect(_on_unit_damaged.bind(unit))
+		unit.health_changed.connect(_on_unit_health_changed.bind(unit))
+	if _pitch.ball != null:
+		_pitch.ball.attacked.connect(_on_ball_attacked)
+
+
+func _current_speed() -> float:
+	return SPEED_OPTIONS[_speed_index]
+
+
+## 技能试验场可用区域：右侧面板宽度之外的全部视口。
+func _lab_view_area() -> Rect2:
+	var viewport_size := get_viewport().get_visible_rect().size
+	return Rect2(Vector2.ZERO, Vector2(maxf(viewport_size.x - SIDEBAR_WIDTH, 1.0), viewport_size.y))
+
+
+func _on_viewport_size_changed() -> void:
+	if _pitch != null and is_instance_valid(_pitch) and _pitch.is_inside_tree():
+		_pitch.set_observation_view_area(_lab_view_area())
+
+
+func _append_event(text: String) -> void:
+	_event_lines.append("[%6.2f] %s" % [_lab_clock, text])
+	while _event_lines.size() > EVENT_LIMIT:
+		_event_lines.remove_at(0)
+	_log_dirty = true
+
+
+## 记录技能栏位状态迁移：使用、蓄力、生效、冷却与结束。
+func _observe_skill_transitions() -> void:
+	var caster := _pitch.player
+	if caster == null:
+		return
+	for slot in range(2):
+		var skill := caster.get_skill(slot)
+		if skill == null:
+			_slot_prev[slot] = {}
+			_cast_in_progress[slot] = false
+			continue
+		var cooldown := caster.get_skill_cooldown_left(slot)
+		var active := caster.is_skill_active(slot)
+		var charging := caster.is_skill_charging(slot)
+		var prev: Dictionary = _slot_prev[slot]
+		if not prev.is_empty():
+			var prev_cooldown := float(prev.get("cooldown", 0.0))
+			var prev_active := bool(prev.get("active", false))
+			var prev_charging := bool(prev.get("charging", false))
+			var started := false
+			if charging and not prev_charging:
+				started = true
+				_append_event("开始蓄力：%s（%s）" % [_skill_display_name(skill), _slot_label(slot)])
+			if active and not prev_active:
+				started = true
+			if cooldown > prev_cooldown + 0.0001 and prev_cooldown <= 0.0001:
+				started = true
+			if started and not _cast_in_progress[slot]:
+				_cast_in_progress[slot] = true
+				_append_event("使用：%s（%s）" % [_skill_display_name(skill), _slot_label(slot)])
+			if prev_active and not active:
+				_append_event("效果结束：%s" % _skill_display_name(skill))
+			if cooldown > prev_cooldown + 0.0001:
+				if not _infinite_cooldown:
+					_append_event("进入冷却：%s %.2f 秒" % [_skill_display_name(skill), skill.cooldown])
+			elif prev_cooldown > 0.0001 and cooldown <= 0.0001:
+				_append_event("冷却结束：%s" % _skill_display_name(skill))
+		if not charging and not active and cooldown <= 0.0001:
+			_cast_in_progress[slot] = false
+		_slot_prev[slot] = {"cooldown": cooldown, "active": active, "charging": charging}
+
+
+func _read_unit_status(unit: Unit) -> Dictionary:
+	return {
+		"freeze": unit.is_frozen(),
+		"freeze_time": unit.get_freeze_time_left(),
+		"burn": unit.is_burning(),
+		"stun": unit.is_stunned(),
+	}
+
+
+## 记录靶子与施放者的状态变化：冰冻开始/延长/结束、灼伤、眩晕。
+func _observe_unit_changes() -> void:
+	for unit in _pitch.get_skill_lab_units():
+		var current := _read_unit_status(unit)
+		var prev: Dictionary = _unit_prev.get(unit, {})
+		if not prev.is_empty():
+			var freeze_before := bool(prev.get("freeze", false))
+			var freeze_now := bool(current["freeze"])
+			var freeze_time_before := float(prev.get("freeze_time", 0.0))
+			var freeze_time_now := float(current["freeze_time"])
+			if freeze_now and not freeze_before:
+				_append_event("冰冻：%s（剩余 %.2f 秒）" % [unit.display_name, freeze_time_now])
+			elif freeze_now and freeze_before and freeze_time_now > freeze_time_before + 0.0001:
+				_append_event("冰冻延长：%s（剩余 %.2f 秒）" % [unit.display_name, freeze_time_now])
+			elif not freeze_now and freeze_before:
+				_append_event("冰冻结束：%s" % unit.display_name)
+			if bool(current["burn"]) and not bool(prev.get("burn", false)):
+				_append_event("灼伤：%s" % unit.display_name)
+			elif not bool(current["burn"]) and bool(prev.get("burn", false)):
+				_append_event("灼伤结束：%s" % unit.display_name)
+			if bool(current["stun"]) and not bool(prev.get("stun", false)):
+				_append_event("眩晕：%s" % unit.display_name)
+			elif not bool(current["stun"]) and bool(prev.get("stun", false)):
+				_append_event("眩晕结束：%s" % unit.display_name)
+		_unit_prev[unit] = current
+
+
+func _on_unit_damaged(amount: float, source: Unit, target: Unit) -> void:
+	if _resetting or amount <= 0.0:
+		return
+	var source_name := "—"
+	if source != null and is_instance_valid(source):
+		source_name = source.display_name
+	_append_event("受击：%s -%.1f（来源 %s）" % [target.display_name, amount, source_name])
+
+
+func _on_unit_health_changed(current: float, maximum: float, unit: Unit) -> void:
+	if _resetting:
+		_health_prev[unit] = current
+		return
+	var previous := float(_health_prev.get(unit, maximum))
+	if current > previous + HEAL_LOG_THRESHOLD:
+		_append_event("回复：%s +%.1f（%.0f/%.0f）" % [
+			unit.display_name, current - previous, current, maximum])
+	_health_prev[unit] = current
+
+
+func _on_ball_attacked(attacker: Node) -> void:
+	if _resetting or _pitch == null or _pitch.ball == null:
+		return
+	var unit := attacker as Unit
+	if unit == null:
+		return
+	_append_event("击球：%s → 球（球速 %.0f）" % [unit.display_name, _pitch.ball.velocity.length()])
+
+
+func _snapshot_slots() -> void:
+	var caster := _pitch.player if _pitch != null else null
+	for slot in range(2):
+		if caster == null or caster.get_skill(slot) == null:
+			_slot_prev[slot] = {}
+			_cast_in_progress[slot] = false
+			continue
+		_slot_prev[slot] = {
+			"cooldown": caster.get_skill_cooldown_left(slot),
+			"active": caster.is_skill_active(slot),
+			"charging": caster.is_skill_charging(slot),
+		}
+
+
+func _snapshot_all_states() -> void:
+	if _pitch == null or not is_instance_valid(_pitch):
+		return
+	_snapshot_slots()
+	_unit_prev.clear()
+	_health_prev.clear()
+	for unit in _pitch.get_skill_lab_units():
+		_unit_prev[unit] = _read_unit_status(unit)
+		_health_prev[unit] = unit.get_health()
+
+
+## 状态文字：施放者两个栏位的冷却 / 生效 / 蓄力 / 热量，以及靶子、球的生命与状态。
+func _refresh_status() -> void:
+	if _status_label == null:
+		return
+	if _pitch == null or not is_instance_valid(_pitch):
+		_status_label.text = "试验场尚未就绪。"
+		return
+	var caster := _pitch.player
+	var lines := PackedStringArray()
+	if caster != null:
+		lines.append("施放者：%s · 生命 %.0f/%.0f%s" % [
+			caster.display_name, caster.get_health(), caster.max_health, _status_suffix(caster)])
+		lines.append("[右键] %s" % _slot_status_text(caster, 0))
+		lines.append("[Shift] %s" % _slot_status_text(caster, 1))
+	for unit in _pitch.get_skill_lab_units():
+		if unit == caster:
+			continue
+		lines.append("%s：生命 %.0f/%.0f%s" % [
+			unit.display_name, unit.get_health(), unit.max_health, _status_suffix(unit)])
+	if _pitch.ball != null:
+		lines.append("球：速度 %.0f · 位置 (%d, %d)" % [
+			_pitch.ball.velocity.length(),
+			roundi(_pitch.ball.global_position.x), roundi(_pitch.ball.global_position.y)])
+	_status_label.text = "\n".join(lines)
+	_log_label.text = "\n".join(_event_lines)
+
+
+func _slot_status_text(unit: Unit, slot: int) -> String:
+	var skill := unit.get_skill(slot)
+	if skill == null:
+		return "空栏位"
+	var parts := PackedStringArray()
+	parts.append(_skill_display_name(skill))
+	var cooldown := unit.get_skill_cooldown_left(slot)
+	if cooldown > 0.0001:
+		parts.append("冷却 %.2f / %.2f 秒" % [cooldown, skill.cooldown])
+	else:
+		parts.append("就绪（%s 秒）" % _format_seconds(skill.cooldown))
+	if unit.is_skill_charging(slot):
+		parts.append("蓄力 %.2f 秒" % unit.get_skill_charge_elapsed(slot))
+	if unit.is_skill_active(slot):
+		parts.append("生效中")
+	var max_heat := unit.get_skill_max_heat(slot)
+	if max_heat > 0.0:
+		parts.append("热量 %.0f/%.0f" % [unit.get_skill_heat(slot), max_heat])
+	if skill is IceSpikeSkill:
+		parts.append("每枚 %.2f 秒 · 上限 %d 枚" % [
+			(skill as IceSpikeSkill).charge_time, (skill as IceSpikeSkill).spike_count])
+	elif skill is SupernovaSkill:
+		parts.append("蓄满 %.2f 秒" % (skill as SupernovaSkill).get_charge_time())
+	return " · ".join(parts)
+
+
+func _format_seconds(value: float) -> String:
+	var text := "%.2f" % value
+	while text.contains(".") and (text.ends_with("0") or text.ends_with(".")):
+		text = text.left(text.length() - 1)
+	return text
+
+
+func _status_suffix(unit: Unit) -> String:
+	var parts := PackedStringArray()
+	if unit.is_frozen():
+		parts.append("冰冻 %.2f 秒" % unit.get_freeze_time_left())
+	if unit.is_burning():
+		parts.append("灼伤 %.2f 秒" % unit.get_burn_time_left())
+	if unit.is_stunned():
+		parts.append("眩晕")
+	if unit.is_invulnerable():
+		parts.append("无敌")
+	if unit.is_imbalanced():
+		parts.append("失衡")
+	if unit.is_action_locked():
+		parts.append("动作锁定")
+	if parts.is_empty():
+		return ""
+	return " · " + "、".join(parts)
+
+
+func _refresh_controls() -> void:
+	if _pause_button == null:
+		return
+	var paused := get_tree().paused
+	_pause_button.text = "继续" if paused else "暂停"
+	_pause_button.disabled = _stepping
+	_step_button.disabled = not paused or _layout_mode or _stepping
+	_speed_button.disabled = _stepping
+	_speed_button.text = "速度 %sx" % str(_current_speed())
+	_layout_button.set_pressed_no_signal(_layout_mode)
+	_layout_button.text = "布置：开" if _layout_mode else "布置靶子"
+
+
+func _on_pause_pressed() -> void:
+	if _stepping:
+		return
+	if get_tree().paused:
+		if _layout_mode:
+			_layout_mode = false
+			_drag_target = null
+		get_tree().paused = false
+	else:
+		get_tree().paused = true
+	_refresh_controls()
+
+
+## 暂停时只推进两个物理帧：短暂解除暂停并在下一物理帧开始前重新暂停。
+func _on_step_pressed() -> void:
+	if _stepping or _layout_mode or not get_tree().paused:
+		return
+	_stepping = true
+	_refresh_controls()
+	get_tree().paused = false
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree():
+		return
+	get_tree().paused = true
+	_stepping = false
+	_refresh_controls()
+
+
+func _on_speed_pressed() -> void:
+	if _stepping:
+		return
+	_speed_index = (_speed_index + 1) % SPEED_OPTIONS.size()
+	if _pitch != null and is_instance_valid(_pitch):
+		_pitch.set_observation_time_scale(_current_speed())
+	_refresh_controls()
+
+
+func _on_reset_pressed() -> void:
+	if _stepping or _pitch == null or not is_instance_valid(_pitch):
+		return
+	_drag_target = null
+	_resetting = true
+	_pitch.reset_skill_lab()
+	_resetting = false
+	_snapshot_all_states()
+	_append_event("── 已重置：站位、生命、冷却、热量、状态与临时效果恢复 ──")
+	_refresh_status()
+
+
+func _on_clear_cooldown_pressed() -> void:
+	if _pitch == null or _pitch.player == null:
+		return
+	for slot in range(_pitch.player.get_skill_slot_count()):
+		_pitch.player.start_skill_cooldown(slot, 0.0)
+	_append_event("已清空施放者两个技能栏位的冷却（不取消生效中的效果）")
+
+
+## 无限冷却：每帧把施放者两个技能栏位的剩余冷却清零；生效中标记、行动锁、热量与蓄力规则不变。
+func _apply_infinite_cooldown() -> void:
+	if not _infinite_cooldown or _pitch == null or _pitch.player == null:
+		return
+	var caster := _pitch.player
+	for slot in range(caster.get_skill_slot_count()):
+		caster.start_skill_cooldown(slot, 0.0)
+		if slot < _slot_prev.size() and not _slot_prev[slot].is_empty():
+			# 记为零，避免下一帧把“无限冷却清零”误记成一次冷却结束。
+			_slot_prev[slot]["cooldown"] = 0.0
+
+
+func _on_infinite_cd_toggled(pressed: bool) -> void:
+	if _syncing_ui:
+		return
+	_infinite_cooldown = pressed
+	if pressed:
+		_apply_infinite_cooldown()
+	_append_event("无限冷却：%s" % ("开" if pressed else "关"))
+	_refresh_status()
+
+
+func _on_layout_toggled(pressed: bool) -> void:
+	if _syncing_ui:
+		return
+	_layout_mode = pressed
+	if pressed:
+		get_tree().paused = true
+	else:
+		_drag_target = null
+	_refresh_controls()
+
+
+func _on_caster_selected(index: int) -> void:
+	if index < 0 or index >= _characters.size():
+		return
+	_commit_pending_id_inputs()
+	_caster_index = index
+	_caster_id = _characters[index].id
+	_load_character_skills()
+	_sync_skill_selectors()
+	_create_pitch()
+	_tune_notice = ""
+	_refresh_tune_fields()
+	_refresh_character_fields()
+
+
+func _sync_skill_selectors() -> void:
+	_syncing_ui = true
+	for slot in range(_skill_selectors.size()):
+		_skill_selectors[slot].select(_skill_option_index(_selected_skills[slot]))
+	_syncing_ui = false
+
+
+func _on_skill_selected(index: int, slot: int) -> void:
+	if _syncing_ui or index < 0 or index >= _skill_options.size():
+		return
+	if slot < 0 or slot >= 2:
+		return
+	_selected_skills[slot] = _skill_options[index]
+	# 顶部的两个技能选择同时就是当前角色的默认技能栏（D-142：可替换装备，不改角色其他属性）。
+	var character := _find_character(_caster_id)
+	if character != null and slot < character.skill_ids.size():
+		var new_ids: Array[StringName] = character.skill_ids.duplicate()
+		new_ids[slot] = _selected_skills[slot].id if _selected_skills[slot] != null else &""
+		character.skill_ids = new_ids
+		_character_dirty = true
+	# 换技能后数值区自动跟着当前栏位走，不用再手动切换调整对象。
+	_tune_slot = slot
+	_syncing_ui = true
+	if _tune_slot_option != null:
+		_tune_slot_option.select(slot)
+	_syncing_ui = false
+	if _pitch == null or _pitch.player == null:
+		return
+	_pitch.player.replace_skill_slot(slot, _selected_skills[slot])
+	_snapshot_slots()
+	_append_event("切换技能：%s → %s" % [_slot_label(slot), _skill_display_name(_selected_skills[slot])])
+	_tune_notice = "已应用：%s 的%s默认技能 = %s" % [
+		_character_option_name(character), _slot_label(slot), _skill_display_name(_selected_skills[slot])]
+	_refresh_tune_fields()
+
+
+func _on_enemy_toggled(pressed: bool) -> void:
+	if _syncing_ui:
+		return
+	_enemy_enabled = pressed
+	_create_pitch()
+
+
+func _on_teammate_toggled(pressed: bool) -> void:
+	if _syncing_ui:
+		return
+	_teammate_enabled = pressed
+	_create_pitch()
+
+
+## 全局快捷键：R 复位（随时可用，包括暂停与布置模式；文本框正在编辑词条时不触发，避免输入的字母触发复位）。
+func _input(event: InputEvent) -> void:
+	var focus_owner := get_viewport().gui_get_focus_owner()
+	if focus_owner is LineEdit or focus_owner is TextEdit:
+		return
+	if event is InputEventKey:
+		var key_event := event as InputEventKey
+		if not key_event.pressed or key_event.echo:
+			return
+		if key_event.ctrl_pressed or key_event.alt_pressed or key_event.meta_pressed:
+			return
+		if key_event.physical_keycode == KEY_R or key_event.keycode == KEY_R:
+			_on_reset_pressed()
+			get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _layout_mode or _pitch == null or not is_instance_valid(_pitch):
+		return
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if button.pressed:
+			_begin_drag(_pitch.get_global_mouse_position())
+		else:
+			_drag_target = null
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and _drag_target != null:
+		_drag_to(_pitch.get_global_mouse_position())
+		get_viewport().set_input_as_handled()
+
+
+## 左键按下时选中最近的靶子或球；施放者不参与拖动。
+func _begin_drag(world_position: Vector2) -> void:
+	_drag_target = null
+	var best := INF
+	for unit in _pitch.get_skill_lab_units():
+		if unit == _pitch.player:
+			continue
+		var distance := world_position.distance_to(unit.global_position)
+		if distance <= unit.get_body_radius() + DRAG_PICK_PADDING and distance < best:
+			best = distance
+			_drag_target = unit
+	if _pitch.ball != null:
+		var ball_distance := world_position.distance_to(_pitch.ball.global_position)
+		if ball_distance <= _pitch.ball.get_radius() + DRAG_PICK_PADDING + 2.0 and ball_distance < best:
+			best = ball_distance
+			_drag_target = _pitch.ball
+	if _drag_target is Unit:
+		# 拖走前清掉运动与持续状态；技能栏位与冷却保留。
+		(_drag_target as Unit).reset_state()
+
+
+## 拖动目标时夹在场地内部并留出目标半径；位置立即成为新的重置站位。
+func _drag_to(world_position: Vector2) -> void:
+	if _drag_target == null or not is_instance_valid(_drag_target):
+		_drag_target = null
+		return
+	var margin := DRAG_FIELD_MARGIN
+	if _drag_target is Unit:
+		margin += (_drag_target as Unit).get_body_radius()
+	elif _drag_target == _pitch.ball:
+		margin += _pitch.ball.get_radius()
+	var bounds := _pitch.field_bounds.grow(-margin)
+	var clamped := Vector2(
+		clampf(world_position.x, bounds.position.x, bounds.end.x),
+		clampf(world_position.y, bounds.position.y, bounds.end.y))
+	_pitch.set_skill_lab_home(_drag_target, clamped)

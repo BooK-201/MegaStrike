@@ -19,11 +19,16 @@ var power_scale := 1.0
 ## 本帧要释放的技能栏位（从 0 起）；-1 表示不使用技能，由 AI 策略按需写入。
 var skill_slot := -1
 
-## 技能释放方向；零向量时使用 Unit 的默认方向。
+## 技能释放方向；指定落点类技能（跳跃、史莱姆弹跳）在此保存相对施放者的落点向量。
+## 零向量时使用 Unit 的默认方向。
 var skill_direction := Vector2.ZERO
 
 ## 本次技能意图是否为“松开蓄力技能”；true 时由 Pitch 调用 Unit.release_skill_hold()。
 var skill_release := false
+
+## 蓄力期间的瞄准目标方向；非零时由 Pitch 交给 Unit 按技能角速度逐步转向。
+## 与 skill_slot/skill_direction 相互独立：只更新瞄准，不会重新蓄力或开始冷却。
+var charge_aim_direction := Vector2.ZERO
 
 ## 本帧是否主动停止火箭冲撞；true 时由 Pitch 调用 Unit.request_stop_rocket_charge()。
 var stop_charge := false
@@ -38,4 +43,5 @@ func reset() -> void:
 	skill_slot = -1
 	skill_direction = Vector2.ZERO
 	skill_release = false
+	charge_aim_direction = Vector2.ZERO
 	stop_charge = false

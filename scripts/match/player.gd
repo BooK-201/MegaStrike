@@ -4,7 +4,8 @@ extends Unit
 ## 玩家角色：在 Unit 模板上增加键鼠操控。
 ## 移动：WASD 或方向键（八方向）；击打：鼠标左键，方向为玩家指向鼠标；
 ## 第一技能：鼠标右键；第二技能：Shift。技能方向同样指向鼠标。
-## 技能改为按住显示半透明预览、松开时按当前朝向释放。
+## 技能改为按住显示半透明预览、松开时按当前朝向释放；瞄准期间可按 C 取消本次瞄准且不释放。
+## 按住蓄力的技能（超新星、冰锥）属于蓄力状态，不使用瞄准取消。
 ## 只负责读取本机输入；比赛状态、胜负与结算仍由比赛层决定。
 
 ## 是否读取键鼠输入；作者观察场把玩家单位也交给 AI 时关闭，避免两套控制互相覆盖。
@@ -74,6 +75,10 @@ func _update_skill_aim() -> void:
 	if is_skill_use_locked() and not is_skill_charging(_aim_slot):
 		_clear_skill_aim()
 		return
+	# 按 C 只取消“瞄准”：清除预览、不释放且不影响冷却；正在蓄力的技能不在此列。
+	if Input.is_action_just_pressed("player_skill_cancel") and not is_skill_charging(_aim_slot):
+		_clear_skill_aim()
+		return
 
 	var aim_direction := _current_aim_direction()
 	var action := _skill_action_name(_aim_slot)
@@ -126,6 +131,22 @@ func _clear_skill_aim() -> void:
 func _current_aim_direction() -> Vector2:
 	var aim := get_global_mouse_position() - global_position
 	return aim if not aim.is_zero_approx() else facing
+
+
+## 弹簧连跳每次落地时读取鼠标当前位置，作为下一跳的落点向量（由运行时限制在射程内）。
+## 本机输入关闭（作者观察场把玩家交给 AI）时使用 AI 控制器写入的目标。
+func get_chained_jump_hop_offset(hops_left: int, cast_range: float) -> Vector2:
+	if input_enabled:
+		return _current_aim_direction()
+	return super.get_chained_jump_hop_offset(hops_left, cast_range)
+
+## 弹簧连跳的飞行预览：下一跳的方向取“当前这一跳的落点 → 鼠标”，
+## 与落地那一刻 get_chained_jump_hop_offset() 的取值一致，并随鼠标实时更新。
+func get_chained_jump_preview_offset(from_position: Vector2) -> Vector2:
+	if input_enabled:
+		var aim := get_global_mouse_position() - from_position
+		return aim if not aim.is_zero_approx() else facing
+	return super.get_chained_jump_preview_offset(from_position)
 
 
 ## 技能栏位对应的输入动作名。

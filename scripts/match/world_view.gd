@@ -18,6 +18,8 @@ class UnitSnapshot extends RefCounted:
 	var body_radius: float
 	var attack_radius: float
 	var strike_ready: bool
+	## 普通击打剩余的冷却时间；用于判断“谁能先接到球”时，冷却中的人不能立即出脚。
+	var strike_cooldown_left: float
 	var ball_in_range: bool
 	## 当前生命值与上限；技能 AI 用它们评估打残、打失衡的价值。
 	var health: float
@@ -25,6 +27,11 @@ class UnitSnapshot extends RefCounted:
 	## 目标当前是否处于眩晕 / 失衡；两者都是值得追击或打伤害的窗口。
 	var stunned: bool
 	var imbalanced: bool
+	## 控制状态：是否冰冻、冰冻剩余时长与灼伤剩余时长；供新技能 AI 避免把相冲效果浪费在错误目标上。
+	var frozen: bool
+	var burning: bool
+	var freeze_time_left: float
+	var burn_time_left: float
 
 	## 技能栏位快照：每个栏位一项，索引与 Unit 的技能栏位一致；空栏位的 id 为空字符串。
 	var skill_ids: Array[StringName] = []
@@ -35,6 +42,8 @@ class UnitSnapshot extends RefCounted:
 	var skill_charging: Array[bool] = []
 	## 每个栏位已蓄力的时间，单位：秒；未蓄力时为 0。
 	var skill_charge_elapsed: Array[float] = []
+	## 每个栏位蓄力期间当前实际瞄准方向（与 AI 松开时使用的方向一致）；未蓄力时为零向量。
+	var skill_charge_direction: Array[Vector2] = []
 	## 技能定义引用（与栏位同索引，空栏位为 null）；只读共享资源，供 AI 读取技能参数。
 	var skills: Array[Skill] = []
 
@@ -65,10 +74,18 @@ class UnitSnapshot extends RefCounted:
 	## 当前仍存活的己方炮台数量。
 	var active_turret_count: int = 0
 
+## 敌方炮台的只读快照；滚动出击的首次接触推演需要知道它们会提前挡住滚动。
+class TurretSnapshot extends RefCounted:
+	var team: int
+	var position: Vector2
+	var body_radius: float
+
 var ball_position := Vector2.ZERO
 var ball_velocity := Vector2.ZERO
 var ball_deceleration := 0.0
 var ball_radius := 0.0
+## 球当前是否被召唤物包裹控制；此时任何技能都停不住、也撞不到它。
+var ball_attack_protected := false
 ## 球撞弹力墙后的固定加速量；由 Pitch 从 Ball 同步，仅用于 AI 球路预测。
 var ball_bounce_wall_speed_bonus := 0.0
 var field_bounds := Rect2()
@@ -78,6 +95,10 @@ var right_goal_position := Vector2.ZERO
 var goal_center_y := 0.0
 var goal_half_height := MapPreset.CELL_SIZE * float(MapPreset.GOAL_OPENING_CELLS) * 0.5
 var units: Array[UnitSnapshot] = []
+## 当前所有存活炮台的只读快照（双方都列出，使用方按队伍过滤）。
+var turrets: Array[TurretSnapshot] = []
+## 只读物理空间查询入口；需要判断墙体几何的技能 AI 用它做圆形扫掠，不写入物理世界。
+var wall_space: PhysicsDirectSpaceState2D
 
 ## 当前地图的只读地形查询层；没有地形时相关查询退化为空场地。
 var terrain: TerrainMap

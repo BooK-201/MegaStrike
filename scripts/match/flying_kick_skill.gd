@@ -1,7 +1,7 @@
 class_name FlyingKickSkill
 extends Skill
 
-## 飞踢：沿瞄准方向冲刺一段距离；途中碰到的球与敌方角色各受到一次攻击。
+## 飞踢：沿瞄准方向冲刺一段距离；冲刺路径形成的矩形区域内的球与敌方角色各受到一次攻击。
 ## 冲刺期间无法行动；撞墙或冲刺时间结束后停止。
 
 @export_group("飞踢")
@@ -17,7 +17,7 @@ extends Skill
 @export var knockback_duration: float = 0.25
 ## 命中球时赋予球的击飞速度，单位：像素/秒。
 @export var ball_kick_speed: float = 280.0
-## 命中范围在角色体型半径之外额外增加的半径，单位：像素。
+## 命中矩形在角色体型半径之外额外增加的半宽，单位：像素。
 @export var hit_radius_padding: float = 10.0
 
 

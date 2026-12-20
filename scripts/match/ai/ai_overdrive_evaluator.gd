@@ -2,6 +2,9 @@ extends AiSkillEvaluator
 
 ## 由 AiController 拆出的独立技能决策器；参数、状态与日志仍由控制器统一持有。
 ## 尝试用过载加速：热量足够、当前正在移动且目标较远时使用；效果结束后由 Unit 开始冷却。
+## 不消耗热量的配置下，用于估算输出时长的上限。
+const UNBOUNDED_DURATION_ESTIMATE := 10.0
+
 func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var skill_name := "过载加速"
 	var has_slot := false
@@ -27,7 +30,18 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			reason_text = "离目标较近"
 			continue
 		var multiplier := maxf(overdrive.speed_multiplier, 1.0)
-		var distance_gain := target_distance * (1.0 - 1.0 / multiplier)
+		# 过载持续到当前热量耗尽：按现有热量与消耗速率估算可用时长，再把加速收益限制在该时长内。
+		var heat := 0.0
+		if slot < self_state.skill_heat.size():
+			heat = maxf(self_state.skill_heat[slot], 0.0)
+		var drain := maxf(overdrive.heat_drain_per_second, 0.0)
+		var boost_duration := UNBOUNDED_DURATION_ESTIMATE if drain <= 0.0 else heat / drain
+		var extra_distance := maxf(self_state.move_speed, 0.0) * (multiplier - 1.0) * boost_duration
+		var distance_gain := minf(target_distance * (1.0 - 1.0 / multiplier), extra_distance)
+		if distance_gain <= 0.001:
+			reason_code = "no_gain"
+			reason_text = "当前热量撑不起有效加速"
+			continue
 		var advantage := ai._evaluate_positional_advantage(
 			world, self_state, ai.target_position, distance_gain)
 		var value := float(advantage["value"])

@@ -50,7 +50,7 @@ func _on_body_entered(body: Node) -> void:
 		var target := body as Unit
 		if target.team == team or target.is_invulnerable():
 			return
-		target.take_light_hit(damage, direction, knockback_speed, knockback_duration)
+		target.take_light_hit(damage, direction, knockback_speed, knockback_duration, owner_unit)
 		_consume()
 		return
 

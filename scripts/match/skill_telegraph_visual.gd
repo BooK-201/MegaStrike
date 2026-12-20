@@ -1,7 +1,7 @@
 class_name SkillTelegraphVisual
 extends Node2D
 
-## 带前摇的范围技能占位视觉：支持扇形、指定方向上的圆形与摆锤击的圆形加连接长条。
+## 带前摇的范围技能占位视觉：支持扇形、指定方向上的圆形、摆锤击复合区域与矩形路径。
 ## 作为施放者的子节点，前摇与命中高亮始终跟随施放者当前位置。
 ## 前摇期间显示较淡覆盖层与攻击范围，命中生效时短暂变亮，然后消失。
 ## 我方使用蓝色、敌方使用红色，敌方的不透明度略高。
@@ -10,7 +10,7 @@ extends Node2D
 ## 临时技能效果分组；重新开球时由球场统一清理。
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
 
-enum Shape { FAN, CIRCLE, FLAIL }
+enum Shape { FAN, CIRCLE, FLAIL, RECT }
 
 ## 我方与敌方的范围配色；敌方填充和描边的不透明度都略高。
 const OWN_RANGE_COLOR := Color(0.2, 0.65, 1.0, 1.0)
@@ -38,6 +38,9 @@ var offset_distance := 0.0
 var radius := 0.0
 ## 摆锤击连接角色与圆形的长条宽度；只用于 FLAIL。
 var strip_width := 0.0
+## 光之刃等矩形路径技能的前向长度与宽度；只用于 RECT（局部 +x 为朝向）。
+var rect_length := 0.0
+var rect_width := 0.0
 var windup_time := 0.0
 var impact_duration := 0.0
 var color := OWN_RANGE_COLOR
@@ -107,6 +110,20 @@ func _has_valid_action() -> bool:
 	)
 
 
+## 外部确认命中时立即进入亮显阶段，并不再依赖原行动锁；供光之刃瞬移后把高亮留在原路径。
+func begin_impact() -> void:
+	if _dismissed:
+		return
+	_elapsed = maxf(windup_time, _elapsed)
+	_impact_started = true
+	_impact_elapsed = 0.0
+	caster = null
+	action_token = -1
+	queue_redraw()
+	if maxf(impact_duration, 0.0) <= 0.0:
+		dismiss()
+
+
 ## 由球场或调试切换清理：立即停止并消失。
 func dismiss() -> void:
 	if _dismissed:
@@ -131,6 +148,13 @@ func _draw() -> void:
 	var outline := color
 	outline.a = SkillTelegraphVisual.get_outline_alpha(team)
 
+	if shape == Shape.RECT:
+		var rect := Rect2(0.0, -maxf(rect_width, 0.0) * 0.5, maxf(rect_length, 0.0), maxf(rect_width, 0.0))
+		draw_rect(rect, fill)
+		draw_rect(rect, outline, false, LINE_WIDTH, true)
+		draw_line(Vector2.ZERO, Vector2(maxf(rect_length, 0.0), 0.0), outline, LINE_WIDTH, true)
+		return
+
 	if shape == Shape.CIRCLE or shape == Shape.FLAIL:
 		var center := Vector2(maxf(offset_distance, 0.0), 0.0)
 		if shape == Shape.FLAIL:
@@ -141,6 +165,8 @@ func _draw() -> void:
 				draw_rect(strip_rect, outline, false, LINE_WIDTH, true)
 		draw_circle(center, maxf(radius, 0.0), fill)
 		draw_arc(center, maxf(radius, 0.0), 0.0, TAU, 36, outline, LINE_WIDTH, true)
+		if shape == Shape.FLAIL:
+			return
 		draw_line(center, center + Vector2(maxf(radius, 0.0) * 0.9, 0.0), outline, LINE_WIDTH + 0.5, true)
 		draw_colored_polygon(PackedVector2Array([
 			center + Vector2(maxf(radius, 0.0) * 0.9 + 8.0, 0.0),

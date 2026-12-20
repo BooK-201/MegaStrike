@@ -8,6 +8,8 @@ extends CharacterBody2D
 
 ## 每物理帧最多处理的连续碰撞次数，避免墙角处死循环。
 const MAX_COLLISIONS_PER_FRAME := 4
+## 球所在分组；供运动屏障检测需要推动的球。
+const GROUP_NAME: StringName = &"balls"
 
 ## 球被一次攻击重定向时发出；attacker 为攻击者，可能为空（调试或其他非攻击重定向）。
 signal attacked(attacker: Node)
@@ -37,10 +39,23 @@ var spawn_point: Node2D
 var _trail_positions: Array[Vector2] = []
 var _trail_ages: Array[float] = []
 
+## 被召唤物包裹控制期间：球不移动、关闭球碰撞层，并且忽略一切攻击与推动。
+var _attack_protected := false
+var _controller: Node = null
+## 进入控制前的球碰撞层，解除控制时原样恢复。
+var _saved_collision_layer := 2
+
 @onready var body_shape: CollisionShape2D = $CollisionShape2D
 
 
+func _ready() -> void:
+	_saved_collision_layer = collision_layer
+	add_to_group(GROUP_NAME)
+
+
 func _physics_process(delta: float) -> void:
+	if _attack_protected:
+		return
 	if trail_enabled:
 		_age_trail(delta)
 	elif not _trail_positions.is_empty():
@@ -81,11 +96,31 @@ func _move_and_bounce(delta: float) -> void:
 			if (collider as Goal).take_hit():
 				return
 
+		if collider is SkillBarrier:
+			var speed_before := velocity.length()
+			if receive_barrier_push((collider as SkillBarrier).get_push_velocity()):
+				# 被屏障推着走：用推动后的速度走完本帧剩余位移，不再按原来的慢速反射。
+				var remaining_time := collision.get_remainder().length() / maxf(speed_before, 0.001)
+				motion = velocity * remaining_time
+				continue
+
 		var normal := collision.get_normal()
 		velocity = velocity.bounce(normal)
 		motion = collision.get_remainder().bounce(normal)
 		if _is_bounce_wall(collider):
 			_apply_bounce_wall_bonus()
+
+
+## 运动屏障推挤球：球比屏障的推动速度慢时（含静止与低速来球），速度直接取屏障的推动速度，
+## 不叠加球的原有速度；球本来就不慢于屏障时返回 false，由碰撞按原反射规则处理。
+func receive_barrier_push(push_velocity: Vector2) -> bool:
+	if _attack_protected:
+		return false
+	var push_speed := push_velocity.length()
+	if push_speed <= 0.0 or velocity.length() >= push_speed:
+		return false
+	velocity = push_velocity
+	return true
 
 
 ## 碰撞体是否属于弹力墙；由 MapTerrain 在弹力墙碰撞体上标记。
@@ -178,7 +213,10 @@ func _draw() -> void:
 ## 重定向球：速度设为 speed，方向设为 direction。
 ## speed <= 0 或 direction 为零向量时停球。
 ## 传入 attacker 时发出 attacked 信号，供球场结算攻击命中球的经验（D-070）。
+## 球被召唤物包裹控制期间忽略任何攻击重定向；只有控制者调用 release_hold_and_kick() 才能踢出。
 func redirect(speed: float, direction: Vector2, attacker: Node = null) -> void:
+	if _attack_protected:
+		return
 	if speed <= 0.0 or direction.is_zero_approx():
 		velocity = Vector2.ZERO
 	else:
@@ -186,6 +224,65 @@ func redirect(speed: float, direction: Vector2, attacker: Node = null) -> void:
 
 	if attacker != null and is_instance_valid(attacker):
 		attacked.emit(attacker)
+
+
+## 球当前是否被某个召唤物包裹控制并免疫攻击。
+func is_attack_protected() -> bool:
+	return _attack_protected
+
+
+## 当前控球者是否为指定节点；未被控制或控球者不同时返回 false。
+func is_attack_protected_by(controller: Node) -> bool:
+	return _attack_protected and _controller == controller
+
+
+## 由召唤物开始包裹球：停球、清除拖尾并暂时关闭球所在的碰撞层，之后球不再移动或被攻击。
+## 同一时间只允许一个控球者；已被控制时返回 false。
+func begin_hold(controller: Node) -> bool:
+	if _attack_protected or controller == null or not is_instance_valid(controller):
+		return false
+	_attack_protected = true
+	_controller = controller
+	collision_layer = 0
+	velocity = Vector2.ZERO
+	clear_trail()
+	return true
+
+
+## 解除包裹并使球重新可被攻击；controller 为空时允许球场重置强制解除。
+## 控制者不匹配时不改变状态，返回 false。
+func cancel_hold(controller: Node = null) -> bool:
+	if not _attack_protected:
+		return false
+	if controller != null and _controller != controller:
+		return false
+	_attack_protected = false
+	_controller = null
+	velocity = Vector2.ZERO
+	# 可能在物理信号回调中被清除；延迟恢复，并跳过已经被新一次包裹接管的情况。
+	call_deferred("_restore_collision_layer")
+	return true
+
+
+## 由控球召唤物在包裹时间结束后踢出球：解除保护、恢复碰撞层，再按给定方向与速度重定向。
+## 只有当前控球者能调用；成功后仍会像普通击球一样发出 attacked 信号。
+func release_hold_and_kick(
+	speed: float, direction: Vector2, attacker: Node = null, controller: Node = null
+) -> bool:
+	if not _attack_protected or _controller == null or _controller != controller:
+		return false
+	_attack_protected = false
+	_controller = null
+	collision_layer = _saved_collision_layer
+	velocity = Vector2.ZERO
+	redirect(speed, direction, attacker)
+	return true
+
+
+## 延迟恢复已解除保护的球碰撞层；若球在延迟执行前又被包裹，则保持关闭。
+func _restore_collision_layer() -> void:
+	if not _attack_protected:
+		collision_layer = _saved_collision_layer
 
 
 ## 当前碰撞半径；供 AI 判断有效击打距离。
@@ -201,6 +298,7 @@ func set_spawn_point(point: Node2D) -> void:
 
 ## 回到重生点并清空速度；未配置重生点时只清空速度。
 func respawn() -> void:
+	cancel_hold()
 	velocity = Vector2.ZERO
 	clear_trail()
 	if is_instance_valid(spawn_point):

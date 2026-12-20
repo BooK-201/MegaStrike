@@ -1,11 +1,11 @@
 class_name RunState
 extends RefCounted
 
-## 一次 Run 的数据：随机种子与队伍。
+## 一次 Run 的数据：随机种子、队伍与赛事。
 ##
-## 随机约定：只有“明确由随机种子决定”的生成（当前是队友、每场地图与每场对手队伍）才使用种子随机流；
+## 随机约定：只有“明确由随机种子决定”的生成（当前是队友与每场地图）才使用种子随机流；
 ## 其他随机（例如界面上留空时自动生成种子）走全局随机，不消耗种子流，
-## 这样同一个种子在同一操作顺序下总能得到同一支队伍、地图序列与对手队伍序列。
+## 这样同一个种子在同一操作顺序下总能得到同一支队伍与同一地图序列。
 
 ## 默认开局随机队友数量；玩家本人固定占用门将位，四名队友竞争两个前锋位。
 const TEAMMATE_COUNT: int = 4
@@ -37,8 +37,8 @@ var _seed_rng := RandomNumberGenerator.new()
 ## 独立地图随机流；每场进入准备阶段时推进一次，不消耗队伍生成流。
 var _map_rng := RandomNumberGenerator.new()
 
-## 独立对手队伍随机流；每场进入准备阶段时推进一次，不与地图随机流互相消耗。
-var _opponent_rng := RandomNumberGenerator.new()
+## 当前届赛事；由 start_tournament() 创建，新 Run 开始时清空。
+var tournament: TournamentState
 
 
 ## 开始新 Run：先按所选角色生成玩家本人，再按随机种子抽取队友。
@@ -92,8 +92,31 @@ func start_new_run(
 	run_seed = seed_value
 	_seed_rng.seed = run_seed
 	_map_rng.seed = hash("%d:map" % seed_value)
-	_opponent_rng.seed = hash("%d:opponent" % seed_value)
+	tournament = null
 	return true
+
+
+## 创建并启动本届 16 队淘汰赛；失败时不改变已有赛事与 Run 状态。
+func start_tournament(team_table: TeamTable, player_label: String = "你") -> bool:
+	if roster.is_empty():
+		push_error("RunState：队伍尚未创建，无法创建赛事。")
+		return false
+	var new_tournament := TournamentState.new()
+	if not new_tournament.start(team_table, player_label):
+		return false
+	tournament = new_tournament
+	return true
+
+
+## 记录玩家在 round_index 轮的赛事结果：x 为我方得分，y 为对手得分；先校验再交给赛事推进。
+## 返回结算文案；比分非法、轮次不匹配或本场已经结算时不改状态并返回空字符串。
+func record_tournament_result(own_score: int, enemy_score: int, round_index: int) -> String:
+	if tournament == null or tournament.is_finished:
+		return ""
+	if own_score < 0 or enemy_score < 0 or own_score == enemy_score:
+		push_error("RunState：赛事比分为平局或负数，无法用于淘汰赛结算。")
+		return ""
+	return tournament.record_player_result(own_score > enemy_score, round_index)
 
 
 ## 抽取下一场地图索引；每次调用推进独立地图随机流。
@@ -102,14 +125,6 @@ func roll_next_map_index(map_count: int) -> int:
 	if map_count <= 0:
 		return -1
 	return _map_rng.randi_range(0, map_count - 1)
-
-
-## 抽取下一场对手队伍索引；每次调用推进独立对手随机流。
-## team_count <= 0 时返回 -1。
-func roll_next_opponent_index(team_count: int) -> int:
-	if team_count <= 0:
-		return -1
-	return _opponent_rng.randi_range(0, team_count - 1)
 
 
 ## 按 id 查找队伍里的队员；找不到或 id 为空时返回 null。

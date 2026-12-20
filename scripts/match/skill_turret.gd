@@ -12,10 +12,6 @@ const GROUP_NAME: StringName = &"turrets"
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
 
 const PROJECTILE_SCENE: PackedScene = preload("res://scenes/match/skill_turret_projectile.tscn")
-const BODY_COLOR := Color(0.72, 0.5, 0.22, 1.0)
-const BODY_INNER_COLOR := Color(1.0, 0.82, 0.38, 1.0)
-const OUTLINE_COLOR := Color(0.18, 0.12, 0.05, 0.95)
-const HEALTH_BAR_COLOR := Color(0.95, 0.55, 0.2, 1.0)
 const HEALTH_BAR_BACK_COLOR := Color(0.08, 0.06, 0.04, 0.9)
 
 ## 召唤者与来源技能栏位；用于跳过己方单位与按栏位清理。
@@ -23,6 +19,8 @@ var owner_unit: Unit
 var source_slot := -1
 ## 所属队伍；与召唤者一致。
 var team: int = Unit.TEAM_OWN
+## 炮台本体与血条的主色；部署前由 DeployTurretSkill 同步为召唤者的队伍主色。
+@export var body_color: Color = Color(0.2, 0.7, 1, 1)
 
 ## 炮台数值；由 DeployTurretSkill 在加入场景前写入。
 @export var max_health: float = 80.0
@@ -252,12 +250,14 @@ func _notify_removed() -> void:
 
 func _draw() -> void:
 	var radius := get_body_radius()
+	var inner_color := body_color.lightened(0.28)
+	var outline_color := body_color.darkened(0.65)
 	# 仅旋转炮台本体图案；血条保持水平，不随炮口方向旋转。
 	draw_set_transform(Vector2.ZERO, _aim_direction.angle(), Vector2.ONE)
-	draw_circle(Vector2.ZERO, radius, BODY_COLOR)
-	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 24, OUTLINE_COLOR, 1.5, true)
-	draw_circle(Vector2.ZERO, radius * 0.52, BODY_INNER_COLOR)
-	draw_line(Vector2(radius * 0.35, 0.0), Vector2(radius + 5.0, 0.0), OUTLINE_COLOR, 3.0, true)
+	draw_circle(Vector2.ZERO, radius, body_color)
+	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 24, outline_color, 1.5, true)
+	draw_circle(Vector2.ZERO, radius * 0.52, inner_color)
+	draw_line(Vector2(radius * 0.35, 0.0), Vector2(radius + 5.0, 0.0), outline_color, 3.0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	var width := radius * 2.4
@@ -268,4 +268,4 @@ func _draw() -> void:
 	if max_health > 0.0:
 		ratio = clampf(health / max_health, 0.0, 1.0)
 	if ratio > 0.0:
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)), HEALTH_BAR_COLOR)
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)), body_color)

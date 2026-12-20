@@ -2,12 +2,12 @@ class_name SkillBurstMissile
 extends Area2D
 
 ## 爆裂飞弹投射物：由 BurstMissileSkill 生成并配置参数。
-## 命中墙、球门、屏障、敌方角色或球时，在命中点产生一次小型重攻击爆炸并消失。
-## 队友与跳跃空中的角色不会被命中，投射物会继续飞行。
+## 命中墙、球门、屏障、敌方角色、敌方召唤物或球时，在命中点产生一次小型重攻击爆炸并消失。
+## 队友、己方召唤物与跳跃空中的角色不会被命中，投射物会继续飞行。
 
 ## 临时技能效果分组；重新开球时由球场统一清理。
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
-const RADIUS := 5.0
+const RADIUS := 15.0
 const BODY_COLOR := Color(1.0, 0.35, 0.25, 1.0)
 const TRAIL_COLOR := Color(1.0, 0.75, 0.45, 0.65)
 
@@ -57,6 +57,11 @@ func _on_body_entered(body: Node) -> void:
 		if owner_unit == null or target.team == owner_unit.team:
 			return
 		if target.is_invulnerable():
+			return
+	# 己方召唤物（炮台、史莱姆召唤物、礼花气球）不阻挡己方飞弹；敌方召唤物仍会引爆飞弹。
+	if body is SkillTurret:
+		var turret := body as SkillTurret
+		if owner_unit == null or turret.team == owner_unit.team or not turret.is_alive():
 			return
 
 	_explode_at_hit_point()

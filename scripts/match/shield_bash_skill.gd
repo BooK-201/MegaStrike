@@ -10,7 +10,7 @@ const BARRIER_SCENE: PackedScene = preload("res://scenes/match/skill_barrier.tsc
 ## 突进速度，单位：像素/秒。
 @export var dash_speed: float = 180.0
 ## 突进持续时间，单位：秒。
-@export var dash_duration: float = 0.15
+@export var dash_duration: float = 0.3
 ## 屏障中心距自身的距离，单位：像素；用于紧贴自身。
 @export var barrier_spawn_distance: float = 14.0
 ## 屏障沿自身高度方向的长度，单位：像素。

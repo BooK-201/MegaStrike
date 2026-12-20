@@ -26,6 +26,12 @@ func update_active(_world: WorldView, _self_state: WorldView.UnitSnapshot) -> bo
 	return false
 
 
+## 处理本技能正在进行的按住蓄力（逐步瞄准、按时松开）；返回 true 表示本帧已接管蓄力控制，
+## 控制器会跳过统一择优与反应延迟，避免蓄满后被其他技能候选或击打候选抢走意图。
+func handle_charge(_world: WorldView, _self_state: WorldView.UnitSnapshot) -> bool:
+	return false
+
+
 ## 当前单位是否装备了这个技能；默认没有，由对应评估器覆盖。
 func has_skill(_self_state: WorldView.UnitSnapshot) -> bool:
 	return false

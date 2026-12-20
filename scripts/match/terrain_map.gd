@@ -239,8 +239,15 @@ func is_standable_circle(position: Vector2, radius: float) -> bool:
 
 
 ## 计算跳跃落点：目标可站立时直接使用；否则沿跳跃方向向前或向后搜索最近的可站立位置。
-## 向前最多搜索一个场地对角线，向后最多搜索本次跳跃距离；找不到时退回起点。
-func find_jump_landing(start: Vector2, direction: Vector2, distance: float, radius: float) -> Vector2:
+## max_landing_distance 不小于 0 时，修正后的落点距起点不能超过它，向前搜索只使用剩余射程；
+## 未提供时保持原行为：向前最多搜索一个场地对角线，向后最多搜索本次目标距离；找不到时退回起点。
+func find_jump_landing(
+	start: Vector2,
+	direction: Vector2,
+	distance: float,
+	radius: float,
+	max_landing_distance: float = -1.0
+) -> Vector2:
 	if direction.is_zero_approx():
 		return start
 
@@ -251,6 +258,8 @@ func find_jump_landing(start: Vector2, direction: Vector2, distance: float, radi
 		return target
 
 	var max_forward := field_bounds.size.length()
+	if max_landing_distance >= 0.0:
+		max_forward = maxf(max_landing_distance - safe_distance, 0.0)
 	var max_backward := safe_distance
 	var max_search := maxf(max_forward, max_backward)
 	var offset := JUMP_LANDING_SEARCH_STEP

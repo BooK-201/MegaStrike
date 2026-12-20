@@ -1,7 +1,8 @@
 class_name HeavyPunchSkill
 extends Skill
 
-## 重拳：角色站定进入前摇，前摇结束后对前方矩形区域内的敌方角色造成重攻击。
+## 重拳：角色站定进入前摇，前摇结束后对前方矩形区域内的敌方角色造成重攻击，
+## 同时把矩形内的球沿施放方向击飞。重攻击默认对角色与球都生效。
 ## 前摇期间被击退（受到重攻击）时打断，但不会重置已经开始的冷却。
 ## 范围用半透明纯色矩形覆盖显示，前摇为较淡的预告，命中时短暂变亮。
 
@@ -18,6 +19,8 @@ extends Skill
 @export var knockback_speed: float = 300.0
 ## 重攻击的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.3
+## 重攻击命中球时赋予球的击飞速度，方向沿施放方向，单位：像素/秒。
+@export var ball_kick_speed: float = 300.0
 ## 命中生效后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.12
 
@@ -72,7 +75,8 @@ func _resolve_after_windup(unit: Unit, token: int, attack_direction: Vector2) ->
 	_apply_hit(unit, attack_direction)
 
 
-## 对前方矩形内的敌方目标（除施放者、队友与跳跃空中目标外）施加伤害与击退。
+## 对前方矩形内的敌方目标（除施放者、队友与跳跃空中目标外）施加伤害与击退，
+## 并把矩形内的球沿施放方向击飞。
 func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 	var side := attack_direction.orthogonal()
 	var half_width := maxf(width, 0.0) * 0.5
@@ -91,7 +95,7 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 		if absf(offset.dot(side)) - radius > half_width:
 			continue
 
-		target.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration)
+		target.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration, unit)
 
 	for node in unit.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 		var turret := node as SkillTurret
@@ -105,3 +109,16 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 		if absf(turret_offset.dot(side)) - turret_radius > half_width:
 			continue
 		turret.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration)
+
+	var ball := SkillArea._find_ball_in_region(
+		unit, unit.global_position, sqrt(attack_reach * attack_reach + half_width * half_width) + 32.0)
+	if ball == null:
+		return
+	var ball_offset := ball.global_position - unit.global_position
+	var ball_radius := ball.get_radius()
+	var ball_forward := ball_offset.dot(attack_direction)
+	if ball_forward + ball_radius < 0.0 or ball_forward - ball_radius > attack_reach:
+		return
+	if absf(ball_offset.dot(side)) - ball_radius > half_width:
+		return
+	ball.redirect(maxf(ball_kick_speed, 0.0), attack_direction, unit)

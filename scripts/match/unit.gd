@@ -11,6 +11,9 @@ signal health_changed(current_health: float, max_health: float)
 ## 单位尝试击打后发出；hit_ball 表示本次是否真正击中了球。
 signal struck(striker: Unit, hit_ball: bool)
 
+## 实际扣除生命值时发出；source 为造成这次伤害的单位，可能为空（无来源扣血）。
+signal damaged(amount: float, source: Unit)
+
 ## 火箭冲撞撞到墙体时发出；carried_target 表示是否顶着敌方目标撞墙。供球场播放镜头震动。
 signal rocket_charge_wall_hit(striker: Unit, carried_target: bool)
 
@@ -34,11 +37,13 @@ const JUMP_TRAIL_COLOR := Color(0.55, 0.8, 1.0, 0.5)
 const JUMP_LANDING_RING_COLOR := Color(0.55, 0.8, 1.0, 0.8)
 ## 飞踢冲刺起点到当前位置的轨迹颜色。
 const FLY_KICK_TRAIL_COLOR := Color(1.0, 0.65, 0.35, 0.55)
-## 飞踢命中范围的占位圈颜色。
-const FLY_KICK_RING_COLOR := Color(1.0, 0.65, 0.35, 0.7)
+## 飞踢命中矩形区域的描边颜色。
+const FLY_KICK_AREA_COLOR := Color(1.0, 0.65, 0.35, 0.7)
 ## 过载热量条的填充色与底色。
 const OVERDRIVE_HEAT_COLOR := Color(1.0, 0.68, 0.2, 0.95)
 const OVERDRIVE_HEAT_BACK_COLOR := Color(0.25, 0.2, 0.12, 0.85)
+const FREEZE_STATUS_COLOR := Color(0.55, 0.88, 1.0, 0.95)
+const BURN_STATUS_COLOR := Color(1.0, 0.48, 0.16, 0.95)
 
 ## 临时技能效果分组；调试切换技能时按来源栏位清理对应飞弹与屏障。
 const SKILL_EFFECT_GROUP: StringName = &"skill_effects"
@@ -101,11 +106,19 @@ var terrain_map: TerrainMap
 ## 体型倍率：缩放角色外观与碰撞体；攻击范围由体型决定，随体型同步。
 @export var body_scale: float = 1.0
 
+## 攻击范围相对体型半径的默认倍率；召唤物沿用同一换算规则。
+const DEFAULT_ATTACK_RANGE_SCALE: float = 1.6
+
 ## 攻击范围 = 体型（碰撞半径） × 该倍率。
-@export var attack_range_scale: float = 1.6
+@export var attack_range_scale: float = DEFAULT_ATTACK_RANGE_SCALE
 
 ## 击打冷却，单位：秒；所有角色统一为 0.7 秒，不随角色浮动（D-072）。
 @export var strike_cooldown: float = 0.7
+
+## 特质冷却减免：对带 skill_cooldown_tag 词条的技能，冷启动冷却缩减 skill_cooldown_reduction 比例。
+## 由角色快照在生成单位时写入，与具体角色 id 或技能名无关。
+var skill_cooldown_tag: StringName = &""
+var skill_cooldown_reduction: float = 0.0
 
 ## 普通击打对范围内敌方炮台造成的伤害；炮台不承受击退。
 @export var turret_strike_damage: float = 8.0
@@ -143,12 +156,17 @@ var _stun_remaining := 0.0
 
 ## 跳跃的专属运行时；空中位移、落点、碰撞掩码与无敌状态都在其中。
 var _jump: JumpRuntime
+## AI 在弹簧连跳空中时给出的下一跳目标向量；为空时由连跳运行时沿用上一跳向量。
+var _chained_jump_ai_offset := Vector2.ZERO
 
 ## 飞踢冲刺的专属运行时；位移、逐目标命中记录与结算都在其中。
 var _fly_kick: FlyKickRuntime
 
 ## 火箭冲撞的专属运行时；冲撞、惯性、撞人和被顶住的状态都在其中。
 var _rocket_charge: RocketChargeRuntime
+
+## 滚动出击的专属运行时；固定方向滚动、接触与范围重攻击都在其中。
+var _roll_attack: RollingAttackRuntime
 
 ## 盾击等短距离突进的专属运行时。
 var _dash: DashRuntime
@@ -171,6 +189,11 @@ var _flash_tween: Tween
 ## 当前生命值；初始与重新开球后的值由 reset_health() 设为 max_health。
 var health: float = 0.0
 
+## 比赛调试作弊：为 true 时不受攻击、击退、眩晕、冰冻与灼伤影响；不影响跳跃自带的空中无敌。
+var debug_invulnerable := false
+## 比赛调试作弊：为 true 时技能与普通击打不进入冷却，每帧清零剩余冷却。
+var debug_zero_cooldown := false
+
 ## 距离上一次受击的累计时间；用于缓慢恢复与解除失衡。
 var _time_since_last_hit := 0.0
 
@@ -179,6 +202,16 @@ var _imbalanced := false
 
 ## 退出失衡后的快速恢复阶段；回满或再次受击时结束。
 var _fast_recovering := false
+## 冰冻：同一个状态只保留一份；重复施加只累加剩余时间，减速比例取已有效果与新施加中的较大值，不叠加。
+var _freeze_time_left := 0.0
+var _freeze_slow := 0.0
+## 灼伤：期间按间隔扣血并禁止自动恢复；与冰冻相互排斥。
+var _burn_time_left := 0.0
+var _burn_total_duration := 0.0
+var _burn_tick_interval := 0.5
+var _burn_tick_timer := 0.0
+var _burn_damage := 0.0
+var _burn_source: Unit
 
 @onready var body_shape: CollisionShape2D = $CollisionShape2D
 @onready var visual: Polygon2D = $Visual
@@ -188,6 +221,8 @@ var _fast_recovering := false
 func _init() -> void:
 	_rocket_charge = RocketChargeRuntime.new()
 	_rocket_charge.bind(self)
+	_roll_attack = RollingAttackRuntime.new()
+	_roll_attack.bind(self)
 	_jump = JumpRuntime.new()
 	_jump.bind(self)
 	_dash = DashRuntime.new()
@@ -212,8 +247,10 @@ func _ready() -> void:
 func _draw() -> void:
 	_draw_attack_range()
 	_draw_speed_boost_indicator()
+	_draw_status_feedback()
 	_draw_jump_feedback()
 	_draw_fly_kick_feedback()
+	_draw_roll_attack_feedback()
 	_draw_overdrive_heat()
 
 	var bar_rect := Rect2(health_bar_offset - health_bar_size * 0.5, health_bar_size)
@@ -247,6 +284,24 @@ func _draw_speed_boost_indicator() -> void:
 		return
 	draw_arc(Vector2.ZERO, get_body_radius() + 5.0, 0.0, TAU, 32, SPEED_BOOST_RING_COLOR, 2.0, true)
 
+## 在体型外绘制当前冰冻状态或灼伤剩余时间；只作状态提示，不参与判定。
+func _draw_status_feedback() -> void:
+	var ring_radius := get_body_radius() + 8.5
+	if is_burning():
+		var ratio := clampf(_burn_time_left / maxf(_burn_total_duration, 0.001), 0.0, 1.0)
+		draw_arc(
+			Vector2.ZERO, ring_radius, -PI * 0.5, -PI * 0.5 + TAU * ratio,
+			32, BURN_STATUS_COLOR, 2.5, true)
+		for index in range(3):
+			var angle := -PI * 0.5 + TAU * float(index) / 3.0
+			var point := Vector2(cos(angle), sin(angle)) * (ring_radius + 3.0)
+			draw_circle(point, 2.2, BURN_STATUS_COLOR)
+		return
+	if not is_frozen():
+		return
+	draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 32, Color(FREEZE_STATUS_COLOR, 0.45), 2.0, true)
+	draw_circle(Vector2(0.0, -(ring_radius + 3.0)), 2.6, FREEZE_STATUS_COLOR)
+
 ## 跳跃空中画起点到当前位置的轨迹与落点圈；仅占位表现，不参与判定。
 func _draw_jump_feedback() -> void:
 	if not _jump.is_active():
@@ -254,12 +309,20 @@ func _draw_jump_feedback() -> void:
 	draw_line(_jump.get_start_position() - global_position, Vector2.ZERO, JUMP_TRAIL_COLOR, 2.0, true)
 	draw_arc(_jump.get_target_position() - global_position, get_body_radius() + 3.0, 0.0, TAU, 24, JUMP_LANDING_RING_COLOR, 1.5, true)
 
-## 飞踢冲刺期间画出起点到当前位置的轨迹与命中范围圈；仅占位表现，不参与判定。
+## 飞踢冲刺期间画出起点到当前位置的轨迹与已覆盖的矩形命中区域；仅占位表现，不参与判定。
 func _draw_fly_kick_feedback() -> void:
 	if not _fly_kick.is_active():
 		return
-	draw_line(_fly_kick.get_start_position() - global_position, Vector2.ZERO, FLY_KICK_TRAIL_COLOR, 2.0, true)
-	draw_arc(Vector2.ZERO, get_body_radius() + _fly_kick.get_hit_radius_padding(), 0.0, TAU, 24, FLY_KICK_RING_COLOR, 1.5, true)
+	var start_local := _fly_kick.get_start_position() - global_position
+	var kick_direction := _fly_kick.get_direction()
+	draw_line(start_local, Vector2.ZERO, FLY_KICK_TRAIL_COLOR, 2.0, true)
+	var travelled := maxf(-start_local.dot(kick_direction), 0.0)
+	if travelled <= 0.0:
+		return
+	var half_width := get_body_radius() + _fly_kick.get_hit_radius_padding()
+	draw_set_transform(start_local, kick_direction.angle(), Vector2.ONE)
+	draw_rect(Rect2(0.0, -half_width, travelled, half_width * 2.0), FLY_KICK_AREA_COLOR, false, 1.5, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 ## 装备过载类技能时在血条下方画一条热量条；未装备时不绘制。
 func _draw_overdrive_heat() -> void:
@@ -274,13 +337,17 @@ func _draw_overdrive_heat() -> void:
 		draw_rect(Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), OVERDRIVE_HEAT_COLOR)
 
 func _physics_process(delta: float) -> void:
-	_strike_cooldown_left = maxf(_strike_cooldown_left - delta, 0.0)
+	if debug_zero_cooldown:
+		_strike_cooldown_left = 0.0
+	else:
+		_strike_cooldown_left = maxf(_strike_cooldown_left - delta, 0.0)
 	_tick_skill_cooldowns(delta)
 	_tick_skill_heat(delta)
 	_tick_speed_boosts(delta)
 	_tick_knockback_state(delta)
 	_tick_stun_state(delta)
 	_tick_skill_charge(delta)
+	_tick_status_effects(delta)
 	_tick_health_recovery(delta)
 
 	if _rocket_charge.is_carried():
@@ -298,6 +365,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if is_rocket_charge_active():
 		_update_rocket_charge(delta)
+		return
+	if is_roll_attack_active():
+		_roll_attack.update(delta)
 		return
 	if is_dashing():
 		_update_dash(delta)
@@ -321,6 +391,36 @@ func _update_rocket_charge(delta: float) -> void:
 ## 因使用其他技能、蓄力或普通攻击而手动停下冲撞；顶着目标时对其施加提前停止击退。
 func _start_rocket_deceleration(deal_carry_knockback: bool = true) -> void:
 	_rocket_charge.start_deceleration(deal_carry_knockback)
+
+## 滚动出击期间在体型外画出本次攻击范围；仅占位表现，不参与判定。
+func _draw_roll_attack_feedback() -> void:
+	if not _roll_attack.is_active():
+		return
+	var radius := maxf(_roll_attack.get_attack_radius(), get_body_radius())
+	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 40, Color(0.95, 0.68, 0.34, 0.75), 2.0, true)
+
+## 开始一段固定方向的滚动出击；启动前会清除跳跃、飞踢、冲撞与其他突进状态。
+func start_roll_attack(
+	direction: Vector2,
+	speed: float,
+	duration: float,
+	damage: float,
+	attack_radius: float,
+	knockback_speed: float,
+	knockback_duration: float,
+	slot: int = -1
+) -> bool:
+	return _roll_attack.start(
+		direction, speed, duration, damage, attack_radius,
+		knockback_speed, knockback_duration, slot)
+
+## 结束滚动出击并立即停止位移。
+func _finish_roll_attack() -> void:
+	_roll_attack.finish()
+
+## 是否正在滚动出击。
+func is_roll_attack_active() -> bool:
+	return _roll_attack.is_active()
 
 ## 开始一段固定方向的火箭冲撞；启动前会清除跳跃、飞踢、击退与其他冲刺状态。
 func start_rocket_charge(
@@ -396,6 +496,8 @@ func is_rocket_carried() -> bool:
 
 ## 被火箭冲撞捕获：打断自身位移与前摇，进入无法主动行动的状态。
 func begin_rocket_carry(carrier: Unit) -> bool:
+	if debug_invulnerable:
+		return false
 	return _rocket_charge.begin_carry(carrier)
 
 ## 由冲撞者解除自己的捕获关系。
@@ -409,7 +511,10 @@ func _update_dash(delta: float) -> void:
 
 ## 技能冷却只在单位物理处理运行时推进；开球/进球冻结期间暂停，但剩余时间保留。
 func _tick_skill_cooldowns(delta: float) -> void:
-	_skill_loadout.tick_cooldowns(delta)
+	if debug_zero_cooldown:
+		_skill_loadout.clear_cooldowns()
+	else:
+		_skill_loadout.tick_cooldowns(delta)
 
 
 ## 推进过载类技能的热量；具体栏位热量与加速状态由运行时代为管理。
@@ -549,6 +654,17 @@ func is_skill_charging(slot: int) -> bool:
 func get_skill_charge_elapsed(slot: int) -> float:
 	return _skill_action.get_charge_elapsed(slot)
 
+
+## 设置 AI 蓄力期间的瞄准目标：由运行时按技能角速度逐步转向，不直接改写当前方向。
+func set_skill_charge_aim(direction: Vector2) -> void:
+	_skill_action.set_charge_aim(direction)
+
+
+## 指定蓄力栏位当前实际瞄准方向；未蓄力时返回零向量。
+func get_skill_charge_direction(slot: int) -> Vector2:
+	return _skill_action.get_charge_direction(slot)
+
+
 ## 由蓄力技能在进入行动锁后调用，登记本次蓄力状态。
 func start_skill_charge(slot: int, token: int, direction: Vector2) -> void:
 	_skill_action.start_charge(slot, token, direction)
@@ -584,15 +700,18 @@ func is_action_locked() -> bool:
 		or is_stunned()
 		or is_invulnerable()
 		or is_rocket_carried()
+		or is_roll_attack_active()
 	)
 
-## 是否因其他行动锁而暂时不能使用技能；火箭冲撞可被其他技能打断，因此不计入。
+## 是否因其他行动锁或正在蓄力而暂时不能使用其他技能；火箭冲撞可被其他技能打断，因此不计入。
 func is_skill_use_locked() -> bool:
 	return (
 		_skill_action.has_action_lock()
+		or _skill_action.has_charge()
 		or _knockback_remaining > 0.0
 		or _fly_kick.is_active()
 		or is_dashing()
+		or is_roll_attack_active()
 		or is_invulnerable()
 		or is_stunned()
 		or is_rocket_carried()
@@ -605,6 +724,7 @@ func is_strike_locked() -> bool:
 		or _knockback_remaining > 0.0
 		or _fly_kick.is_active()
 		or is_dashing()
+		or is_roll_attack_active()
 		or is_rocket_charge_active()
 		or is_stunned()
 		or is_rocket_carried()
@@ -619,10 +739,43 @@ func is_stunned() -> bool:
 func is_invulnerable() -> bool:
 	return _jump.is_active()
 
-## 向指定方向开始一次快速跳跃；期间无法移动或释放其他技能、不会受到攻击、仍可击打，并可越过墙体。
-## 落点会交给地形查询；若目标在墙内，沿跳跃方向就近调整到可站立位置。slot 记录来源技能栏位。
-func start_jump(direction: Vector2, speed: float, duration: float, slot: int = -1) -> bool:
-	return _jump.start(direction, speed, duration, slot)
+## 向射程内的指定落点开始一次跳跃；期间无法移动或释放其他技能、不会受到攻击、仍可击打，并可越过墙体。
+## target_offset 是相对起点的落点向量；地形修正不会超出 cast_range，滞空时间恒为 duration。
+## slot 记录来源技能栏位。
+func start_jump(
+	target_offset: Vector2, cast_range: float, duration: float, slot: int = -1
+) -> bool:
+	return _jump.start(target_offset, cast_range, duration, slot)
+
+## 弹簧跳跃的连跳入口：每次落地经 landing_owner.on_hop_landed 结算，
+## 被击退、重置或重新开球会取消尚未进行的跳跃。
+func start_spring_jump(
+	target_offset: Vector2, cast_range: float, duration: float,
+	hop_count: int, slot: int, landing_owner: Object
+) -> bool:
+	_chained_jump_ai_offset = Vector2.ZERO
+	return _jump.start_chained(target_offset, cast_range, duration, hop_count, slot, landing_owner)
+
+## 当前是否正处于弹簧跳跃的连跳链中（包括最后一跳）。
+func is_chained_jump_active() -> bool:
+	return _jump.is_chained()
+
+## 当前弹簧连跳链还剩几次后续跳跃。
+func get_chained_jump_hops_left() -> int:
+	return _jump.get_chain_left()
+
+## AI 控制器在连跳空中时写入下一跳目标向量；每跳落地时由弹簧跳跃读取。
+func set_chained_jump_ai_offset(offset: Vector2) -> void:
+	_chained_jump_ai_offset = offset
+
+## 弹簧连跳在本次落地时读取下一跳目标；玩家由 Player 覆盖为实时鼠标位置。
+func get_chained_jump_hop_offset(_hops_left: int, _cast_range: float) -> Vector2:
+	return _chained_jump_ai_offset
+
+## 弹簧连跳的飞行预览：从预计落点提前读取下一跳的瞄准向量。
+## 默认返回 AI 控制器写入的下一跳向量；玩家由 Player 覆盖为“该落点指向鼠标”的向量。
+func get_chained_jump_preview_offset(_from_position: Vector2) -> Vector2:
+	return _chained_jump_ai_offset
 
 ## 受到一次重攻击：跳跃空中阶段不生效；否则扣血并被击退，同时打断站定前摇。
 ## 重攻击同时造成伤害与击退；击退期间角色无法行动，但仍可继续受击；返回本次是否命中。
@@ -630,13 +783,14 @@ func take_heavy_hit(
 	damage: float,
 	direction: Vector2,
 	knockback_speed: float,
-	knockback_duration: float
+	knockback_duration: float,
+	source: Unit = null
 ) -> bool:
-	if is_invulnerable():
+	if is_invulnerable() or debug_invulnerable:
 		return false
 
 	if damage > 0.0:
-		take_damage(damage)
+		take_damage(damage, source)
 	# 即使伤害为 0，这次重攻击仍算“受到攻击”，会打断恢复与解除失衡的等待。
 	_register_hit()
 	_apply_hit_knockback(direction, knockback_speed, knockback_duration)
@@ -649,12 +803,13 @@ func take_light_hit(
 	damage: float,
 	direction: Vector2,
 	knockback_speed: float,
-	knockback_duration: float
+	knockback_duration: float,
+	source: Unit = null
 ) -> bool:
-	if is_invulnerable() or damage <= 0.0:
+	if is_invulnerable() or debug_invulnerable or damage <= 0.0:
 		return false
 
-	take_damage(damage)
+	take_damage(damage, source)
 	if health > 0.0:
 		return true
 	_apply_hit_knockback(direction, knockback_speed, knockback_duration)
@@ -675,6 +830,7 @@ func _apply_hit_knockback(direction: Vector2, knockback_speed: float, knockback_
 	_cancel_skill_action()
 	_finish_jump()
 	_finish_fly_kick()
+	_finish_roll_attack()
 	_finish_dash()
 	move_direction = Vector2.ZERO
 
@@ -702,7 +858,7 @@ func _apply_hit_knockback(direction: Vector2, knockback_speed: float, knockback_
 ## 施加一次不扣血的击退：初速度取 direction * speed，在 duration 内线性衰减到零。
 ## 用于火箭冲撞提前停止时把顶住的目标沿冲撞方向甩出；不造成伤害，也不属于重攻击或轻攻击。
 func apply_knockback(direction: Vector2, speed: float, duration: float) -> bool:
-	if is_invulnerable():
+	if is_invulnerable() or debug_invulnerable:
 		return false
 	if direction.is_zero_approx() or speed <= 0.0 or duration <= 0.0:
 		return false
@@ -721,12 +877,143 @@ func apply_knockback(direction: Vector2, speed: float, duration: float) -> bool:
 
 ## 施加眩晕：期间停止当前移动并进入行动锁；重复施加取较长剩余时间。
 func apply_stun(duration: float) -> void:
-	if duration <= 0.0:
+	if duration <= 0.0 or debug_invulnerable:
 		return
 	_stun_remaining = maxf(_stun_remaining, duration)
 	move_direction = Vector2.ZERO
 	velocity = Vector2.ZERO
 	_cancel_skill_action()
+
+
+## 施加冰冻：只维护同一个冰冻效果；再次施加不新增效果，只把 duration 累加到剩余时间上，
+## 减速比例取已有与新施加中的较大值而不叠加。
+## 若目标正在灼伤，则立即清除灼伤，本次冰冻不生效；返回是否真正施加。
+func apply_freeze(duration: float, slow_fraction: float) -> bool:
+	if duration <= 0.0 or slow_fraction <= 0.0 or is_invulnerable() or debug_invulnerable:
+		return false
+	if is_burning():
+		_clear_burn()
+		return false
+	var slow := clampf(slow_fraction, 0.0, 0.9)
+	if is_frozen():
+		_freeze_time_left += duration
+		_freeze_slow = maxf(_freeze_slow, slow)
+	else:
+		_freeze_time_left = duration
+		_freeze_slow = slow
+	queue_redraw()
+	return true
+
+
+## 施加灼伤：期间按固定间隔小额扣血，并禁止呼吸回血与失衡后的自动恢复。
+## 若目标正在冰冻，则立即清除冰冻，本次灼伤不生效；返回是否真正施加。
+func apply_burn(
+	duration: float, tick_interval: float, tick_damage: float, source: Unit = null
+) -> bool:
+	if duration <= 0.0 or tick_damage <= 0.0 or is_invulnerable() or debug_invulnerable:
+		return false
+	if is_frozen():
+		_clear_freeze()
+		return false
+	_burn_time_left = maxf(duration, 0.0)
+	_burn_total_duration = _burn_time_left
+	_burn_tick_interval = maxf(tick_interval, 0.05)
+	_burn_tick_timer = minf(_burn_tick_interval, _burn_time_left)
+	_burn_damage = maxf(tick_damage, 0.0)
+	_burn_source = source
+	queue_redraw()
+	return true
+
+
+func is_frozen() -> bool:
+	return _freeze_time_left > 0.0
+
+
+func is_burning() -> bool:
+	return _burn_time_left > 0.0
+
+
+## 当前同一个冰冻效果的剩余时间（秒）；没有冰冻时返回 0。
+func get_freeze_time_left() -> float:
+	return _freeze_time_left
+
+
+## 当前冰冻导致的移动速度倍率：只使用同一个冰冻效果的减速比例，最多降低到基准速度的 10%。
+func get_freeze_multiplier() -> float:
+	if not is_frozen():
+		return 1.0
+	return 1.0 - clampf(_freeze_slow, 0.0, 0.9)
+
+
+func get_burn_time_left() -> float:
+	return _burn_time_left
+
+
+## 推进冰冻与灼伤计时；灼伤到点结算伤害，冰冻仅影响移动速度。
+## 停留在已落地的寒冰环内时，环内敌人的冰冻剩余时间暂停减少，离开环或环消失后继续计时。
+func _tick_status_effects(delta: float) -> void:
+	if is_frozen() and not _is_in_freeze_field():
+		_freeze_time_left = maxf(_freeze_time_left - delta, 0.0)
+		if _freeze_time_left <= 0.0:
+			_freeze_time_left = 0.0
+			_freeze_slow = 0.0
+		queue_redraw()
+
+	if _burn_time_left <= 0.0:
+		return
+	_burn_time_left = maxf(_burn_time_left - delta, 0.0)
+	_burn_tick_timer -= delta
+	while _burn_tick_timer <= 0.0 and _burn_time_left > 0.0 and _burn_damage > 0.0:
+		_burn_tick_timer += maxf(_burn_tick_interval, 0.05)
+		take_damage(_burn_damage, _burn_source)
+	if _burn_time_left <= 0.0:
+		_burn_time_left = 0.0
+		_burn_damage = 0.0
+		_burn_source = null
+	queue_redraw()
+
+
+## 当前位置是否处于仍存在的寒冰环内；只读查询，不改变冰冻层数。
+func _is_in_freeze_field() -> bool:
+	if get_tree() == null:
+		return false
+	for node in get_tree().get_nodes_in_group(SkillIceRing.FREEZE_FIELD_GROUP):
+		var ring := node as SkillIceRing
+		if ring != null and ring.is_freeze_holding(global_position, get_body_radius()):
+			return true
+	return false
+
+
+func _clear_freeze() -> void:
+	if _freeze_time_left <= 0.0 and _freeze_slow <= 0.0:
+		return
+	_freeze_time_left = 0.0
+	_freeze_slow = 0.0
+	queue_redraw()
+
+
+func _clear_burn() -> void:
+	if _burn_time_left <= 0.0 and _burn_source == null:
+		return
+	_burn_time_left = 0.0
+	_burn_total_duration = 0.0
+	_burn_tick_timer = 0.0
+	_burn_damage = 0.0
+	_burn_source = null
+	queue_redraw()
+
+
+## 清除全部冰冻与灼伤状态；重新开球时调用，不触发两者间的抵消结算。
+func clear_status_effects() -> void:
+	_freeze_time_left = 0.0
+	_freeze_slow = 0.0
+	_burn_time_left = 0.0
+	_burn_total_duration = 0.0
+	_burn_tick_interval = 0.5
+	_burn_tick_timer = 0.0
+	_burn_damage = 0.0
+	_burn_source = null
+	queue_redraw()
 
 
 ## 按角色快照配置两个技能栏位；技能引用与栏位状态由运行时保存。
@@ -735,6 +1022,7 @@ func configure_skill_slots(skill_ids: Array[StringName], table: SkillTable) -> v
 
 
 ## 尝试释放指定栏位的技能：空栏位、冷却中、持续生效中或行动被锁定时返回 false。
+## direction 对普通方向技能是瞄准方向；对指定落点技能是施放者指向落点的相对向量，长度表示距离。
 ## 火箭冲撞期间：无位移词条的近战技能直接释放且不停止冲撞；近战且带位移词条的技能返回 false；
 ## 其他技能仍先进入惯性减速并继续尝试释放。
 func try_use_skill(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
@@ -786,7 +1074,18 @@ func set_skill_active(slot: int, value: bool) -> void:
 
 ## 开始指定栏位的冷却；由具体技能在释放时或效果结束时调用。
 func start_skill_cooldown(slot: int, seconds: float) -> void:
-	_skill_loadout.start_cooldown(slot, seconds)
+	if debug_zero_cooldown:
+		return
+	var duration := maxf(seconds, 0.0)
+	if (
+		duration > 0.0
+		and skill_cooldown_tag != &""
+		and skill_cooldown_reduction > 0.0
+	):
+		var skill := get_skill(slot)
+		if skill != null and skill.has_tag(skill_cooldown_tag):
+			duration *= 1.0 - clampf(skill_cooldown_reduction, 0.0, 0.95)
+	_skill_loadout.start_cooldown(slot, duration)
 
 
 ## 指定栏位的当前热量；没有热量机制或越界时返回 0。
@@ -824,14 +1123,20 @@ func start_overdrive_speed_boost(
 ) -> bool:
 	return _speed_boost.start_overdrive(multiplier, drain_per_second, slot, cooldown_after)
 
-## 当前移动速度倍率；多个加速效果同时存在时取最大值。
+## 当前移动速度倍率：加速效果与冰冻减速共同生效；多个加速取最大值，冰冻使用同一状态的一份减速比例。
 func get_move_speed_multiplier() -> float:
-	return _speed_boost.get_multiplier()
+	return _speed_boost.get_multiplier() * get_freeze_multiplier()
 
 ## 当前体型碰撞半径；供技能按体型判断矩形命中范围。
 func get_body_radius() -> float:
 	var body_circle := body_shape.shape as CircleShape2D
 	return body_circle.radius if body_circle != null else _base_body_radius
+
+## 作者设计试验场用：修改 body_scale 后立即按新体型同步碰撞体、外观与攻击范围。
+func refresh_body_scale() -> void:
+	_sync_body_scale()
+	_sync_attack_range()
+	queue_redraw()
 
 ## 调试用：替换指定栏位的技能并立即使其就绪，同时清空该栏位旧冷却与正在生效的状态。
 ## 第二栏位不受影响；已放出的飞弹/屏障仅清理来源为该栏位的效果。
@@ -841,7 +1146,9 @@ func replace_skill_slot(slot: int, skill: Skill) -> void:
 
 	_skill_action.cancel_for_slot(slot)
 	_jump.finish_for_slot(slot)
+	_chained_jump_ai_offset = Vector2.ZERO
 	_fly_kick.finish_for_slot(slot)
+	_roll_attack.finish_for_slot(slot)
 	if is_rocket_charge_active() and _rocket_charge.slot == slot:
 		_finish_rocket_charge()
 	_dash.finish_for_slot(slot)
@@ -874,6 +1181,9 @@ func _dismiss_skill_effects_from_slot(slot: int) -> void:
 func try_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> bool:
 	if is_stunned():
 		return false
+	# 可移动蓄力仍占用攻击动作：可走位，但蓄力完成前不能普通击打。
+	if _skill_action.has_charge():
+		return false
 	# 冲锋中普通攻击：先主动停止冲锋（进入惯性减速），本次不进行击打。
 	if is_rocket_charge_active():
 		request_stop_rocket_charge()
@@ -881,13 +1191,13 @@ func try_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> 
 	if _strike_cooldown_left > 0.0 or is_strike_locked():
 		return false
 
-	_strike_cooldown_left = strike_cooldown
+	_strike_cooldown_left = 0.0 if debug_zero_cooldown else strike_cooldown
 	_play_strike_flash()
 
 	var hit_ball := false
 	for body in attack_range.get_overlapping_bodies():
 		var ball := body as Ball
-		if ball == null:
+		if ball == null or ball.is_attack_protected():
 			continue
 		_kick(ball, direction, power_scale)
 		hit_ball = true
@@ -947,6 +1257,10 @@ func _stop_strike_flash() -> void:
 	if visual != null:
 		visual.color = _body_color
 
+## 当前普通状态下的外观主色；同队召唤物据此同步队伍配色。
+func get_body_color() -> Color:
+	return _body_color
+
 ## 设置角色正常外观颜色（用于敌我着色）；同时结束正在进行的闪白。
 func set_body_color(color: Color) -> void:
 	_body_color = color
@@ -968,7 +1282,7 @@ func set_level_progress(new_level: int, new_experience: int, new_experience_to_n
 ## 攻击范围内当前是否有球；供外部控制器判断是否击打，避免空挥进入冷却。
 func has_ball_in_attack_range() -> bool:
 	for body in attack_range.get_overlapping_bodies():
-		if body is Ball:
+		if body is Ball and not (body as Ball).is_attack_protected():
 			return true
 	return false
 
@@ -991,6 +1305,9 @@ func is_imbalanced() -> bool:
 
 ## 推进生命自动恢复：未失衡时延迟后缓慢恢复；失衡时先等待解除，再快速恢复。
 func _tick_health_recovery(delta: float) -> void:
+	# 灼伤会阻止呼吸回血，也阻止失衡后的快速自动恢复；治疗弹等主动治疗不受影响。
+	if is_burning():
+		return
 	_time_since_last_hit += delta
 
 	if _imbalanced:
@@ -1026,11 +1343,16 @@ func set_health(value: float) -> void:
 	queue_redraw()
 
 ## 扣除生命值；负数或零不生效，生命值不会低于 0；归零时进入失衡。
-func take_damage(amount: float) -> void:
-	if amount <= 0.0:
+## source 只用于受击归属与统计；实际扣血时发出 damaged（不含被生命值下限截掉的溢出部分）。
+func take_damage(amount: float, source: Unit = null) -> void:
+	if amount <= 0.0 or debug_invulnerable:
 		return
 	_register_hit()
+	var health_before := health
 	set_health(health - amount)
+	var actual_damage := health_before - health
+	if actual_damage > 0.0:
+		damaged.emit(actual_damage, source)
 	if health <= 0.0:
 		_imbalanced = true
 
@@ -1062,13 +1384,16 @@ func reset_state() -> void:
 	_knockback_remaining = 0.0
 	_stun_remaining = 0.0
 	_finish_jump()
+	_chained_jump_ai_offset = Vector2.ZERO
 	_finish_fly_kick()
+	_finish_roll_attack()
 	_finish_dash()
 	_finish_rocket_charge()
 	_rocket_charge.clear_carrier()
 	_finish_all_speed_boosts()
 	_skill_loadout.clear_turrets()
 	_skill_loadout.clear_active()
+	clear_status_effects()
 	_stop_strike_flash()
 
 ## 按体型倍率同步碰撞体与外观尺寸；基础半径取场景里配置的碰撞半径。

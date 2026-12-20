@@ -8,6 +8,7 @@ extends StaticBody2D
 ## 本节点只负责自身生命值与命中信号，不直接改比分或移动实体。
 
 ## 球门占位颜色。
+const GROUP_NAME: StringName = &"goals"
 const GOAL_COLOR := Color(0.6, 0.6, 0.6, 1.0)
 const HEALTH_TEXT_COLOR := Color(1.0, 1.0, 1.0, 1.0)
 const HEALTH_TEXT_OUTLINE_COLOR := Color(0.05, 0.07, 0.10, 0.95)
@@ -15,8 +16,9 @@ const HEALTH_FONT_SIZE := 22
 const HEALTH_OUTLINE_SIZE := 4
 const HEALTH_TEXT_MIN_FONT_SIZE := 8
 
-## 球门每次被击中（未归零的命中也会发出）；by_ball 区分球撞门与火箭冲撞带人撞门。
-signal hit(by_ball: bool)
+## 球门每次被击中（未归零的命中也会发出）；by_ball 区分球撞门与火箭冲撞带人撞门，
+## attacker 为直接攻击者（火箭冲撞的冲撞者）；球撞门时由球场按最后攻击球者归属。
+signal hit(by_ball: bool, attacker: Unit)
 
 ## 球门生命值归零时发出。
 signal depleted
@@ -32,6 +34,7 @@ var _length_px := MapPreset.CELL_SIZE * float(MapPreset.GOAL_OPENING_CELLS)
 
 
 func _ready() -> void:
+	add_to_group(GROUP_NAME)
 	health = maxi(max_health, 1)
 	_apply_geometry()
 	queue_redraw()
@@ -57,15 +60,15 @@ func _apply_geometry() -> void:
 
 
 ## 被球或火箭冲撞顶着的目标撞击一次调用一次；by_ball 为假时不计入球撞门经验。
-## 已归零时忽略后续命中。
+## attacker 供球场记录破门数据；已归零时忽略后续命中。
 ## 返回 true 表示这一下把球门击破（生命值归零）。
-func take_hit(by_ball: bool = true) -> bool:
+func take_hit(by_ball: bool = true, attacker: Unit = null) -> bool:
 	if _depleted:
 		return false
 
 	health = maxi(health - 1, 0)
 	queue_redraw()
-	hit.emit(by_ball)
+	hit.emit(by_ball, attacker)
 	if health == 0:
 		_depleted = true
 		# 暂时关闭碰撞：破门那一下起球门不再阻挡球，直到重新开球恢复。

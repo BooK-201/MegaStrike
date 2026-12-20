@@ -22,6 +22,12 @@ var ai_aggression: float = 0.5
 var ai_showmanship: float = 0.5
 var ai_teamwork: float = 0.5
 var ai_composure: float = 0.5
+## 动态球权认领的主动性倍率快照。
+var ai_chase_priority: float = 1.0
+
+## 特质冷却减免的快照：带指定词条的技能按比例缩减冷启动冷却。
+var trait_cooldown_tag: StringName = &""
+var trait_cooldown_reduction: float = 0.0
 
 ## 移动速度，单位：像素/秒。
 var move_speed: float = 0.0
@@ -70,6 +76,9 @@ static func from_template(template: CharacterTemplate, user_owned: bool) -> Unit
 	profile.ai_showmanship = template.ai_showmanship
 	profile.ai_teamwork = template.ai_teamwork
 	profile.ai_composure = template.ai_composure
+	profile.ai_chase_priority = template.ai_chase_priority
+	profile.trait_cooldown_tag = template.trait_cooldown_tag
+	profile.trait_cooldown_reduction = template.trait_cooldown_reduction
 	profile.move_speed = template.move_speed
 	profile.attack_power = template.attack_power
 	profile.body_scale = template.body_scale

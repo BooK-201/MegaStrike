@@ -19,6 +19,8 @@ var _charge_active := false
 var _charge_slot := -1
 var _charge_token := 0
 var _charge_direction := Vector2.RIGHT
+## 蓄力期间希望逐步转向的目标方向；零向量表示没有新的瞄准目标，保持当前方向。
+var _charge_aim_target := Vector2.ZERO
 var _charge_elapsed := 0.0
 ## 蓄力技能在火箭冲撞减速期间松开时，等减速结束再按松开时的蓄力量释放。
 var _hold_release_pending := false
@@ -104,11 +106,30 @@ func is_charging(slot: int) -> bool:
 	return _charge_active and _charge_slot == slot
 
 
+## 当前是否有任一栏位处于按住蓄力（不区分是否同时持有站定行动锁）。
+func has_charge() -> bool:
+	return _charge_active
+
+
 ## 指定栏位已蓄力的时间，单位：秒；未在蓄力时返回 0。
 func get_charge_elapsed(slot: int) -> float:
 	if not is_charging(slot):
 		return 0.0
 	return _charge_elapsed
+
+
+## 设置蓄力期间的瞄准目标方向；仅对当前蓄力生效，实际方向由 tick 按技能允许的角速度逐步转向。
+func set_charge_aim(direction: Vector2) -> void:
+	if not _charge_active or direction.is_zero_approx():
+		return
+	_charge_aim_target = direction.normalized()
+
+
+## 指定栏位当前实际瞄准方向；松开时未另给方向就用它释放。未蓄力时返回零向量。
+func get_charge_direction(slot: int) -> Vector2:
+	if not is_charging(slot):
+		return Vector2.ZERO
+	return _charge_direction
 
 
 ## 由蓄力技能在进入行动锁后调用，登记本次蓄力状态。
@@ -120,6 +141,7 @@ func start_charge(slot: int, token: int, direction: Vector2) -> void:
 	_charge_slot = slot
 	_charge_token = token
 	_charge_direction = direction
+	_charge_aim_target = Vector2.ZERO
 	_charge_elapsed = 0.0
 	_hold_release_pending = false
 	if slot >= 0 and slot < owner.get_skill_slot_count():
@@ -130,6 +152,24 @@ func start_charge(slot: int, token: int, direction: Vector2) -> void:
 func tick(delta: float) -> void:
 	if _charge_active and not _hold_release_pending:
 		_charge_elapsed += delta
+		_turn_charge_aim(delta)
+
+
+## 蓄力瞄准向目标方向逐步转向；转向速度由具体技能决定，0 表示不自动转向。
+func _turn_charge_aim(delta: float) -> void:
+	if _charge_aim_target.is_zero_approx():
+		return
+	var owner = unit
+	if owner == null or _charge_slot < 0 or _charge_slot >= owner.get_skill_slot_count():
+		return
+	var skill: Skill = owner.get_skill(_charge_slot)
+	if skill == null:
+		return
+	var max_step := maxf(skill.get_charge_aim_turn_rate(), 0.0) * maxf(delta, 0.0)
+	if max_step <= 0.0:
+		return
+	var turn := clampf(_charge_direction.angle_to(_charge_aim_target), -max_step, max_step)
+	_charge_direction = _charge_direction.rotated(turn).normalized()
 
 
 ## 清除蓄力登记与对应栏位的生效标记；不改变冷却。
@@ -141,6 +181,7 @@ func clear_charge() -> void:
 	_charge_slot = -1
 	_charge_token = 0
 	_charge_direction = Vector2.RIGHT
+	_charge_aim_target = Vector2.ZERO
 	_charge_elapsed = 0.0
 	_hold_release_pending = false
 	_pending_hold_slot = -1
@@ -211,9 +252,25 @@ func cancel() -> void:
 	_action_lock_token += 1
 
 
-## 调试替换技能栏位时取消来自该栏位的行动锁/蓄力；返回是否取消了行动锁。
+## 调试替换技能栏位时取消来自该栏位的行动锁/蓄力；返回是否取消了对应状态。
 func cancel_for_slot(slot: int) -> bool:
-	if not _action_lock_active or _action_lock_slot != slot:
+	var charge_matches := _charge_active and _charge_slot == slot
+	var action_matches := _action_lock_active and _action_lock_slot == slot
+	if not charge_matches and not action_matches:
 		return false
-	cancel()
+	if charge_matches and action_matches:
+		cancel()
+		return true
+	var owner = unit
+	if charge_matches:
+		var skill: Skill = null
+		if owner != null and slot >= 0 and slot < owner.get_skill_slot_count():
+			skill = owner.get_skill(slot)
+		clear_charge()
+		if owner != null and skill != null:
+			skill.cancel_hold(owner, slot)
+		return true
+	_action_lock_active = false
+	_action_lock_slot = -1
+	_action_lock_token += 1
 	return true

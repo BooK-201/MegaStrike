@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="TeamPreset" format=3 uid="uid://b6sf8pc32n2n6"]
+
+[ext_resource type="Script" uid="uid://b66te0gm1qpaf" path="res://scripts/match/team_preset.gd" id="1_dww8r"]
+
+[resource]
+resource_name = "美食街代表队"
+script = ExtResource("1_dww8r")
+id = &"Food_Street_Team"
+display_name = "美食街代表队"
+character_ids = Array[StringName]([&"dubu", &"juliet", &"grandma"])

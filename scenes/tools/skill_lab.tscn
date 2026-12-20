@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://86t273qod0r1"]
+
+[ext_resource type="Script" uid="uid://bdvfuef8gjh02" path="res://scripts/tools/skill_lab.gd" id="1_lab"]
+
+[node name="SkillLab" type="Node" unique_id=1124644901]
+script = ExtResource("1_lab")

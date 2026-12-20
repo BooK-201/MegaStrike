@@ -1,33 +1,35 @@
 extends Node
 
-## 作者用 AI 观察场：全 AI 自动对局，可配置地图与双方每个槽位的角色，用于稳定观察 AI 技能决策。
+## 作者用 AI 观察场：全 AI 自动对局，可配置地图与双方每个槽位的角色，用于稳定观察 AI 决策。
 ## 只用于开发观察，不参与正式流程；复用同一个 Pitch 及其规则，不写回 Run 或比赛数据。
-## 界面：右上角时间控制、右侧实时技能判断、底部最近决策日志与“对局配置”浮层；可隐藏 UI，打开期间随窗口缩放。
+## 界面：开局先选对局配置再开始；右侧为“全员数据/单人数据”切换面板，球场自动收进面板左侧，避免被遮住。
 
 const PITCH_SCENE: PackedScene = preload("res://scenes/match/pitch.tscn")
 const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
 const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
 const TEAM_TABLE: TeamTable = preload("res://scenes/match/team_table.tres")
 
-## 默认地图、默认我方阵容与默认对手预设队伍。
+## 默认地图、默认对手预设队伍的资源路径；按路径而非可改的 id 认队，改 id 后默认项仍指向同一支队。
 const DEFAULT_MAP_ID: StringName = &"standard"
-const DEFAULT_OPPONENT_TEAM_ID: StringName = &"allround"
-const DEFAULT_OWN_IDS: Array[StringName] = [&"alex", &"ben", &"chris"]
+const DEFAULT_OPPONENT_TEAM_PATH := "res://scenes/match/teams/team_allround.tres"
 
 ## 可切换的时间倍率循环顺序。
 const SPEED_OPTIONS: Array[float] = [1.0, 0.5, 0.25, 2.0]
-## 事件日志面板显示的最近事件条数。
-const EVENT_DISPLAY_COUNT := 9
 ## 观察面板所在 CanvasLayer 层级（高于球场自带 UI）。
 const UI_LAYER := 10
+## 右侧观察面板宽度；球场画面只占用其余区域。
+const SIDEBAR_WIDTH := 252.0
+## 右侧数据面板的两种模式。
+const DATA_MODE_ALL := 0
+const DATA_MODE_SINGLE := 1
 
 ## 球场所在的世界节点；子节点按暂停状态一起停止。
 var _world: Node2D
-## 观察界面的根控件；隐藏 UI 时一起隐藏。
+## 观察界面的根控件；隐藏 UI 时一起隐藏（不隐藏球场自带 HUD）。
 var _ui_root: Control
 ## 隐藏 UI 后仍保留的恢复按钮。
 var _show_ui_button: Button
-## 当前是否隐藏了观察界面与球场 HUD。
+## 当前是否隐藏了观察界面。
 var _ui_hidden := false
 ## 根窗口与进入场景前的内容缩放设置；离开场景时还原。
 var _window: Window
@@ -37,6 +39,8 @@ var _saved_content_scale_size := Vector2i.ZERO
 var _saved_content_scale_factor := 1.0
 ## 当前观察用球场；每次重开都会替换。
 var _pitch: Pitch
+## 是否已经点过“开始”创建第一张球场。
+var _started := false
 ## 角色模板列表；配置界面用它填充槽位选项。
 var _characters: Array[CharacterTemplate] = []
 ## 可用于地图下拉的地图预设列表（非空项，顺序同地图表）。
@@ -49,6 +53,8 @@ var _preset_teams: Array[TeamPreset] = []
 var _own_ids: Array[StringName] = []
 ## 当前对手三个槽位的角色 id。
 var _opponent_ids: Array[StringName] = []
+## 我方预设下拉当前选择；0 表示“自定义”，其余为 _preset_teams 下标 + 1。
+var _own_preset_index := 0
 ## 对手预设下拉当前选择；0 表示“自定义”，其余为 _preset_teams 下标 + 1。
 var _opponent_preset_index := 0
 ## 当前时间倍率在 SPEED_OPTIONS 中的下标。
@@ -57,7 +63,7 @@ var _speed_index := 0
 var _stepping := false
 ## 当前对局是否已结束。
 var _match_ended := false
-## 是否打开了对局配置浮层。
+## 是否打开了对局配置浮层；初始开局也通过它开始。
 var _config_open := false
 ## 打开配置前是否已暂停；关闭配置时还原。
 var _config_was_paused := false
@@ -65,6 +71,12 @@ var _config_was_paused := false
 var _syncing_config_controls := false
 ## 未结束时显示的配置摘要。
 var _config_text := ""
+## 右侧当前数据模式。
+var _data_mode := DATA_MODE_ALL
+## 单人模式下当前选中的单位下标。
+var _single_index := 0
+## 单人下拉当前条目签名；变化时重建条目。
+var _single_selector_signature := ""
 var _header_label: Label
 var _pause_button: Button
 var _step_button: Button
@@ -72,12 +84,19 @@ var _speed_button: Button
 var _restart_button: Button
 var _config_button: Button
 var _hide_ui_button: Button
-var _live_label: Label
-var _event_label: Label
+var _all_mode_button: Button
+var _single_mode_button: Button
+var _single_selector: OptionButton
+var _data_label: Label
 var _config_overlay: Control
+var _config_title: Label
+var _config_note: Label
+var _config_apply_button: Button
+var _config_cancel_button: Button
 var _map_option: OptionButton
 var _own_slot_buttons: Array[OptionButton] = []
 var _opponent_slot_buttons: Array[OptionButton] = []
+var _own_preset_option: OptionButton
 var _opponent_preset_option: OptionButton
 
 
@@ -94,7 +113,8 @@ func _ready() -> void:
 	_world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(_world)
 	_build_ui()
-	_create_pitch()
+	# 开局先停在配置浮层，点“开始”后才创建第一张球场。
+	_open_config(true)
 
 
 ## 让观察界面与球场 HUD 随窗口一起缩放；只改本场景打开期间的窗口设置，离开时还原。
@@ -160,13 +180,15 @@ func _load_maps() -> void:
 		_map_id = _maps[0].id
 
 
-## 初始化默认阵容：我方固定角色组合，对手使用默认预设队伍。
+## 初始化默认阵容：我方取角色表前三项，对手使用默认预设队伍；都不依赖可能被改名的 id。
 func _init_default_config() -> void:
 	_own_ids.clear()
-	_own_ids.assign(DEFAULT_OWN_IDS)
+	for index in range(mini(3, _characters.size())):
+		_own_ids.append(_characters[index].id)
+	_own_preset_index = _find_matching_preset_index(_own_ids)
 	_opponent_ids.clear()
 	_opponent_preset_index = 0
-	var preset_index := _find_preset_index(DEFAULT_OPPONENT_TEAM_ID)
+	var preset_index := _find_preset_index_by_path(DEFAULT_OPPONENT_TEAM_PATH)
 	if preset_index >= 0:
 		_opponent_ids.assign(_preset_teams[preset_index].character_ids)
 		_opponent_preset_index = preset_index + 1
@@ -174,14 +196,31 @@ func _init_default_config() -> void:
 		_opponent_ids.assign(_preset_teams[0].character_ids)
 		_opponent_preset_index = 1
 	else:
-		_opponent_ids.assign([&"david", &"ivy", &"alex"])
+		for index in range(mini(3, _characters.size())):
+			_opponent_ids.append(_characters[index].id)
 
 
-func _find_preset_index(team_id: StringName) -> int:
+func _find_preset_index_by_path(path: String) -> int:
 	for index in range(_preset_teams.size()):
-		if _preset_teams[index].id == team_id:
+		if _preset_teams[index].resource_path == path:
 			return index
 	return -1
+
+
+## 查找与当前三个槽位完全一致的预设队伍；没有则返回 0（自定义）。
+func _find_matching_preset_index(ids: Array[StringName]) -> int:
+	for index in range(_preset_teams.size()):
+		var team := _preset_teams[index]
+		if team.character_ids.size() != ids.size():
+			continue
+		var same := true
+		for slot in range(ids.size()):
+			if team.character_ids[slot] != ids[slot]:
+				same = false
+				break
+		if same:
+			return index + 1
+	return 0
 
 
 func _find_map_index(map_id: StringName) -> int:
@@ -191,7 +230,7 @@ func _find_map_index(map_id: StringName) -> int:
 	return -1
 
 
-## 创建观察界面：右上角控制区、右侧实时判断面板、底部事件日志与对局配置浮层。
+## 创建观察界面：右侧固定面板（控制、数据模式与数据内容）与对局配置浮层。
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.name = "ObservationUI"
@@ -206,29 +245,36 @@ func _build_ui() -> void:
 	ui_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_ui_root = ui_root
 
-	# 右上：配置摘要 + 两行按钮。
-	var controls := PanelContainer.new()
-	controls.name = "Controls"
-	controls.anchor_left = 1.0
-	controls.anchor_right = 1.0
-	controls.offset_left = -236.0
-	controls.offset_right = -8.0
-	controls.offset_top = 8.0
-	controls.offset_bottom = 112.0
-	ui_root.add_child(controls)
+	# 右侧面板；球场画面由 Pitch 收进左侧剩余区域，不在球场上方叠加。
+	var sidebar := PanelContainer.new()
+	sidebar.name = "Sidebar"
+	sidebar.anchor_left = 1.0
+	sidebar.anchor_right = 1.0
+	sidebar.anchor_bottom = 1.0
+	sidebar.offset_left = -SIDEBAR_WIDTH + 4.0
+	sidebar.offset_right = -4.0
+	sidebar.offset_top = 4.0
+	sidebar.offset_bottom = -4.0
+	ui_root.add_child(sidebar)
 
-	var controls_box := VBoxContainer.new()
-	controls.add_child(controls_box)
+	var sidebar_box := VBoxContainer.new()
+	sidebar.add_child(sidebar_box)
+
+	var title := Label.new()
+	title.text = "AI 观测"
+	title.add_theme_font_size_override("font_size", 13)
+	sidebar_box.add_child(title)
 
 	_header_label = Label.new()
 	_header_label.add_theme_font_size_override("font_size", 10)
-	_header_label.clip_text = true
-	controls_box.add_child(_header_label)
+	_header_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sidebar_box.add_child(_header_label)
 
+	# 控制区：两行三列。
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 3
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	controls_box.add_child(grid)
+	sidebar_box.add_child(grid)
 
 	_pause_button = _make_button("暂停", _on_pause_pressed)
 	grid.add_child(_pause_button)
@@ -238,76 +284,43 @@ func _build_ui() -> void:
 	grid.add_child(_speed_button)
 	_restart_button = _make_button("重开", _on_restart_pressed)
 	grid.add_child(_restart_button)
-
-	# 右侧：带技能 AI 的实时技能判断，可滚动查看较多 AI。
-	var live_panel := PanelContainer.new()
-	live_panel.name = "LivePanel"
-	live_panel.anchor_left = 1.0
-	live_panel.anchor_right = 1.0
-	live_panel.anchor_bottom = 1.0
-	live_panel.offset_left = -236.0
-	live_panel.offset_right = -8.0
-	live_panel.offset_top = 118.0
-	live_panel.offset_bottom = -196.0
-	ui_root.add_child(live_panel)
-
-	var live_box := VBoxContainer.new()
-	live_panel.add_child(live_box)
-
-	var live_title := Label.new()
-	live_title.text = "AI 技能判断"
-	live_title.add_theme_font_size_override("font_size", 12)
-	live_box.add_child(live_title)
-
-	var live_scroll := ScrollContainer.new()
-	live_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	live_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	live_box.add_child(live_scroll)
-
-	_live_label = Label.new()
-	_live_label.add_theme_font_size_override("font_size", 11)
-	_live_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_live_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_live_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	live_scroll.add_child(_live_label)
-
-	# 底部：最近技能决策事件与对局配置入口。
-	var event_panel := PanelContainer.new()
-	event_panel.name = "EventPanel"
-	event_panel.anchor_right = 1.0
-	event_panel.anchor_top = 1.0
-	event_panel.anchor_bottom = 1.0
-	event_panel.offset_left = 8.0
-	event_panel.offset_right = -8.0
-	event_panel.offset_top = -196.0
-	event_panel.offset_bottom = -8.0
-	ui_root.add_child(event_panel)
-
-	var event_box := VBoxContainer.new()
-	event_panel.add_child(event_box)
-
-	var event_header := HBoxContainer.new()
-	event_box.add_child(event_header)
-
-	var event_title := Label.new()
-	event_title.text = "AI 技能决策日志（最近 %d 条）" % EVENT_DISPLAY_COUNT
-	event_title.add_theme_font_size_override("font_size", 12)
-	event_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	event_header.add_child(event_title)
-
 	_config_button = _make_button("对局配置", _on_config_pressed)
-	_config_button.size_flags_horizontal = Control.SIZE_SHRINK_END
-	event_header.add_child(_config_button)
-
+	grid.add_child(_config_button)
 	_hide_ui_button = _make_button("隐藏 UI", _on_hide_ui_pressed)
-	_hide_ui_button.size_flags_horizontal = Control.SIZE_SHRINK_END
-	event_header.add_child(_hide_ui_button)
+	grid.add_child(_hide_ui_button)
 
-	_event_label = Label.new()
-	_event_label.add_theme_font_size_override("font_size", 10)
-	_event_label.clip_text = true
-	_event_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	event_box.add_child(_event_label)
+	# 数据模式切换：全员 / 单人。
+	var mode_row := HBoxContainer.new()
+	sidebar_box.add_child(mode_row)
+	var mode_group := ButtonGroup.new()
+	_all_mode_button = _make_button("全员数据", _on_all_mode_pressed)
+	_all_mode_button.toggle_mode = true
+	_all_mode_button.button_group = mode_group
+	_all_mode_button.button_pressed = true
+	mode_row.add_child(_all_mode_button)
+	_single_mode_button = _make_button("单人数据", _on_single_mode_pressed)
+	_single_mode_button.toggle_mode = true
+	_single_mode_button.button_group = mode_group
+	mode_row.add_child(_single_mode_button)
+
+	_single_selector = OptionButton.new()
+	_single_selector.focus_mode = Control.FOCUS_NONE
+	_single_selector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_single_selector.visible = false
+	_single_selector.item_selected.connect(_on_single_selected)
+	sidebar_box.add_child(_single_selector)
+
+	var data_scroll := ScrollContainer.new()
+	data_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	data_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sidebar_box.add_child(data_scroll)
+
+	_data_label = Label.new()
+	_data_label.add_theme_font_size_override("font_size", 10)
+	_data_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_data_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_data_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	data_scroll.add_child(_data_label)
 
 	_build_config_overlay(ui_root)
 
@@ -346,23 +359,23 @@ func _build_config_overlay(parent: Control) -> void:
 	panel.anchor_bottom = 0.5
 	panel.offset_left = -270.0
 	panel.offset_right = 270.0
-	panel.offset_top = -178.0
-	panel.offset_bottom = 178.0
+	panel.offset_top = -208.0
+	panel.offset_bottom = 208.0
 	_config_overlay.add_child(panel)
 
 	var box := VBoxContainer.new()
 	panel.add_child(box)
 
-	var title := Label.new()
-	title.text = "对局配置"
-	title.add_theme_font_size_override("font_size", 14)
-	box.add_child(title)
+	_config_title = Label.new()
+	_config_title.text = "对局配置"
+	_config_title.add_theme_font_size_override("font_size", 14)
+	box.add_child(_config_title)
 
-	var note := Label.new()
-	note.text = "可选定地图与双方阵容；槽位顺序：门将/玩家位、前锋1、前锋2。可重复选择角色；应用后按新地图与新阵容重开。"
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.add_theme_font_size_override("font_size", 10)
-	box.add_child(note)
+	_config_note = Label.new()
+	_config_note.text = "可选定地图与双方阵容；双方都可套用预设队伍后再逐槽修改。槽位顺序：门将/玩家位、前锋1、前锋2；可重复选择角色。"
+	_config_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_config_note.add_theme_font_size_override("font_size", 10)
+	box.add_child(_config_note)
 
 	var map_row := HBoxContainer.new()
 	box.add_child(map_row)
@@ -378,6 +391,22 @@ func _build_config_overlay(parent: Control) -> void:
 		_map_option.add_item(map_name)
 	map_row.add_child(_map_option)
 
+	var own_preset_row := HBoxContainer.new()
+	box.add_child(own_preset_row)
+	var own_preset_label := Label.new()
+	own_preset_label.text = "我方预设"
+	own_preset_label.custom_minimum_size = Vector2(70.0, 0.0)
+	own_preset_row.add_child(own_preset_label)
+	_own_preset_option = OptionButton.new()
+	_own_preset_option.focus_mode = Control.FOCUS_NONE
+	_own_preset_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_own_preset_option.add_item("自定义")
+	for team in _preset_teams:
+		var team_name := team.display_name if not team.display_name.is_empty() else String(team.id)
+		_own_preset_option.add_item(team_name)
+	_own_preset_option.item_selected.connect(_on_own_preset_selected)
+	own_preset_row.add_child(_own_preset_option)
+
 	var own_row := HBoxContainer.new()
 	box.add_child(own_row)
 	var own_label := Label.new()
@@ -386,6 +415,7 @@ func _build_config_overlay(parent: Control) -> void:
 	own_row.add_child(own_label)
 	for slot in range(3):
 		var option := _make_character_option()
+		option.item_selected.connect(_on_own_slot_selected.bind(slot))
 		own_row.add_child(option)
 		_own_slot_buttons.append(option)
 
@@ -420,16 +450,16 @@ func _build_config_overlay(parent: Control) -> void:
 	var actions := HBoxContainer.new()
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(actions)
-	var apply_button := Button.new()
-	apply_button.text = "应用并重开"
-	apply_button.focus_mode = Control.FOCUS_NONE
-	apply_button.pressed.connect(_on_config_apply_pressed)
-	actions.add_child(apply_button)
-	var cancel_button := Button.new()
-	cancel_button.text = "取消"
-	cancel_button.focus_mode = Control.FOCUS_NONE
-	cancel_button.pressed.connect(_on_config_cancel_pressed)
-	actions.add_child(cancel_button)
+	_config_apply_button = Button.new()
+	_config_apply_button.text = "应用并重开"
+	_config_apply_button.focus_mode = Control.FOCUS_NONE
+	_config_apply_button.pressed.connect(_on_config_apply_pressed)
+	actions.add_child(_config_apply_button)
+	_config_cancel_button = Button.new()
+	_config_cancel_button.text = "取消"
+	_config_cancel_button.focus_mode = Control.FOCUS_NONE
+	_config_cancel_button.pressed.connect(_on_config_cancel_pressed)
+	actions.add_child(_config_cancel_button)
 
 
 ## 创建一个列出全部角色的下拉按钮。
@@ -473,24 +503,40 @@ func _create_pitch() -> void:
 		return
 
 	_pitch.ai_control_player = true
-	_pitch.ai_debug_enabled = false
+	_pitch.debug_cheats_enabled = false
 	_pitch.configure_observation_own_team(own_team)
 	_pitch.configure_map(map_preset)
 	_pitch.configure_opponent_team(opponent_team)
 	# 观察界面始终响应，球场及其单位在暂停时停止。
 	_pitch.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_world.add_child(_pitch)
-	_pitch.set_observation_hud_visible(not _ui_hidden)
+	# 观察场不显示左上角我方成员的头像与血条；记分板与倒计时仍保留。
+	_pitch.set_observation_team_list_visible(false)
 	_pitch.set_observation_time_scale(_current_speed())
 	_pitch.match_finished.connect(_on_match_finished)
+	_apply_observation_view_area()
 
+	_started = true
 	_match_ended = false
+	_single_index = 0
+	_single_selector_signature = ""
 	_config_text = "全 AI · %s · 对手 %s" % [
 		map_preset.display_name if map_preset != null else "—",
 		opponent_team.display_name if opponent_team != null else "—"]
 	_refresh_header()
-	_event_label.text = ""
 	_refresh_controls()
+	_refresh_panels()
+
+
+## 按观察面板与隐藏状态把球场画面收进可用区域，避免右侧面板遮挡球场。
+func _apply_observation_view_area() -> void:
+	if _pitch == null or not is_instance_valid(_pitch):
+		return
+	var viewport_size := get_viewport().get_visible_rect().size
+	var area := Rect2(Vector2.ZERO, viewport_size)
+	if not _ui_hidden:
+		area.size.x = maxf(viewport_size.x - SIDEBAR_WIDTH, 1.0)
+	_pitch.set_observation_view_area(area)
 
 
 ## 构造一个内存中的队伍资源，只供观察场生成单位使用。
@@ -515,11 +561,16 @@ func _current_speed() -> float:
 	return SPEED_OPTIONS[_speed_index]
 
 
-## 刷新控制区上方文字：正常时显示配置摘要，结束后提示重开。
+## 刷新控制区上方文字：开局配置、正常时配置摘要或结束后提示重开。
 func _refresh_header() -> void:
 	if _header_label == null:
 		return
-	_header_label.text = "对局结束 · 点重开继续" if _match_ended else _config_text
+	if not _started:
+		_header_label.text = "先选对局配置，再开始对局。"
+	elif _match_ended:
+		_header_label.text = "对局结束 · 点重开继续"
+	else:
+		_header_label.text = _config_text
 
 
 ## 刷新控制按钮的文字与可用状态。
@@ -527,7 +578,7 @@ func _refresh_controls() -> void:
 	if _pause_button == null:
 		return
 	var paused := get_tree().paused
-	var locked := _stepping or _config_open
+	var locked := _stepping or _config_open or not _started
 	_pause_button.text = "继续" if paused else "暂停"
 	_pause_button.disabled = locked
 	_step_button.disabled = not paused or locked
@@ -538,41 +589,286 @@ func _refresh_controls() -> void:
 	_speed_button.text = "速度 %sx" % str(_current_speed())
 
 
-## 刷新右侧实时判断与底部事件日志；暂停期间也会持续读取最近状态。
+## 刷新右侧数据面板；暂停期间也会持续读取最近状态。
 func _refresh_panels() -> void:
-	if _live_label == null:
+	if _data_label == null:
 		return
-	if _pitch == null or not is_instance_valid(_pitch):
-		_live_label.text = ""
-		_event_label.text = ""
+	if _pitch == null or not is_instance_valid(_pitch) or not _started:
+		_data_label.text = "请先选择对局配置并开始。"
+		if _single_selector != null:
+			_single_selector.visible = false
 		return
-	_live_label.text = "\n".join(_pitch.get_ai_skill_observation_lines())
+	var entries := _pitch.get_ai_observation_entries()
+	if entries.is_empty():
+		_data_label.text = "当前没有 AI 单位。"
+		if _single_selector != null:
+			_single_selector.visible = false
+		return
 
-	var events := _pitch.get_ai_skill_events()
+	_sync_single_selector(entries)
+	_single_selector.visible = _data_mode == DATA_MODE_SINGLE
+	if _data_mode == DATA_MODE_ALL:
+		var lines := PackedStringArray()
+		for entry in entries:
+			lines.append(_format_all_entry(entry))
+		_data_label.text = "\n".join(lines)
+		return
+	_single_index = clampi(_single_index, 0, entries.size() - 1)
+	_data_label.text = _format_single_entry(entries[_single_index])
+
+
+## 同步单人下拉条目；单位顺序或名字变化时重建，保持当前选中下标。
+func _sync_single_selector(entries: Array[Dictionary]) -> void:
+	var signature := ""
+	for entry in entries:
+		signature += "%s|%d|%d;" % [String(entry["name"]), int(entry["team"]), int(entry["role"])]
+	_single_index = clampi(_single_index, 0, entries.size() - 1)
+	if signature != _single_selector_signature:
+		_single_selector_signature = signature
+		_single_selector.clear()
+		for entry in entries:
+			_single_selector.add_item(_entry_label(entry))
+	_single_selector.select(_single_index)
+
+
+## 单位标题：队伍、职责与名称。
+func _entry_label(entry: Dictionary) -> String:
+	return "[%s]%s %s" % [
+		_team_text(int(entry["team"])), _role_text(int(entry["role"])), String(entry["name"])]
+
+
+func _team_text(team: int) -> String:
+	return "我" if team == AiController.Team.OWN else "敌"
+
+
+func _role_text(role: int) -> String:
+	return "门将" if role == AiController.Role.GOALKEEPER else "前锋"
+
+
+## 全员模式：名称 + 决定决策的动态属性变量。
+func _format_all_entry(entry: Dictionary) -> String:
+	var attributes: Dictionary = entry["attributes"]
+	var primary := " · 主追" if bool(entry["primary_chaser"]) else ""
+	var target: Vector2 = entry["target_position"]
+	return "%s · 血 %.0f/%.0f · %s%s\n  技能 %s · 温度 %.2f · 意愿 %s · 还手 %.1fs\n  %s · 目标(%.0f, %.0f)" % [
+		_entry_label(entry), float(attributes["health"]), float(attributes["max_health"]),
+		_format_status(entry), primary,
+		_format_skills_compact(entry), float(entry["decision_temperature"]),
+		_format_intent(entry), float(entry["retaliation_left"]),
+		String(entry["state"]), target.x, target.y]
+
+
+## 单人模式：详细属性、性格、技能栏位与当前决策。
+func _format_single_entry(entry: Dictionary) -> String:
+	var attributes: Dictionary = entry["attributes"]
+	var personality: Dictionary = entry["personality"]
+	var flags: Dictionary = entry["flags"]
+	var target: Vector2 = entry["target_position"]
 	var lines := PackedStringArray()
-	var start := maxi(0, events.size() - EVENT_DISPLAY_COUNT)
-	for index in range(start, events.size()):
-		lines.append(_format_event(events[index]))
-	_event_label.text = "\n".join(lines)
+	lines.append(_entry_label(entry))
+	lines.append("生命 %.0f / %.0f" % [
+		float(attributes["health"]), float(attributes["max_health"])])
+	lines.append("状态 %s · 普通击打%s · 球在攻击范围%s" % [
+		_format_status(entry),
+		"就绪" if bool(flags["strike_ready"]) else "冷却 %.2fs" % float(attributes["strike_cooldown_left"]),
+		"是" if bool(flags["ball_in_range"]) else "否"])
+	lines.append("移动 %.1f · 攻击 %.1f · 体型 %.2f" % [
+		float(attributes["move_speed"]), float(attributes["attack_power"]),
+		float(attributes["body_scale"])])
+	lines.append("击打冷却 %.2fs · 体型半径 %.1f · 攻击半径 %.1f" % [
+		float(attributes["strike_cooldown"]), float(attributes["body_radius"]),
+		float(attributes["attack_radius"])])
+	lines.append("性格 好斗 %.2f · 表现 %.2f · 团队 %.2f · 冷静 %.2f" % [
+		float(personality["aggression"]), float(personality["showmanship"]),
+		float(personality["teamwork"]), float(personality["composure"])])
+	lines.append("决策温度 %.2f · 意愿 %s · 还手 %.1fs" % [
+		float(entry["decision_temperature"]), _format_intent(entry),
+		float(entry["retaliation_left"])])
+	lines.append("目标(%.0f, %.0f) · 主追 %s" % [
+		target.x, target.y, "是" if bool(entry["primary_chaser"]) else "否"])
+	lines.append("当前状态：%s" % String(entry["state"]))
+	lines.append("当前技能：%s" % String(entry["skill_state"]))
+	var decision := String(entry["skill_decision"])
+	lines.append("当前决策：%s" % (decision if not decision.is_empty() else "—"))
+	var action := String(entry["skill_action"])
+	lines.append("上次技能：%s" % (action if not action.is_empty() else "—"))
+	lines.append("技能栏位：")
+	var skills: Array = entry["skills"]
+	for skill in skills:
+		lines.append("  %s" % _format_skill_detail(skill))
+	return "\n".join(lines)
 
 
-## 把一条技能决策事件格式化为单行日志。
-func _format_event(event: Dictionary) -> String:
-	var team_text := "我" if int(event.get("team", 0)) == AiController.Team.OWN else "敌"
-	var role_text := "门将" if int(event.get("role", 0)) == AiController.Role.GOALKEEPER else "前锋"
-	var time := float(event.get("time", 0.0))
-	var unit_name := String(event.get("unit", ""))
-	var skill_name := String(event.get("skill", ""))
-	if bool(event.get("fired", false)):
-		return "[%.1fs] %s%s %s · %s→%s · 已发 %.2f" % [
-			time, team_text, role_text, unit_name, skill_name,
-			String(event.get("target", "")), float(event.get("score", 0.0))]
-	return "[%.1fs] %s%s %s · %s · 未发 %s" % [
-		time, team_text, role_text, unit_name, skill_name,
-		String(event.get("reason_text", ""))]
+## 动态状态摘要：眩晕、失衡、行动锁、技能锁、无敌与冲撞。
+func _format_status(entry: Dictionary) -> String:
+	var flags: Dictionary = entry["flags"]
+	var parts := PackedStringArray()
+	if bool(flags["stunned"]):
+		parts.append("眩晕")
+	if bool(flags["imbalanced"]):
+		parts.append("失衡")
+	if bool(flags["action_locked"]):
+		parts.append("行动锁")
+	if bool(flags["skill_use_blocked"]):
+		parts.append("技能锁")
+	if bool(flags["invulnerable"]):
+		parts.append("无敌")
+	if bool(flags["rocket_charge_active"]):
+		parts.append("冲撞")
+	if parts.is_empty():
+		return "正常"
+	return "·".join(parts)
 
 
-## 设置某个角色下拉的选中项；未知角色回退到第一项。
+## 短期意愿摘要；没有意愿时显示“无”。
+func _format_intent(entry: Dictionary) -> String:
+	var hold := float(entry["intent_hold_left"])
+	if hold <= 0.0:
+		return "无"
+	return "%s %.1fs" % [String(entry["intent_purpose"]), hold]
+
+
+## 技能栏位紧凑摘要：技能名后跟当前状态与热量。
+func _format_skills_compact(entry: Dictionary) -> String:
+	var parts := PackedStringArray()
+	var skills: Array = entry["skills"]
+	for skill in skills:
+		if String(skill["id"]).is_empty():
+			continue
+		parts.append("%s(%s)" % [String(skill["name"]), _skill_state_text(skill)])
+	if parts.is_empty():
+		return "无技能"
+	return " / ".join(parts)
+
+
+## 单个技能栏位的详细摘要。
+func _format_skill_detail(skill: Dictionary) -> String:
+	if String(skill["id"]).is_empty():
+		return "%d. 空栏位" % int(skill["slot"])
+	var heat := ""
+	if float(skill["max_heat"]) > 0.0:
+		heat = " · 热量 %.1f/%.1f" % [float(skill["heat"]), float(skill["max_heat"])]
+	return "%d. %s · %s · 冷却 %.1fs%s" % [
+		int(skill["slot"]), String(skill["name"]), _skill_state_text(skill),
+		float(skill["cooldown_left"]), heat]
+
+
+## 技能当前状态文字：生效、蓄力、冷却或就绪。
+func _skill_state_text(skill: Dictionary) -> String:
+	if bool(skill["active"]):
+		return "生效中"
+	if bool(skill["charging"]):
+		return "蓄力 %.1fs" % float(skill["charge_elapsed"])
+	if float(skill["cooldown_left"]) > 0.0:
+		return "冷却 %.1fs" % float(skill["cooldown_left"])
+	return "就绪"
+
+
+## 把配置浮层的选择写回观察场状态。
+func _read_config_controls() -> void:
+	var selected_map_id := _selected_map_id()
+	if selected_map_id != &"":
+		_map_id = selected_map_id
+	_own_ids.clear()
+	for option in _own_slot_buttons:
+		_own_ids.append(_selected_character_id(option))
+	_opponent_ids.clear()
+	for option in _opponent_slot_buttons:
+		_opponent_ids.append(_selected_character_id(option))
+	_own_preset_index = maxi(_own_preset_option.selected, 0)
+	_opponent_preset_index = maxi(_opponent_preset_option.selected, 0)
+
+
+## 打开对局配置浮层；开局首次打开时只显示“开始”，之后再打开显示“应用并重开”。
+func _open_config(initial: bool) -> void:
+	if _stepping or _config_open:
+		return
+	_config_open = true
+	_config_was_paused = get_tree().paused
+	get_tree().paused = true
+	_sync_config_controls()
+	_config_apply_button.text = "开始" if initial else "应用并重开"
+	_config_cancel_button.visible = not initial
+	_config_note.text = (
+		"先选定地图与双方阵容，再点“开始”。双方都可套用预设队伍后逐槽修改；槽位顺序：门将/玩家位、前锋1、前锋2。"
+		if initial else
+		"可选定地图与双方阵容；双方都可套用预设队伍后逐槽修改；槽位顺序：门将/玩家位、前锋1、前锋2。应用后按新地图与新阵容重开。")
+	_config_overlay.visible = true
+	_refresh_controls()
+
+
+func _on_config_pressed() -> void:
+	if _stepping or _config_open or not _started:
+		return
+	_open_config(false)
+
+
+func _on_config_cancel_pressed() -> void:
+	_close_config(false)
+
+
+func _on_config_apply_pressed() -> void:
+	_read_config_controls()
+	_close_config(true)
+
+
+## 关闭配置浮层；应用时按新地图与新阵容重开，并还原打开前的暂停状态。
+func _close_config(apply: bool) -> void:
+	if not _config_open:
+		return
+	_config_overlay.visible = false
+	_config_open = false
+	if apply:
+		_create_pitch()
+	get_tree().paused = _config_was_paused
+	_refresh_controls()
+
+
+## 选择我方预设时，用它填充我方三个槽位；选择“自定义”时不改动槽位。
+func _on_own_preset_selected(index: int) -> void:
+	if _syncing_config_controls or index <= 0:
+		return
+	var preset_index := index - 1
+	if preset_index < 0 or preset_index >= _preset_teams.size():
+		return
+	var team := _preset_teams[preset_index]
+	_syncing_config_controls = true
+	for slot in range(_own_slot_buttons.size()):
+		var character_id: StringName = team.character_ids[slot] if slot < team.character_ids.size() else &""
+		_select_character(_own_slot_buttons[slot], character_id)
+	_syncing_config_controls = false
+
+
+## 手动改我方槽位后，预设下拉回到“自定义”。
+func _on_own_slot_selected(_index: int, _slot: int) -> void:
+	if _syncing_config_controls:
+		return
+	_own_preset_option.select(0)
+
+
+## 选择对手预设时，用它填充对手三个槽位；选择“自定义”时不改动槽位。
+func _on_opponent_preset_selected(index: int) -> void:
+	if _syncing_config_controls or index <= 0:
+		return
+	var preset_index := index - 1
+	if preset_index < 0 or preset_index >= _preset_teams.size():
+		return
+	var team := _preset_teams[preset_index]
+	_syncing_config_controls = true
+	for slot in range(_opponent_slot_buttons.size()):
+		var character_id: StringName = team.character_ids[slot] if slot < team.character_ids.size() else &""
+		_select_character(_opponent_slot_buttons[slot], character_id)
+	_syncing_config_controls = false
+
+
+## 手动改对手槽位后，预设下拉回到“自定义”。
+func _on_opponent_slot_selected(_index: int, _slot: int) -> void:
+	if _syncing_config_controls:
+		return
+	_opponent_preset_option.select(0)
+
+
+## 把某个角色下拉的选中项设为指定角色；未知角色回退到第一项。
 func _select_character(option: OptionButton, character_id: StringName) -> void:
 	if option.item_count == 0:
 		return
@@ -619,80 +915,28 @@ func _sync_config_controls() -> void:
 	for slot in range(_opponent_slot_buttons.size()):
 		var opponent_id: StringName = _opponent_ids[slot] if slot < _opponent_ids.size() else &""
 		_select_character(_opponent_slot_buttons[slot], opponent_id)
+	_own_preset_option.select(_own_preset_index)
 	_opponent_preset_option.select(_opponent_preset_index)
 	_syncing_config_controls = false
 
 
-## 把配置浮层的选择写回观察场状态。
-func _read_config_controls() -> void:
-	var selected_map_id := _selected_map_id()
-	if selected_map_id != &"":
-		_map_id = selected_map_id
-	_own_ids.clear()
-	for option in _own_slot_buttons:
-		_own_ids.append(_selected_character_id(option))
-	_opponent_ids.clear()
-	for option in _opponent_slot_buttons:
-		_opponent_ids.append(_selected_character_id(option))
-	_opponent_preset_index = maxi(_opponent_preset_option.selected, 0)
+func _on_all_mode_pressed() -> void:
+	_data_mode = DATA_MODE_ALL
+	_refresh_panels()
 
 
-func _on_config_pressed() -> void:
-	if _stepping or _config_open:
-		return
-	_config_open = true
-	_config_was_paused = get_tree().paused
-	get_tree().paused = true
-	_sync_config_controls()
-	_config_overlay.visible = true
-	_refresh_controls()
+func _on_single_mode_pressed() -> void:
+	_data_mode = DATA_MODE_SINGLE
+	_refresh_panels()
 
 
-func _on_config_cancel_pressed() -> void:
-	_close_config(false)
-
-
-func _on_config_apply_pressed() -> void:
-	_read_config_controls()
-	_close_config(true)
-
-
-## 关闭配置浮层；应用时按新地图与新阵容重开，并还原打开前的暂停状态。
-func _close_config(apply: bool) -> void:
-	if not _config_open:
-		return
-	_config_overlay.visible = false
-	_config_open = false
-	if apply:
-		_create_pitch()
-	get_tree().paused = _config_was_paused
-	_refresh_controls()
-
-
-## 选择对手预设时，用它填充对手三个槽位；选择“自定义”时不改动槽位。
-func _on_opponent_preset_selected(index: int) -> void:
-	if _syncing_config_controls or index <= 0:
-		return
-	var preset_index := index - 1
-	if preset_index < 0 or preset_index >= _preset_teams.size():
-		return
-	var team := _preset_teams[preset_index]
-	_syncing_config_controls = true
-	for slot in range(_opponent_slot_buttons.size()):
-		var character_id: StringName = team.character_ids[slot] if slot < team.character_ids.size() else &""
-		_select_character(_opponent_slot_buttons[slot], character_id)
-	_syncing_config_controls = false
-
-
-## 手动改对手槽位后，预设下拉回到“自定义”。
-func _on_opponent_slot_selected(_index: int, _slot: int) -> void:
-	if _syncing_config_controls:
-		return
-	_opponent_preset_option.select(0)
+func _on_single_selected(index: int) -> void:
+	_single_index = index
+	_refresh_panels()
 
 
 func _on_hide_ui_pressed() -> void:
-	if _stepping or _config_open:
+	if _stepping or _config_open or not _started:
 		return
 	_set_ui_hidden(true)
 
@@ -701,20 +945,19 @@ func _on_show_ui_pressed() -> void:
 	_set_ui_hidden(false)
 
 
-## 隐藏或恢复观察界面与球场自带 HUD；隐藏后只保留“显示 UI”按钮。
+## 隐藏或恢复观察界面；只隐藏观察场特有的界面，保留球场自带 HUD。
 func _set_ui_hidden(hidden: bool) -> void:
 	_ui_hidden = hidden
 	if _ui_root != null:
 		_ui_root.visible = not hidden
 	if _show_ui_button != null:
 		_show_ui_button.visible = hidden
-	if _pitch != null and is_instance_valid(_pitch):
-		_pitch.set_observation_hud_visible(not hidden)
+	_apply_observation_view_area()
 	_refresh_controls()
 
 
 func _on_pause_pressed() -> void:
-	if _stepping or _config_open:
+	if _stepping or _config_open or not _started:
 		return
 	get_tree().paused = not get_tree().paused
 	_refresh_controls()
@@ -722,7 +965,7 @@ func _on_pause_pressed() -> void:
 
 ## 暂停时只推进一个物理帧：短暂解除暂停并在下一物理帧开始前重新暂停。
 func _on_step_pressed() -> void:
-	if _stepping or _config_open or not get_tree().paused:
+	if _stepping or _config_open or not _started or not get_tree().paused:
 		return
 	_stepping = true
 	_refresh_controls()
@@ -735,7 +978,7 @@ func _on_step_pressed() -> void:
 
 
 func _on_speed_pressed() -> void:
-	if _stepping or _config_open:
+	if _stepping or _config_open or not _started:
 		return
 	_speed_index = (_speed_index + 1) % SPEED_OPTIONS.size()
 	if _pitch != null and is_instance_valid(_pitch):
@@ -744,7 +987,7 @@ func _on_speed_pressed() -> void:
 
 
 func _on_restart_pressed() -> void:
-	if _stepping or _config_open:
+	if _stepping or _config_open or not _started:
 		return
 	_create_pitch()
 

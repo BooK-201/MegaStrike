@@ -66,6 +66,7 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	turret.owner_unit = unit
 	turret.source_slot = slot
 	turret.team = unit.team
+	turret.body_color = unit.get_body_color()
 	turret.max_health = maxf(turret_max_health, 1.0)
 	turret.health_decay_per_second = maxf(turret_health_decay_per_second, 0.0)
 	turret.startup_time = maxf(turret_startup_time, 0.0)

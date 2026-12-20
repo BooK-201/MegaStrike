@@ -27,7 +27,13 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			reason_text = "离目标较近"
 			continue
 		var multiplier := maxf(boost.speed_multiplier, 1.0)
-		var distance_gain := target_distance * (1.0 - 1.0 / multiplier)
+		# 加速时长有限：最多只按持续期间多走出的距离计收益，不能把整段接近目标都按无限时长加速估算。
+		var extra_distance := maxf(self_state.move_speed, 0.0) * (multiplier - 1.0) * maxf(boost.duration, 0.0)
+		var distance_gain := minf(target_distance * (1.0 - 1.0 / multiplier), extra_distance)
+		if distance_gain <= 0.001:
+			reason_code = "no_gain"
+			reason_text = "加速时长或倍率没有有效位移收益"
+			continue
 		var advantage := ai._evaluate_positional_advantage(
 			world, self_state, ai.target_position, distance_gain)
 		var value := float(advantage["value"])

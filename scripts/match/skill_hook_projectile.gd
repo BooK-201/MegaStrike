@@ -121,7 +121,7 @@ func _on_trigger_body_entered(body: Node) -> void:
 ## 把角色沿指向施放者的方向拉回，表现为反向击退。
 func _pull_target(target: Unit, pull_direction: Vector2) -> void:
 	var resolved := pull_direction.normalized() if not pull_direction.is_zero_approx() else direction
-	target.take_heavy_hit(damage, resolved, pull_speed, pull_duration)
+	target.take_heavy_hit(damage, resolved, pull_speed, pull_duration, owner_unit)
 
 
 ## 触发命中或到达存在时间后消失。
