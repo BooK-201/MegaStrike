@@ -26,11 +26,24 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var value := float(option["score"])
 		var purpose := String(option["purpose"])
 		var target_label := String(option["target_label"])
+		# 命中、球路与实际球接触统一使用叠加瞄准误差后的最终方向；误差只叠加这一次。
+		var heading: Vector2 = ai._apply_aim_error(world, option["direction"], 1.0)
+		var ball_contact := ai._line_ball_contact(
+			world, self_state.position, heading,
+			float(option.get("path_length", 0.0)), float(option.get("half_width", 0.0)),
+			blade.ball_kick_speed, float(option.get("lead", 0.0)),
+			float(option.get("velocity_scale", 1.0)),
+			(ActualBallContact.Kind.PRIMARY if bool(option.get("ball_contact", false))
+				else ActualBallContact.Kind.INCIDENTAL),
+			float(option.get("route_value", 0.0)) > 0.0)
+		if ball_contact != null:
+			# 球路目的单独记录，避免被“敌人主目的”覆盖后的 purpose 干扰诊断。
+			ball_contact.purpose = String(option.get("ball_purpose", ""))
 		ai._offer_skill(
-			slot, ai._apply_aim_error(world, option["direction"], 1.0), skill_name,
-			target_label, purpose, value,
+			slot, heading, skill_name, target_label, purpose, value,
 			"光之刃·%s·%s(%.2f)" % [purpose, target_label, value],
-			float(option["floor"]), bool(option.get("ball_contact", false)))
+			float(option["floor"]), bool(option.get("ball_contact", false)), false,
+			ball_contact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -120,6 +133,12 @@ func _choose_light_blade_option(
 			"target_label": (first_target + ("+球" if ball_hit and not route_purpose.is_empty() else "")) if not first_target.is_empty() else "球",
 			"floor": floor,
 			"ball_contact": enemy_count == 0 and not route_purpose.is_empty(),
+			"path_length": path_length,
+			"half_width": half_width,
+			"lead": lead,
+			"velocity_scale": velocity_scale,
+			"route_value": route_value,
+			"ball_purpose": route_purpose,
 		}
 		best_value = value
 	if best.is_empty():

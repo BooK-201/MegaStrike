@@ -36,7 +36,8 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		ai._offer_skill(
 			slot, ai._apply_aim_error(world, option["direction"], 1.0), skill_name,
 			target_label, purpose, value, action_text, float(option["floor"]),
-			bool(option.get("ball_contact", false)))
+			bool(option.get("ball_contact", false)), false,
+			option.get("actual_ball_contact") as ActualBallContact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -99,6 +100,8 @@ func _choose_hook_option(
 							"target_label": "球",
 							"floor": ball_floor,
 							"ball_contact": true,
+							"actual_ball_contact": _primary_contact(
+								hit_point, ball_direction, hook.ball_pull_speed, route),
 						}
 						best_value = route_value
 				else:
@@ -129,6 +132,15 @@ func _choose_hook_option(
 			continue
 		if ai._projectile_path_blocked(
 			world, self_state.position, hit_point, other.unit, false, trigger_radius):
+			continue
+		# 钩子撞到球会立即停下：球若在敌人之前被撞到，这个方向实际不会命中敌人，不能计打人收益。
+		var ball_at := world.predict_ball_position(
+			float(unit_hit["time"]), clampf(1.0 - ai.prediction_error, 0.0, 1.0))
+		var forward := (ball_at - self_state.position).dot((hit_point - self_state.position) / hit_distance)
+		var lateral := absf((ball_at - self_state.position).cross((hit_point - self_state.position) / hit_distance))
+		if (not world.ball_attack_protected
+			and forward >= 0.0 and forward < hit_distance
+			and lateral <= trigger_radius + world.ball_radius):
 			continue
 		saw_target = true
 		var advantage := ai._evaluate_enemy_skill_advantage(
@@ -192,3 +204,15 @@ func _predict_unit_hit(
 	if distance <= 0.001:
 		return {}
 	return {"position": predicted, "distance": distance, "time": time}
+
+
+## 拉球主目的的接触描述：球被沿“球→施放者”方向拉回，目的取自同一次球路结算。
+func _primary_contact(
+	hit_point: Vector2, ball_direction: Vector2, pull_speed: float, route: Dictionary
+) -> ActualBallContact:
+	var contact := ActualBallContact.make(
+		true, 0.85, hit_point, ball_direction,
+		pull_speed, ActualBallContact.Kind.PRIMARY,
+		ActualBallContact.Source.DIRECT_PATH, true)
+	contact.purpose = String(route.get("purpose", ""))
+	return contact

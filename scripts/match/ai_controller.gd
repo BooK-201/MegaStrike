@@ -24,7 +24,8 @@ const KEEPER_ARRIVE_RADIUS := 8.0
 ## 技能收益的统一通过线；低于它的技能不释放。普通击打可执行时按下面的击打基准比较。
 const SKILL_MIN_ADVANTAGE := 0.55
 ## 本帧普通击打可执行时，技能必须超过的收益基准；避免为一个低收益技能放弃正常踢球。
-const STRIKE_BASELINE_ADVANTAGE := 1.0
+## 让队友处理的固定收益；普通击打本身改用踢球策略给出的实际路线收益。
+const TEAMMATE_DEFER_ADVANTAGE := 1.0
 ## 决策噪声的刷新周期；同一周期内同一候选的随机键保持不变，避免逐帧抖动。
 const DECISION_EPOCH_SECONDS := 0.25
 ## 一次技能释放后，相同目的在接下来这段时间内获得很短的倾向加成。
@@ -469,11 +470,14 @@ func _attack_sign() -> float:
 	return 1.0 if team == Team.OWN else -1.0
 
 ## 评估器提交一个候选行动：不直接写意图，由 _try_use_skills 统一比较收益后择优执行。
-## floor 是该行动的最低收益通过线，ball_contact 表示该方案的主要目的是处理球。
+## floor 是该行动的最低收益通过线，ball_contact 表示该方案的主要目的是处理球（团队让球语义）。
+## actual_ball_contact 描述这次出手实际预计会怎样碰到球（附带击球也算），只用于自家球门风险与球路结算，
+## 不参与团队让球判断；一个方向只提交一个候选，打人与击球的收益必须合并在同一个 value 里。
 func _offer_skill(
 	slot: int, direction: Vector2, skill_name: String, target_label: String,
 	purpose: String, value: float, action_text: String, floor: float = SKILL_MIN_ADVANTAGE,
-	ball_contact: bool = false, release: bool = false
+	ball_contact: bool = false, release: bool = false,
+	actual_ball_contact: ActualBallContact = null
 ) -> void:
 	_skill_offers.append({
 		"slot": slot,
@@ -482,10 +486,12 @@ func _offer_skill(
 		"target_label": target_label,
 		"purpose": purpose,
 		"value": value,
+		"raw_value": value,
 		"action_text": action_text,
 		"floor": floor,
 		"ball_contact": ball_contact,
 		"release": release,
+		"actual_ball_contact": actual_ball_contact,
 	})
 
 
@@ -502,7 +508,8 @@ func _update_charging_skills(world: WorldView, self_state: WorldView.UnitSnapsho
 ## 蓄满后的松开不再参与收益比较、性格权重或反应延迟，避免被其他候选长期压住而不松手。
 func _request_charge_release(
 	world: WorldView, slot: int, skill_name: String, target_label: String,
-	purpose: String, score: float, action_text: String
+	purpose: String, score: float, action_text: String,
+	actual_ball_contact: ActualBallContact = null
 ) -> void:
 	intent.skill_slot = slot
 	intent.skill_direction = Vector2.ZERO
@@ -517,8 +524,23 @@ func _request_charge_release(
 		# 蓄满松开不走抽样：加权收益等于原始收益，温度记为 0，便于观察场与普通择优区分。
 		var event: Dictionary = _pending_skill_events[_pending_skill_events.size() - 1]
 		event["raw_score"] = score
+		event["risk_adjusted_score"] = score
 		event["weighted_score"] = score
 		event["temperature"] = 0.0
+		# 释放链路本身不受球路风险影响（D-153）；这里只记录松开瞬间的实际球接触与风险，供观察与回溯。
+		var contact := actual_ball_contact
+		event["ball_contact_expected"] = contact != null and contact.expected
+		event["ball_contact_kind"] = contact.kind if contact != null else 0
+		event["ball_contact_purpose"] = contact.purpose if contact != null else ""
+		event["risk_counted"] = false
+		if contact != null and contact.has_contact():
+			event["actual_ball_contact_desc"] = contact.describe()
+			var risk := world.assess_own_goal_risk(contact, _own_goal_position(world), team)
+			event["risk_confidence"] = float(risk.get("confidence", 0.0))
+			event["own_goal_hard"] = bool(risk.get("hard", false))
+			if bool(risk.get("expected", false)):
+				event["risk_penalty"] = 0.0
+				event["risk_reason"] = String(risk.get("reason", "球路风险"))
 
 
 ## 收集本帧所有可用技能的候选行动，再与普通击打/让队友击球一起按目的权重与温度抽样一项。
@@ -536,6 +558,10 @@ func _try_use_skills(
 	var candidates: Array[Dictionary] = []
 	for offer_index in range(_skill_offers.size()):
 		var offer: Dictionary = _skill_offers[offer_index]
+		# 共享球路风险在 floor 比较之前生效：硬风险直接排除，软风险先扣分再比门槛。
+		_apply_own_goal_risk(world, offer)
+		if bool(offer.get("own_goal_hard", false)):
+			continue
 		var raw := float(offer["value"])
 		if raw + 0.0001 < float(offer.get("floor", 0.0)):
 			continue
@@ -549,10 +575,16 @@ func _try_use_skills(
 		})
 
 	var has_active_charge := self_state.skill_charging.has(true)
-	var strike_available := intent.strike and not self_state.rocket_charge_active and not has_active_charge
+	# 普通击打收益读取踢球策略本帧已选定的同一路线方案，不再用固定基线；执行仍只用这份意图。
+	var strike_payoff := _kick_policy.get_strike_payoff()
+	var strike_available := (
+		intent.strike
+		and strike_payoff > 0.0
+		and not self_state.rocket_charge_active
+		and not has_active_charge)
 	if strike_available:
 		candidates.append({
-			"kind": "strike", "raw": STRIKE_BASELINE_ADVANTAGE, "key": "普通击打"})
+			"kind": "strike", "raw": strike_payoff, "key": "普通击打"})
 	elif not has_active_charge and _teammate_can_strike_ball(world):
 		var has_ball_offer := false
 		for candidate in candidates:
@@ -562,7 +594,7 @@ func _try_use_skills(
 				break
 		if has_ball_offer:
 			candidates.append({
-				"kind": "defer", "raw": STRIKE_BASELINE_ADVANTAGE, "key": "团队让球"})
+				"kind": "defer", "raw": TEAMMATE_DEFER_ADVANTAGE, "key": "团队让球"})
 
 	if candidates.is_empty():
 		for offer in _skill_offers:
@@ -629,31 +661,111 @@ func _try_use_skills(
 		_report_unselected_offer(world, offer, fallback_code, fallback_text)
 
 
-## 报告未选中的技能候选：原始收益低于门槛记为 low_value，否则按实际落选原因记录。
+## 对单个技能候选应用共享自家球门风险：硬风险标记为排除，软风险从候选收益中扣期望分。
+## 球路正面收益由各评估器在 value 中自行加算，这里只扣分，避免重复加算。
+func _apply_own_goal_risk(world: WorldView, offer: Dictionary) -> void:
+	var contact := offer.get("actual_ball_contact") as ActualBallContact
+	if contact == null or not contact.has_contact():
+		return
+	var risk := world.assess_own_goal_risk(contact, _own_goal_position(world), team)
+	if not bool(risk.get("expected", false)):
+		return
+	offer["actual_ball_contact_desc"] = contact.describe()
+	offer["risk_confidence"] = float(risk.get("confidence", 0.0))
+	if bool(risk.get("hard", false)):
+		offer["own_goal_hard"] = true
+		offer["risk_reason"] = String(risk.get("reason", "球路直指本方球门"))
+		return
+	var penalty := float(risk.get("penalty", 0.0))
+	if penalty <= 0.0001:
+		return
+	offer["risk_penalty"] = penalty * _own_goal_risk_weight(float(offer.get("raw_value", 0.0)))
+	offer["risk_reason"] = String(risk.get("reason", "球路逼近本方球门"))
+	offer["value"] = float(offer.get("raw_value", 0.0)) - float(offer["risk_penalty"])
+
+
+## 性格对软风险的重视倍率；硬风险不受性格影响。团队意识/冷静越高越保守，
+## 表现欲只在候选本身有正面收益时允许更多风险，不做角色专属分支。
+func _own_goal_risk_weight(raw_value: float) -> float:
+	var team_drive := clampf(personality_teamwork, 0.0, 1.0)
+	var calm := clampf(personality_composure, 0.0, 1.0)
+	var show := clampf(personality_showmanship, 0.0, 1.0)
+	var weight := 0.8 + team_drive * 0.3 + calm * 0.2
+	if raw_value >= SKILL_MIN_ADVANTAGE:
+		weight -= show * 0.15
+	return clampf(weight, 0.72, 1.25)
+
+
+## 报告未选中的技能候选：硬风险或风险扣分后低于门槛记为 own_goal_risk，否则按实际落选原因记录。
 func _report_unselected_offer(
 	world: WorldView, offer: Dictionary, reason_code: String, reason_text: String
 ) -> void:
-	var raw := float(offer["value"])
 	var floor := float(offer.get("floor", 0.0))
-	if raw + 0.0001 < floor:
-		_report_skill_decision(
-			world, String(offer["skill_name"]), false, "", raw, floor, "low_value", "收益不足")
+	var risk_penalty := float(offer.get("risk_penalty", 0.0))
+	if bool(offer.get("own_goal_hard", false)):
+		_report_offer_decision(
+			world, offer, "own_goal_risk", String(offer.get("risk_reason", "球路直指本方球门")))
 		return
+	var adjusted := float(offer["value"])
+	if adjusted + 0.0001 < floor:
+		if risk_penalty > 0.0001:
+			_report_offer_decision(
+				world, offer, "own_goal_risk", "%s（球路风险扣%.2f后收益不足）" % [
+					String(offer.get("risk_reason", "球路风险")), risk_penalty])
+			return
+		_report_offer_decision(world, offer, "low_value", "收益不足")
+		return
+	if risk_penalty > 0.0001:
+		reason_text += "（球路风险-%.2f）" % risk_penalty
+	_report_offer_decision(world, offer, reason_code, reason_text)
+
+
+## 报告落选候选，并把只读接触/风险诊断写入这次刚产生的事件。
+## 若报告因去重没有产生新事件，则不改写上一条记录，避免覆盖其他技能。
+func _report_offer_decision(
+	world: WorldView, offer: Dictionary, reason_code: String, reason_text: String
+) -> void:
+	var count := _pending_skill_events.size()
 	_report_skill_decision(
-		world, String(offer["skill_name"]), false, "", raw, floor, reason_code, reason_text)
+		world, String(offer["skill_name"]), false, "", float(offer.get("value", 0.0)),
+		float(offer.get("floor", 0.0)), reason_code, reason_text)
+	if _pending_skill_events.size() <= count:
+		return
+	var event: Dictionary = _pending_skill_events[_pending_skill_events.size() - 1]
+	var contact := offer.get("actual_ball_contact") as ActualBallContact
+	event["ball_contact_expected"] = contact != null and contact.expected
+	event["ball_contact_kind"] = contact.kind if contact != null else 0
+	event["ball_contact_purpose"] = contact.purpose if contact != null else ""
+	event["own_goal_hard"] = bool(offer.get("own_goal_hard", false))
+	event["risk_counted"] = float(offer.get("risk_penalty", 0.0)) > 0.0001
+	for key in ["risk_confidence", "risk_reason", "actual_ball_contact_desc", "risk_penalty"]:
+		if offer.has(key):
+			event[key] = offer[key]
 
 
 ## 记录带权后的抽样信息，便于观察场分辨“收益最高”与“这次因性格/温度抽中了谁”。
+## 同时记录球接触与球路风险，供观察场确认 AI 实际预计会碰到什么。
 func _annotate_last_skill_event(offer: Dictionary, weighted: float, temperature: float) -> void:
 	if _pending_skill_events.is_empty():
 		return
 	var event: Dictionary = _pending_skill_events[_pending_skill_events.size() - 1]
-	event["raw_score"] = float(offer["value"])
+	event["raw_score"] = float(offer.get("raw_value", offer["value"]))
+	event["risk_adjusted_score"] = float(offer["value"])
 	event["weighted_score"] = weighted
 	event["temperature"] = temperature
-	for key in ["hit_probability", "gross_score", "cooldown_cost", "angle_error"]:
+	for key in [
+		"hit_probability", "gross_score", "cooldown_cost", "angle_error",
+		"risk_confidence", "risk_penalty", "risk_reason",
+		"actual_ball_contact_desc", "own_goal_hard",
+	]:
 		if offer.has(key):
 			event[key] = offer[key]
+	# 只读诊断：实际是否预计碰球、碰球时属于哪种目的、风险是否已在本候选收益里扣过。
+	var contact := offer.get("actual_ball_contact") as ActualBallContact
+	event["ball_contact_expected"] = contact != null and contact.expected
+	event["ball_contact_kind"] = contact.kind if contact != null else 0
+	event["ball_contact_purpose"] = contact.purpose if contact != null else ""
+	event["risk_counted"] = float(offer.get("risk_penalty", 0.0)) > 0.0001
 
 
 ## 把投射物评估的命中概率、税前原始收益与冷却成本等附加到刚提交的候选，供事件与调试读取。
@@ -669,6 +781,10 @@ func _annotate_last_offer(option: Dictionary) -> void:
 ## 当前是否可以执行普通击球：球权认领者，或满足临时接管条件的副前锋；未认领的门将不出脚。
 ## 临时接管包括认领者无法行动，或副前锋到球的距离不比认领者远出容差；球滚到脚边时正常接球。
 func _can_strike_ball(world: WorldView, self_state: WorldView.UnitSnapshot) -> bool:
+	# 与 Unit.try_strike 的实际条件对齐：眩晕或击打类行动锁期间不能出脚（跳跃空中不锁击打）。
+	# 冷却仍由踢球策略等待，不在这里判为“让球”，否则会清空等待计时。
+	if self_state.stunned or self_state.strike_locked:
+		return false
 	if is_primary_chaser:
 		return true
 	if role == Role.GOALKEEPER:
@@ -688,7 +804,8 @@ func _can_strike_ball(world: WorldView, self_state: WorldView.UnitSnapshot) -> b
 ## 队友（含玩家）当前是否可击球；只用于把“让队友处理”作为击球类候选的竞争者。
 func _teammate_can_strike_ball(world: WorldView) -> bool:
 	for other in world.units:
-		if other.team == team and other.unit != unit and other.ball_in_range and other.strike_ready:
+		# 与普通击打的真实执行条件一致：球在范围内、冷却结束，且未被眩晕/行动锁禁止出脚。
+		if other.team == team and other.unit != unit and other.ball_in_range and other.can_strike_normal:
 			return true
 	return false
 
@@ -779,13 +896,15 @@ func _decision_gumbel(candidate_key: String, elapsed_time: float) -> float:
 	uniform = clampf(uniform, 0.000001, 0.999999)
 	return -log(-log(uniform))
 
-## 弹道类技能（飞弹/爆裂飞弹/连射）的通用目标评估：分别给“击球收益”和“打人收益”打分，
-## 再乘以命中概率、扣除冷却机会成本得到期望收益；只有达到各自收益线的最优方案才提交。
+## 弹道类技能（飞弹/爆裂飞弹/连射）的通用目标评估：每个最终方向只形成一个候选，
+## 并完整结算该方向实际会命中的球与敌人；球/敌不再互斥取最高。
+## 击球方案计入爆炸范围内的敌人，打人方案计入附带击球；两者都乘以命中概率并扣除冷却成本。
 func _choose_projectile_target(
 	world: WorldView, self_state: WorldView.UnitSnapshot,
 	projectile_speed: float, max_distance: float, projectile_radius: float,
 	damage: float, ball_focus_range: float, cooldown_seconds: float,
-	area_radius: float, salvo_count: int, shot_key: String
+	area_radius: float, salvo_count: int, shot_key: String,
+	ball_kick_speed: float, ball_blast: bool = false
 ) -> Dictionary:
 	var speed := maxf(projectile_speed, 0.001)
 	var distance_limit := maxf(max_distance, 0.0)
@@ -811,35 +930,46 @@ func _choose_projectile_target(
 			world, self_state.position, hit_point, null, true, projectile_radius):
 			reason_code = "blocked"
 			reason_text = "线路被敌方角色挡住"
-		elif _direction_aims_at_goal(
-			hit_point, ball_direction, _own_goal_position(world), world.goal_half_height
-		):
-			reason_code = "own_goal"
-			reason_text = "回球方向指向本方球门"
 		else:
-			var route := _evaluate_ball_skill_route(world, hit_point, ball_direction)
+			var shot := _assess_projectile_shot(
+				world, self_state, shot_key + "|ball", ball_direction,
+				float(ball_aim.get("time", 0.0)), self_state.position.distance_to(hit_point),
+				world.ball_velocity.length(), world.ball_radius, projectile_radius,
+				area_radius, shot_salvo, true, cooldown_seconds)
+			# 用最终提交方向结算球路与风险，而不是叠加误差前的预判中心。
+			var actual_direction: Vector2 = shot["direction"]
+			var route := _evaluate_ball_skill_route(world, hit_point, actual_direction)
 			if String(route["purpose"]).is_empty():
 				reason_code = "low_ball_value"
 				reason_text = "没有形成射门、有效推进或解围"
 			else:
-				var shot := _assess_projectile_shot(
-					world, self_state, shot_key + "|ball", ball_direction,
-					float(ball_aim.get("time", 0.0)), self_state.position.distance_to(hit_point),
-					world.ball_velocity.length(), world.ball_radius, projectile_radius,
-					area_radius, shot_salvo, true, cooldown_seconds)
-				var net := float(route["value"]) * float(shot["probability"]) - float(shot["cost"])
+				var blast := _projectile_blast_enemy_value(
+					world, hit_point, area_radius, damage, ball_focus_range)
+				var gross := float(route["value"]) + float(blast["value"])
+				var net := gross * float(shot["probability"]) - float(shot["cost"])
 				if net >= ball_floor:
+					var contact := _projectile_ball_contact(
+						world, self_state.position, hit_point, actual_direction,
+						float(shot["probability"]), ball_kick_speed, ball_blast,
+						ActualBallContact.Kind.PRIMARY, true)
+					contact.purpose = String(route["purpose"])
+					var label := "球"
+					if int(blast["count"]) > 0:
+						label = "球+敌%d" % int(blast["count"])
 					best = {
-						"direction": shot["direction"],
+						"direction": actual_direction,
 						"score": net,
 						"purpose": String(route["purpose"]),
-						"target_label": "球",
+						"target_label": label,
 						"target_kind": "ball",
 						"floor": ball_floor,
-						"gross_score": float(route["value"]),
+						"gross_score": gross,
 						"hit_probability": float(shot["probability"]),
 						"cooldown_cost": float(shot["cost"]),
 						"angle_error": float(shot["angle_error"]),
+						"ball_value": float(route["value"]),
+						"enemy_value": float(blast["value"]),
+						"actual_ball_contact": contact,
 					}
 					best_value = net
 				else:
@@ -851,26 +981,17 @@ func _choose_projectile_target(
 	var enemy_aim := _find_projectile_enemy_aim(
 		world, self_state, self_state.position, speed, distance_limit, projectile_radius,
 		damage, maxf(ball_focus_range, 0.0), cooldown_seconds, area_radius,
-		shot_salvo, shot_key + "|enemy")
+		shot_salvo, shot_key + "|enemy", ball_kick_speed, ball_blast)
 	if enemy_aim.has("direction"):
 		var enemy_value := float(enemy_aim["score"])
-		if enemy_value >= SKILL_MIN_ADVANTAGE and enemy_value > best_value + 0.0001:
-			var target_name := String(enemy_aim.get("target_name", ""))
-			best = {
-				"direction": enemy_aim["direction"],
-				"score": enemy_value,
-				"purpose": String(enemy_aim["purpose"]),
-				"target_label": "敌" if target_name.is_empty() else "敌·%s" % target_name,
-				"target_kind": "enemy",
-				"floor": SKILL_MIN_ADVANTAGE,
-				"gross_score": float(enemy_aim.get("gross_score", enemy_value)),
-				"hit_probability": float(enemy_aim.get("hit_probability", 1.0)),
-				"cooldown_cost": float(enemy_aim.get("cooldown_cost", 0.0)),
-				"angle_error": float(enemy_aim.get("angle_error", 0.0)),
-			}
+		if enemy_value >= float(enemy_aim.get("floor", SKILL_MIN_ADVANTAGE)) \
+				and enemy_value > best_value + 0.0001:
+			best = enemy_aim.duplicate()
+			best.erase("reason_code")
+			best.erase("reason_text")
 			best_value = enemy_value
-		elif enemy_value < SKILL_MIN_ADVANTAGE:
-			saw_low_value = true
+	elif enemy_aim.has("low_value"):
+		saw_low_value = true
 	elif best.is_empty():
 		reason_code = String(enemy_aim.get("reason_code", reason_code))
 		reason_text = String(enemy_aim.get("reason_text", reason_text))
@@ -880,6 +1001,87 @@ func _choose_projectile_target(
 			return {"reason_code": "low_value", "reason_text": "可命中的方案期望收益不足"}
 		return {"reason_code": reason_code, "reason_text": reason_text}
 	return best
+
+
+## 球/弹道方向带来的实际球接触描述；爆炸类按运行时“爆炸中心→球”的径向规则换算。
+## known_out_direction/confidence_scale 供“打人方案的附带击球”传入已算好的爆炸中心径向结果。
+func _projectile_ball_contact(
+	world: WorldView, origin: Vector2, hit_point: Vector2, direction: Vector2,
+	hit_probability: float, ball_kick_speed: float, ball_blast: bool,
+	kind: ActualBallContact.Kind, value_counted: bool,
+	known_out_direction := Vector2.ZERO, confidence_scale := 1.0
+) -> ActualBallContact:
+	var out_direction := direction
+	var confidence := clampf(hit_probability * confidence_scale, 0.0, 1.0)
+	if ball_blast:
+		if not known_out_direction.is_zero_approx():
+			out_direction = known_out_direction.normalized()
+		else:
+			var center := origin + direction * origin.distance_to(hit_point)
+			var radial := hit_point - center
+			if radial.length() <= maxf(world.ball_radius, 1.0) * 0.25:
+				out_direction = _unit_facing_direction()
+				# 球与爆炸中心几乎重合时出球方向由施放者朝向兜底，置信度不足以判硬风险。
+				confidence *= 0.35
+			else:
+				out_direction = radial.normalized()
+	return ActualBallContact.make(
+		true, confidence, hit_point, out_direction, ball_kick_speed, kind,
+		ActualBallContact.Source.APPROXIMATION, value_counted)
+
+
+## 施放者当前朝向；用于爆炸中心与球重合时与运行时兜底方向保持一致。
+func _unit_facing_direction() -> Vector2:
+	if unit != null and not unit.facing.is_zero_approx():
+		return unit.facing.normalized()
+	return Vector2.ZERO
+
+
+## 沿技能中心线的实际球接触：用已叠加瞄准误差的最终方向判断球预判点是否落在技能路径截面内。
+## 供近战矩形、冲刺与直线投射物等“沿技能方向出球”的技能使用；出球方向与运行时一致取技能方向。
+func _line_ball_contact(
+	world: WorldView, origin: Vector2, direction: Vector2, reach: float,
+	half_width: float, kick_speed: float, lead: float, velocity_scale: float,
+	kind: ActualBallContact.Kind, value_counted: bool
+) -> ActualBallContact:
+	if world.ball_attack_protected or kick_speed <= 0.0:
+		return null
+	var heading := direction.normalized()
+	if heading.is_zero_approx():
+		return null
+	var ball_at := world.predict_ball_position(maxf(lead, 0.0), clampf(velocity_scale, 0.0, 1.0))
+	var offset := ball_at - origin
+	var forward := offset.dot(heading)
+	var lateral := absf(offset.cross(heading))
+	if forward < -world.ball_radius or forward > reach + world.ball_radius:
+		return null
+	if lateral > half_width + world.ball_radius:
+		return null
+	var confidence := clampf(0.55 + 0.35 * velocity_scale, 0.0, 0.9)
+	return ActualBallContact.make(
+		true, confidence, ball_at, heading, kick_speed, kind,
+		ActualBallContact.Source.DIRECT_PATH, value_counted)
+
+
+## 爆炸范围同时命中敌人的收益；击球方案把这份收益一并计入，而不是只取球或敌一种。
+func _projectile_blast_enemy_value(
+	world: WorldView, center: Vector2, area_radius: float, damage: float,
+	ball_focus_range: float
+) -> Dictionary:
+	if area_radius <= 0.0:
+		return {"value": 0.0, "count": 0}
+	var total := 0.0
+	var count := 0
+	for other in world.units:
+		if other.team == team or other.unit == unit or other.invulnerable:
+			continue
+		if other.position.distance_to(center) > area_radius + other.body_radius:
+			continue
+		var advantage := _evaluate_enemy_skill_advantage(
+			world, other, damage, false, ball_focus_range)
+		total += float(advantage["value"]) * (1.0 if count == 0 else 0.6)
+		count += 1
+	return {"value": total, "count": count}
 
 ## 记录一次技能决策：更新该技能的实时摘要；结果/原因分类变化或成功释放时追加事件。
 ## 同一单位的多个技能各自去重，debug_skill_decision 按技能栏位顺序拼接当前摘要。
@@ -973,11 +1175,13 @@ func _find_projectile_ball_aim(
 
 ## 通用弹道对敌求交：预判敌方移动并命中，按伤害、球权争夺、球门威胁与打失衡价值打分，
 ## 再以命中概率与冷却成本折算期望收益；ball_focus_range 只影响争球区域的收益权重。
+## 每个敌人的最终方向只形成一个候选：沿该方向若先碰球或爆炸波及球，就把实际球路收益与风险一并结算。
 func _find_projectile_enemy_aim(
 	world: WorldView, self_state: WorldView.UnitSnapshot, origin: Vector2,
 	projectile_speed: float, max_distance_limit: float, projectile_radius: float,
 	damage: float, ball_focus_range: float, cooldown_seconds: float,
-	area_radius: float, salvo_count: int, shot_key: String
+	area_radius: float, salvo_count: int, shot_key: String,
+	ball_kick_speed: float, ball_blast: bool = false
 ) -> Dictionary:
 	var speed := maxf(projectile_speed, 0.001)
 	var max_distance := maxf(max_distance_limit, 0.0)
@@ -987,8 +1191,10 @@ func _find_projectile_enemy_aim(
 	if max_time <= 0.0:
 		return {"reason_code": "no_enemy_target", "reason_text": "没有可命中的敌方目标"}
 	var velocity_scale := clampf(1.0 - prediction_error, 0.0, 1.0)
+	var ball_floor := maxf(SKILL_MIN_ADVANTAGE, maxf(missile_min_ball_score, 0.0))
 	var best := {}
 	var best_value := -INF
+	var low_value := false
 	var reason_code := "no_enemy_target"
 	var reason_text := "没有可命中的敌方目标"
 	var enemy_ordinal := 0
@@ -1019,35 +1225,151 @@ func _find_projectile_enemy_aim(
 			reason_code = "blocked"
 			reason_text = "线路被地形挡住"
 			continue
-		if _projectile_path_blocked(world, origin, hit_point, other.unit, false, projectile_radius):
+		# 球不当作阻挡：沿最终方向是否先碰到球，由下面的实际效果结算判断。
+		if _projectile_path_blocked(world, origin, hit_point, other.unit, true, projectile_radius):
 			reason_code = "blocked"
-			reason_text = "线路被其他角色或球挡住"
+			reason_text = "线路被其他角色挡住"
 			continue
-		var advantage := _evaluate_enemy_skill_advantage(
-			world, other, damage, false, ball_focus_range)
-		var gross_value := float(advantage["value"])
 		var aim_direction := (hit_point - origin) / distance
 		var assessment := _assess_projectile_shot(
 			world, self_state, "%s|%d" % [shot_key, enemy_ordinal], aim_direction,
 			time, distance, other.velocity.length(), other.body_radius,
 			projectile_radius, area_radius, salvo_count, false, cooldown_seconds)
+		var actual_direction: Vector2 = assessment["direction"]
+		var side := _projectile_ball_side_effect(
+			world, origin, actual_direction, distance, time, projectile_radius,
+			area_radius, ball_blast, other, velocity_scale)
+		var enemy_hit := true
+		if not side.is_empty():
+			enemy_hit = bool(side.get("enemy_hit", true))
+		var ball_route := {"purpose": "", "value": 0.0}
+		var contact: ActualBallContact = null
+		if not side.is_empty():
+			ball_route = _evaluate_ball_skill_route(
+				world, side["point"], side["out_direction"])
+			contact = _projectile_ball_contact(
+				world, origin, side["point"], actual_direction,
+				float(assessment["probability"]),
+				ball_kick_speed, ball_blast,
+				ActualBallContact.Kind.PRIMARY if not enemy_hit \
+					else ActualBallContact.Kind.INCIDENTAL, true,
+				side.get("out_direction", Vector2.ZERO),
+				float(side.get("confidence_scale", 1.0)))
+			contact.purpose = String(ball_route["purpose"])
+		if not enemy_hit:
+			# 球在敌人之前被命中：敌人实际不会被打中，只剩球路效果成为候选。
+			if String(ball_route["purpose"]).is_empty():
+				reason_code = "low_ball_value"
+				reason_text = "先命中的球没有形成有效推进或解围"
+				continue
+			var solo_gross := float(ball_route["value"])
+			var solo_value := solo_gross * float(assessment["probability"]) \
+				- float(assessment["cost"])
+			if solo_value < ball_floor:
+				low_value = true
+				continue
+			if solo_value <= best_value:
+				continue
+			best = {
+				"direction": actual_direction,
+				"score": solo_value,
+				"gross_score": solo_gross,
+				"hit_probability": float(assessment["probability"]),
+				"cooldown_cost": float(assessment["cost"]),
+				"angle_error": float(assessment["angle_error"]),
+				"purpose": String(ball_route["purpose"]),
+				"target_label": "球",
+				"target_kind": "ball",
+				"floor": ball_floor,
+				"ball_value": solo_gross,
+				"enemy_value": 0.0,
+				"actual_ball_contact": contact,
+			}
+			best_value = solo_value
+			continue
+		var advantage := _evaluate_enemy_skill_advantage(
+			world, other, damage, false, ball_focus_range)
+		var enemy_gross := float(advantage["value"])
+		var ball_value := float(ball_route["value"])
+		var gross_value := enemy_gross + ball_value
 		var value := gross_value * float(assessment["probability"]) - float(assessment["cost"])
+		if value < SKILL_MIN_ADVANTAGE:
+			low_value = true
+			continue
 		if value <= best_value:
 			continue
+		var target_name := other.unit.display_name if other.unit != null else ""
+		var label := "敌" if target_name.is_empty() else "敌·%s" % target_name
+		if not side.is_empty() and String(ball_route["purpose"]) != "":
+			label += "+球"
 		best = {
-			"direction": assessment["direction"],
+			"direction": actual_direction,
 			"score": value,
 			"gross_score": gross_value,
 			"hit_probability": float(assessment["probability"]),
 			"cooldown_cost": float(assessment["cost"]),
 			"angle_error": float(assessment["angle_error"]),
 			"purpose": String(advantage["purpose"]),
-			"target_name": other.unit.display_name if other.unit != null else "",
+			"target_label": label,
+			"target_kind": "enemy",
+			"floor": SKILL_MIN_ADVANTAGE,
+			"ball_value": ball_value,
+			"enemy_value": enemy_gross,
+			"actual_ball_contact": contact,
 		}
 		best_value = value
 	if not best.is_empty():
 		return best
+	if low_value:
+		return {"low_value": true, "reason_code": "low_value", "reason_text": "可命中的方案期望收益不足"}
 	return {"reason_code": reason_code, "reason_text": reason_text}
+
+
+## 沿最终发射方向估算投射物实际会怎样碰到球：先撞球、还是在敌人命中点爆炸波及球。
+## 返回 {} 表示球不受影响；enemy_hit 表示该方向是否仍能命中原目标。
+func _projectile_ball_side_effect(
+	world: WorldView, origin: Vector2, direction: Vector2, travel_distance: float,
+	travel_time: float, projectile_radius: float, area_radius: float,
+	ball_blast: bool, target: WorldView.UnitSnapshot, velocity_scale: float
+) -> Dictionary:
+	if world.ball_attack_protected or direction.is_zero_approx():
+		return {}
+	if travel_distance <= 0.001 or travel_time <= 0.0:
+		return {}
+	var ball_at := world.predict_ball_position(travel_time, velocity_scale)
+	var enemy_point := origin + direction * travel_distance
+	var ball_r := world.ball_radius + projectile_radius
+	var along := (ball_at - origin).dot(direction)
+	var perp := absf((ball_at - origin).dot(direction.orthogonal()))
+	var direct_hit := along >= -ball_r and along <= travel_distance + ball_r \
+		and perp <= ball_r
+	var direct_first := direct_hit and along < travel_distance - 0.001
+	if not ball_blast:
+		if not direct_first:
+			return {}
+		return {"point": ball_at, "out_direction": direction, "direct_first": true, "enemy_hit": false}
+	var enemy_hit := true
+	var endpoint := enemy_point
+	if direct_first:
+		enemy_hit = ball_at.distance_to(enemy_point) <= area_radius + target.body_radius
+		endpoint = origin + direction * maxf(along, 0.0)
+	elif ball_at.distance_to(enemy_point) > area_radius + world.ball_radius:
+		return {}
+	var radial := ball_at - endpoint
+	var out_direction := _unit_facing_direction()
+	var confidence_scale := 1.0
+	if radial.length() > maxf(world.ball_radius, 1.0) * 0.25:
+		out_direction = radial.normalized()
+	else:
+		# 爆炸中心与球几乎重合：方向取施放者朝向兜底，不能据此判硬风险。
+		confidence_scale = 0.35
+	return {
+		"point": ball_at,
+		"out_direction": out_direction,
+		"direct_first": direct_first,
+		"enemy_hit": enemy_hit,
+		"confidence_scale": confidence_scale,
+	}
 
 
 ## 评估一次远程投射物发射：目标未来位置不确定与执行误差形成命中概率，冷却形成机会成本。
@@ -1166,6 +1488,9 @@ func _field_progress(world: WorldView, position: Vector2) -> float:
 func _evaluate_ball_skill_route(
 	world: WorldView, hit_point: Vector2, direction: Vector2
 ) -> Dictionary:
+	# 球被包裹控制时技能改不到球：只移除击球收益，敌人等独立效果仍可正常评分。
+	if world.ball_attack_protected:
+		return {"purpose": "", "value": 0.0}
 	var field_width := maxf(world.field_bounds.size.x, 1.0)
 	var attack_goal := _attack_goal_position(world)
 	var own_goal := _own_goal_position(world)

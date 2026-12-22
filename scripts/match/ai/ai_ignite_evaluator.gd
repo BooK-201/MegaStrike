@@ -26,10 +26,12 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var value := float(option["score"])
 		var purpose := String(option.get("purpose", "灼伤压制"))
 		var target_label := String(option.get("target_label", "敌"))
+		var heading: Vector2 = option["direction"]
 		ai._offer_skill(
-			slot, option["direction"], skill_name, target_label, purpose, value,
+			slot, heading, skill_name, target_label, purpose, value,
 			"点火·%s·%s(%.2f)" % [purpose, target_label, value],
-			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)))
+			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)),
+			false, false, option.get("actual_ball_contact") as ActualBallContact)
 		ai._annotate_last_offer(option)
 		return
 	if not has_slot:
@@ -79,11 +81,24 @@ func _choose_ignite_target(
 			world, self_state, "点火|%d|%d" % [slot, other.unit.get_instance_id()],
 			direction, travel_time, distance, other.velocity.length(),
 			other.body_radius, ignite.projectile_radius, 0.0, 1, false, ignite.cooldown)
+		# 最终方向只取 assessment 已叠加误差的结果；点火射弹沿该方向击球，附带球路收益在此结算。
+		var heading: Vector2 = assessment["direction"]
+		var ball_contact := ai._line_ball_contact(
+			world, self_state.position, heading, max_travel,
+			ignite.projectile_radius, ignite.ball_kick_speed,
+			maxf(travel_time, 0.05), velocity_scale,
+			ActualBallContact.Kind.INCIDENTAL, false)
+		if ball_contact != null:
+			var route := ai._evaluate_ball_skill_route(world, ball_contact.point, heading)
+			if not String(route["purpose"]).is_empty():
+				gross += float(route["value"]) * 0.65
+				ball_contact.value_counted = true
+				ball_contact.purpose = String(route["purpose"])
 		var value := gross * float(assessment["probability"]) - float(assessment["cost"])
 		if value <= best_value:
 			continue
 		best = {
-			"direction": ai._apply_aim_error(world, assessment["direction"], 1.0),
+			"direction": heading,
 			"score": value,
 			"purpose": String(advantage["purpose"]),
 			"target_label": "敌·%s" % (other.unit.display_name if other.unit != null else ""),
@@ -92,6 +107,7 @@ func _choose_ignite_target(
 			"gross_score": gross,
 			"cooldown_cost": float(assessment["cost"]),
 			"angle_error": float(assessment["angle_error"]),
+			"actual_ball_contact": ball_contact,
 		}
 		best_value = value
 	if best.is_empty():

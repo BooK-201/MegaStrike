@@ -1,7 +1,7 @@
 extends AiSkillEvaluator
 
-## 重拳的 AI 评估：预判出手时能打中的敌人，按伤害、打失衡、争球干扰与球门威胁评收益。
-## 目标是否贴着球只影响“争球”收益，不再是把敌人纳入评估的硬条件。
+## 重拳的 AI 评估：每个最终方向完整结算矩形内的敌人与球，取达标的最优方案。
+## 打人方向若矩形同时覆盖球，附带击球收益与风险也计入该候选；候选方向只叠加一次瞄准误差。
 func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var skill_name := "重拳"
 	var has_slot := false
@@ -17,19 +17,20 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			reason_code = "unavailable"
 			reason_text = block_reason
 			continue
-		var option := _choose_heavy_punch_target(world, self_state, punch)
+		var option := _choose_heavy_punch_option(world, self_state, punch)
 		if not option.has("direction"):
 			reason_code = String(option.get("reason_code", "no_target"))
 			reason_text = String(option.get("reason_text", "重拳范围内没有可攻击的敌人"))
 			continue
+		var heading: Vector2 = option["direction"]
 		var value := float(option["score"])
 		var purpose := String(option.get("purpose", "打血量"))
-		var target_name := String(option.get("target_name", ""))
-		var target_label := "敌" if target_name.is_empty() else "敌·%s" % target_name
-		var action_text := "重拳·%s(%.2f)" % [purpose, value]
+		var target_label := String(option.get("target_label", "敌"))
+		var action_text := "重拳·%s·%s(%.2f)" % [purpose, target_label, value]
 		ai._offer_skill(
-			slot, ai._apply_aim_error(world, option["direction"], 1.0), skill_name,
-			target_label, purpose, value, action_text)
+			slot, heading, skill_name, target_label, purpose, value, action_text,
+			float(option["floor"]), bool(option.get("ball_contact", false)), false,
+			option.get("actual_ball_contact") as ActualBallContact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -45,43 +46,124 @@ func has_melee_skill(self_state: WorldView.UnitSnapshot) -> bool:
 	return false
 
 
-## 在敌方单位中选择按前摇预判位置落在重拳矩形内、收益最高的目标。
-func _choose_heavy_punch_target(
+## 在矩形范围内的球与敌人中择优：每个方向只叠加一次瞄准误差，命中判定、球路判断与提交共用该方向。
+func _choose_heavy_punch_option(
 	world: WorldView, self_state: WorldView.UnitSnapshot, punch: HeavyPunchSkill
 ) -> Dictionary:
+	var reach := maxf(punch.reach, 0.0)
+	var width := maxf(punch.width, 0.0)
+	if reach <= 0.0 or width <= 0.0:
+		return {"reason_code": "no_range", "reason_text": "重拳没有有效范围"}
 	var lead := maxf(punch.windup_time, 0.0) * clampf(1.0 - ai.prediction_error, 0.0, 1.0)
+	var velocity_scale := clampf(1.0 - ai.prediction_error, 0.0, 1.0)
+	var ball_floor := maxf(AiController.SKILL_MIN_ADVANTAGE, maxf(ai.missile_min_ball_score, 0.0))
 	var best := {}
 	var best_value := -INF
-	var reason_code := "no_target"
-	var reason_text := "重拳范围内没有可攻击的敌人"
+	var saw_enemy := false
+	var saw_invulnerable := false
+	var predicted_ball := world.predict_ball_position(lead, velocity_scale)
+	var ball_offset := predicted_ball - self_state.position
+	if not world.ball_attack_protected and ball_offset.length() > 0.001 \
+			and ball_offset.length() <= reach + world.ball_radius:
+		var ball_direction := ball_offset.normalized()
+		if _point_in_punch_rect(
+			self_state.position, ball_direction, predicted_ball, world.ball_radius, reach, width):
+			var heading := ai._apply_aim_error(world, ball_direction, 1.0)
+			if _point_in_punch_rect(
+				self_state.position, heading, predicted_ball, world.ball_radius, reach, width):
+				var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
+				var route_value := float(route["value"])
+				if not String(route["purpose"]).is_empty():
+					var enemy_value := 0.0
+					for other in world.units:
+						if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
+							continue
+						if not _point_in_punch_rect(
+							self_state.position, heading, other.position + other.velocity * lead,
+							other.body_radius, reach, width):
+							continue
+						var blast := ai._evaluate_enemy_skill_advantage(
+							world, other, punch.damage, true, ai.heavy_punch_ball_range)
+						enemy_value += float(blast["value"]) * 0.6
+					var gross := route_value + enemy_value
+					if gross >= ball_floor and gross > best_value:
+						var contact := ActualBallContact.make(
+							true, 1.0, predicted_ball, heading, punch.ball_kick_speed,
+							ActualBallContact.Kind.PRIMARY,
+							ActualBallContact.Source.AREA_SWEEP, true)
+						contact.purpose = String(route["purpose"])
+						best = {
+							"direction": heading,
+							"score": gross,
+							"purpose": String(route["purpose"]),
+							"target_label": "球" if enemy_value <= 0.0 else "球+敌",
+							"floor": ball_floor,
+							"ball_contact": true,
+							"ball_value": route_value,
+							"enemy_value": enemy_value,
+							"actual_ball_contact": contact,
+						}
+						best_value = gross
+
 	for other in world.units:
 		if other.team == ai.team or other.unit == ai.unit:
 			continue
 		if other.invulnerable:
-			reason_code = "target_invulnerable"
-			reason_text = "目标处于跳跃空中"
+			saw_invulnerable = true
 			continue
+		saw_enemy = true
 		var predicted := other.position + other.velocity * lead
 		var direction := predicted - self_state.position
 		if direction.is_zero_approx():
 			continue
 		direction = direction.normalized()
-		if not _point_in_punch_rect(self_state.position, direction, predicted, other.body_radius, punch.reach, punch.width):
+		if not _point_in_punch_rect(
+			self_state.position, direction, predicted, other.body_radius, reach, width):
+			continue
+		var heading := ai._apply_aim_error(world, direction, 1.0)
+		if not _point_in_punch_rect(
+			self_state.position, heading, predicted, other.body_radius, reach, width):
 			continue
 		var advantage := ai._evaluate_enemy_skill_advantage(
 			world, other, punch.damage, true, ai.heavy_punch_ball_range)
-		var value := float(advantage["value"])
-		if value <= best_value:
+		var gross := float(advantage["value"])
+		var contact: ActualBallContact = null
+		var ball_value := 0.0
+		if not world.ball_attack_protected and _point_in_punch_rect(
+			self_state.position, heading, predicted_ball, world.ball_radius, reach, width):
+			var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
+			ball_value = float(route["value"])
+			gross += ball_value
+			contact = ActualBallContact.make(
+				true, 1.0, predicted_ball, heading, punch.ball_kick_speed,
+				ActualBallContact.Kind.INCIDENTAL,
+				ActualBallContact.Source.AREA_SWEEP, true)
+			contact.purpose = String(route["purpose"])
+		if gross < AiController.SKILL_MIN_ADVANTAGE or gross <= best_value:
 			continue
+		var label := "敌" if contact == null else "敌+球"
+		var target_name := other.unit.display_name if other.unit != null else ""
+		if not target_name.is_empty():
+			label += "·%s" % target_name
 		best = {
-			"direction": direction,
-			"score": value,
+			"direction": heading,
+			"score": gross,
 			"purpose": String(advantage["purpose"]),
-			"target_name": other.unit.display_name if other.unit != null else "",
+			"target_label": label,
+			"floor": AiController.SKILL_MIN_ADVANTAGE,
+			"ball_contact": false,
+			"ball_value": ball_value,
+			"enemy_value": float(advantage["value"]),
+			"actual_ball_contact": contact,
 		}
-		best_value = value
+		best_value = gross
+
 	if best.is_empty():
-		return {"reason_code": reason_code, "reason_text": reason_text}
+		if saw_enemy:
+			return {"reason_code": "low_value", "reason_text": "重拳范围内目标收益不足"}
+		if saw_invulnerable:
+			return {"reason_code": "target_invulnerable", "reason_text": "目标处于跳跃空中"}
+		return {"reason_code": "no_target", "reason_text": "重拳范围内没有可攻击的敌人"}
 	return best
 
 

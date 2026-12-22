@@ -1,6 +1,7 @@
 extends AiSkillEvaluator
 
-## 爆裂飞弹的 AI 评估：分别比较击球路线收益与爆炸范围打人收益，取达到收益线的最优者。
+## 爆裂飞弹的 AI 评估：击球方向计入爆炸范围内的敌人收益，打人方向计入爆炸波及的球路收益，
+## 每个最终方向只形成一个候选，再取达到收益线的最优者。
 func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var skill_name := "爆裂飞弹"
 	var has_slot := false
@@ -19,20 +20,23 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var option := ai._choose_projectile_target(
 			world, self_state, burst.projectile_speed, burst.max_distance,
 			SkillBurstMissile.RADIUS, burst.damage, ai.missile_enemy_ball_range,
-			burst.cooldown, burst.explosion_radius, 1, "爆裂飞弹|%d" % slot)
+			burst.cooldown, burst.explosion_radius, 1, "爆裂飞弹|%d" % slot,
+			burst.ball_kick_speed, true)
 		if not option.has("direction"):
 			reason_code = String(option.get("reason_code", "no_target"))
 			reason_text = String(option.get("reason_text", "没有合适目标"))
 			continue
+		var heading: Vector2 = option["direction"]
 		var value := float(option["score"])
 		var purpose := String(option["purpose"])
 		var target_label := String(option["target_label"])
 		var action_text := "爆裂飞弹·%s·%s(%.2f·命中%d%%)" % [
 			purpose, target_label, value, roundi(float(option.get("hit_probability", 1.0)) * 100.0)]
 		ai._offer_skill(
-			slot, ai._apply_aim_error(world, option["direction"], 1.0), skill_name,
+			slot, heading, skill_name,
 			target_label, purpose, value, action_text, float(option["floor"]),
-			String(option["target_kind"]) == "ball")
+			String(option["target_kind"]) == "ball", false,
+			option.get("actual_ball_contact") as ActualBallContact)
 		ai._annotate_last_offer(option)
 		return
 	if not has_slot:

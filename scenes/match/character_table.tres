@@ -1,7 +1,7 @@
-[gd_resource type="Resource" script_class="CharacterTable" format=3 uid="uid://tfs0k1ucbh4d"]
+[gd_resource type="Resource" script_class="CharacterTable" format=3]
 
-[ext_resource type="Script" uid="uid://6n84e1jhwjk4" path="res://scripts/match/character_table.gd" id="1_table"]
-[ext_resource type="Script" uid="uid://8rpxcjndas21" path="res://scripts/match/character_template.gd" id="2_template"]
+[ext_resource type="Script" path="res://scripts/match/character_table.gd" id="1_table"]
+[ext_resource type="Script" path="res://scripts/match/character_template.gd" id="2_template"]
 
 [sub_resource type="Resource" id="Resource_alex"]
 resource_name = "艾力克斯"
@@ -250,7 +250,7 @@ ai_composure = 0.96
 move_speed = 96.0
 attack_power = 56.0
 body_scale = 0.82
-skill_ids = Array[StringName]([&"slime_bounce", &"slime_launch"])
+skill_ids = Array[StringName]([&"slime_launch", &"slime_bounce"])
 
 [sub_resource type="Resource" id="Resource_5ygnw"]
 resource_name = "新角色 1"
@@ -310,7 +310,7 @@ script = ExtResource("2_template")
 id = &"dubu"
 name = "杜布"
 tag = &"守门员"
-description = "大体型的坚实防线，守门优先；在能够保证安全的情况下会尝试突破敌人，把球传给队友。"
+description = "大体型的坚实防线，守门优先；在能够保证球门安全的情况下一个翻滚突破敌人，把球传给队友。"
 ai_aggression = 0.28
 ai_showmanship = 0.3
 ai_teamwork = 0.92

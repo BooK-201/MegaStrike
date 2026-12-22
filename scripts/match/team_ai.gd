@@ -90,25 +90,27 @@ func _find_best(world: WorldView) -> AiController:
 	return best
 
 
-## 认领评分：到达预计接球点还需移动的距离，越小越适合去争球；不可行动返回 INF。
-## 门将沿用自身主动接球条件并把接球点交给同一套比较；前锋按球路预测的拦截点计算。
+## 认领评分：完成第一次有效普通击打的有效触球成本，越小越适合去争球；不可触球返回 INF。
+## 成本按共享触球时间模型换算成移速距离（秒 × 最大移速），保留原有 chaser_switch_margin 的像素语义。
+## 门将沿用自身主动接球条件并把接球点交给同一套比较；前锋按球路预测与击打冷却共同计算。
 func _claim_distance(world: WorldView, controller: AiController) -> float:
 	var snapshot := world.find_unit(controller.unit)
-	if snapshot == null or snapshot.action_locked or snapshot.stunned:
+	if snapshot == null or snapshot.stunned:
 		return INF
-	var distance := INF
+	var velocity_scale := clampf(1.0 - controller.prediction_error, 0.0, 1.0)
+	var touch_time := INF
 	if controller.role == AiController.Role.GOALKEEPER:
 		var keeper_target := controller.get_keeper_claim_target(world, snapshot)
 		if keeper_target == Vector2.INF:
 			return INF
-		distance = snapshot.position.distance_to(keeper_target)
+		var travel := snapshot.position.distance_to(keeper_target) / maxf(snapshot.move_speed, 0.001)
+		touch_time = maxf(snapshot.strike_cooldown_left, travel)
 	else:
-		var velocity_scale := clampf(1.0 - controller.prediction_error, 0.0, 1.0)
-		var reach := snapshot.attack_radius + world.ball_radius
-		var intercept := world.find_intercept_position(
-			snapshot.position, snapshot.move_speed, reach, velocity_scale)
-		distance = snapshot.position.distance_to(intercept)
-	if distance == INF:
+		var touch := world.estimate_normal_touch(snapshot, velocity_scale)
+		if bool(touch.get("ok", false)):
+			touch_time = float(touch["time"])
+	if touch_time == INF:
 		return INF
-	# 主动性越低，等效认领距离越远；默认 1 时与原有“谁更近谁追球”完全一致。
-	return distance / clampf(controller.chase_priority, 0.05, 1.0)
+	# 主动性越低，等效认领成本越高；默认 1 时与原“谁更近谁追球”的排序方向一致。
+	var effective_distance := touch_time * maxf(snapshot.move_speed, 0.001)
+	return effective_distance / clampf(controller.chase_priority, 0.05, 1.0)

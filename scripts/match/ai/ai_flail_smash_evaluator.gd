@@ -1,6 +1,7 @@
 extends AiSkillEvaluator
 
-## 摆锤击的 AI 评估：比较圆形命中区的击球路线收益与敌人收益，取达到各自收益线的最优方向。
+## 摆锤击的 AI 评估：每个最终方向完整结算圆形命中区的球与敌人收益，
+## 打人方向上若圆形同时覆盖球，附带击球收益与风险也计入该候选。
 func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var skill_name := "摆锤击"
 	var has_slot := false
@@ -21,14 +22,16 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			reason_code = String(option.get("reason_code", "no_target"))
 			reason_text = String(option.get("reason_text", "摆锤范围内没有可攻击目标"))
 			continue
+		var heading: Vector2 = option["direction"]
 		var value := float(option["score"])
 		var purpose := String(option.get("purpose", "范围压制"))
 		var target_label := String(option.get("target_label", "目标"))
 		var action_text := "摆锤击·%s·%s(%.2f)" % [purpose, target_label, value]
 		ai._offer_skill(
-			slot, ai._apply_aim_error(world, option["direction"], 1.0), skill_name,
+			slot, heading, skill_name,
 			target_label, purpose, value, action_text, float(option["floor"]),
-			bool(option.get("ball_contact", false)))
+			bool(option.get("ball_contact", false)), false,
+			option.get("actual_ball_contact") as ActualBallContact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -44,8 +47,8 @@ func has_melee_skill(self_state: WorldView.UnitSnapshot) -> bool:
 	return false
 
 
-## 选择摆锤击方向：圆形中心固定在自身前方 offset_distance 处；分别给球路收益和每个可命中敌人打分，
-## 不再无条件优先球，也不再把敌人是否贴近球作为硬条件。
+## 选择摆锤击方向：圆形中心固定在自身前方 offset_distance 处；每个方向完整结算圆形内的球与敌人。
+## 候选方向先叠加一次瞄准误差，命中判定、球路判断与最终提交都用这一份方向。
 func _choose_flail_smash_option(
 	world: WorldView, self_state: WorldView.UnitSnapshot, flail: FlailSmashSkill
 ) -> Dictionary:
@@ -66,18 +69,41 @@ func _choose_flail_smash_option(
 		var ball_center := flail.get_hit_center(self_state.position, ball_direction)
 		if predicted_ball.distance_to(ball_center) <= hit_radius + world.ball_radius:
 			saw_target = true
-			var route := ai._evaluate_ball_skill_route(world, predicted_ball, ball_direction)
-			var route_value := float(route["value"])
-			if not String(route["purpose"]).is_empty() and route_value >= ball_floor and route_value > best_value:
-				best = {
-					"direction": ball_direction,
-					"score": route_value,
-					"purpose": String(route["purpose"]),
-					"target_label": "球",
-					"floor": ball_floor,
-					"ball_contact": true,
-				}
-				best_value = route_value
+			var heading := ai._apply_aim_error(world, ball_direction, 1.0)
+			var hit_center := flail.get_hit_center(self_state.position, heading)
+			if predicted_ball.distance_to(hit_center) <= hit_radius + world.ball_radius:
+				var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
+				var route_value := float(route["value"])
+				if not String(route["purpose"]).is_empty():
+					var enemy_value := 0.0
+					for other in world.units:
+						if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
+							continue
+						var predicted := other.position + other.velocity * lead
+						if predicted.distance_to(hit_center) > hit_radius + other.body_radius:
+							continue
+						var advantage := ai._evaluate_enemy_skill_advantage(
+							world, other, flail.damage, true, ai.heavy_punch_ball_range)
+						enemy_value += float(advantage["value"]) * 0.6
+					var gross := route_value + enemy_value
+					if gross >= ball_floor and gross > best_value:
+						var contact := ActualBallContact.make(
+							true, 1.0, predicted_ball, heading, flail.ball_kick_speed,
+							ActualBallContact.Kind.PRIMARY,
+							ActualBallContact.Source.AREA_SWEEP, true)
+						contact.purpose = String(route["purpose"])
+						best = {
+							"direction": heading,
+							"score": gross,
+							"purpose": String(route["purpose"]),
+							"target_label": "球" if enemy_value <= 0.0 else "球+敌",
+							"floor": ball_floor,
+							"ball_contact": true,
+							"ball_value": route_value,
+							"enemy_value": enemy_value,
+							"actual_ball_contact": contact,
+						}
+						best_value = gross
 
 	for other in world.units:
 		if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
@@ -91,20 +117,39 @@ func _choose_flail_smash_option(
 		if predicted.distance_to(center) > hit_radius + other.body_radius:
 			continue
 		saw_target = true
+		var heading := ai._apply_aim_error(world, direction, 1.0)
+		var hit_center := flail.get_hit_center(self_state.position, heading)
+		if predicted.distance_to(hit_center) > hit_radius + other.body_radius:
+			continue
 		var advantage := ai._evaluate_enemy_skill_advantage(
 			world, other, flail.damage, true, ai.heavy_punch_ball_range)
-		var value := float(advantage["value"])
-		if value < AiController.SKILL_MIN_ADVANTAGE or value <= best_value:
+		var gross := float(advantage["value"])
+		var contact: ActualBallContact = null
+		var ball_value := 0.0
+		if not world.ball_attack_protected \
+				and predicted_ball.distance_to(hit_center) <= hit_radius + world.ball_radius:
+			var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
+			ball_value = float(route["value"])
+			gross += ball_value
+			contact = ActualBallContact.make(
+				true, 1.0, predicted_ball, heading, flail.ball_kick_speed,
+				ActualBallContact.Kind.INCIDENTAL,
+				ActualBallContact.Source.AREA_SWEEP, true)
+			contact.purpose = String(route["purpose"])
+		if gross < AiController.SKILL_MIN_ADVANTAGE or gross <= best_value:
 			continue
 		best = {
-			"direction": direction,
-			"score": value,
+			"direction": heading,
+			"score": gross,
 			"purpose": String(advantage["purpose"]),
-			"target_label": "敌",
+			"target_label": "敌" if contact == null else "敌+球",
 			"floor": AiController.SKILL_MIN_ADVANTAGE,
 			"ball_contact": false,
+			"ball_value": ball_value,
+			"enemy_value": float(advantage["value"]),
+			"actual_ball_contact": contact,
 		}
-		best_value = value
+		best_value = gross
 
 	if best.is_empty():
 		if saw_target:

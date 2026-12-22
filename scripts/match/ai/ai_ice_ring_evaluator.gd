@@ -27,10 +27,11 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var purpose := String(option["purpose"])
 		var target_label := String(option["target_label"])
 		ai._offer_skill(
-			slot, ai._apply_aim_error(world, option["direction"], 0.85), skill_name,
+			slot, option["direction"], skill_name,
 			target_label, purpose, value,
 			"寒冰环·%s·%s(%.2f)" % [purpose, target_label, value],
-			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)))
+			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)),
+			false, false, option.get("actual_ball_contact") as ActualBallContact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -56,7 +57,9 @@ func _choose_ice_ring_option(
 		var offset := (anchor_predicted - self_state.position).limit_length(cast_range)
 		if offset.length() <= 0.5:
 			continue
-		var landing := self_state.position + offset
+		# 按最终施放方向（含瞄准误差）确定落点；敌人覆盖、球路收益与风险都按同一落点结算。
+		var aim_offset := ai._apply_aim_error(world, offset, 0.85).limit_length(cast_range)
+		var landing := self_state.position + aim_offset
 		var value := 0.0
 		var hit_count := 0
 		var purpose := "范围冰冻"
@@ -81,17 +84,52 @@ func _choose_ice_ring_option(
 		if landing.distance_to(ai._own_goal_position(world)) <= field_width * 0.34:
 			value += 0.18
 			purpose = "保护球门"
+		var ball_contact := _landing_ball_contact(world, self_state, ring, landing)
+		if ball_contact != null:
+			var route := ai._evaluate_ball_skill_route(
+				world, ball_contact.point, ball_contact.out_direction)
+			if not String(route.get("purpose", "")).is_empty():
+				value += float(route["value"]) * 0.65
+				ball_contact.value_counted = true
+				ball_contact.purpose = String(route["purpose"])
+			var risk := world.assess_own_goal_risk(
+				ball_contact, ai._own_goal_position(world), ai.team)
+			if bool(risk.get("hard", false)):
+				continue
 		var floor := maxf(AiController.SKILL_MIN_ADVANTAGE, 0.0)
 		if value < floor or value <= best_value:
 			continue
 		best = {
-			"direction": offset,
+			"direction": aim_offset,
 			"score": value,
 			"purpose": purpose,
 			"target_label": "落点",
 			"floor": floor,
+			"actual_ball_contact": ball_contact,
 		}
 		best_value = value
 	if best.is_empty():
 		return {"reason_code": "low_value", "reason_text": "寒冰环覆盖收益不足"}
 	return best
+
+
+## 落地脉冲对球的实际接触：按投掷飞行时间预测球位置，球在环内时沿“环心→球”径向击出。
+## 飞行时间只按直线距离估算，球路仍可能受墙体与二次碰撞影响，因此置信度随飞行时间下降。
+func _landing_ball_contact(
+	world: WorldView, self_state: WorldView.UnitSnapshot,
+	ring: IceRingSkill, landing: Vector2
+) -> ActualBallContact:
+	if world.ball_attack_protected or ring.landing_ball_kick_speed <= 0.0:
+		return null
+	var flight_time := landing.distance_to(self_state.position) / maxf(ring.throw_speed, 1.0)
+	var ball_point := world.predict_ball_position(flight_time, 1.0)
+	if landing.distance_to(ball_point) > ring.ring_radius + world.ball_radius:
+		return null
+	var out_direction := ball_point - landing
+	if out_direction.is_zero_approx() and self_state.unit != null:
+		out_direction = self_state.unit.facing
+	var confidence := clampf(0.68 - flight_time * 0.25, 0.4, 0.68)
+	return ActualBallContact.make(
+		true, confidence, ball_point, out_direction.normalized(),
+		ring.landing_ball_kick_speed, ActualBallContact.Kind.INCIDENTAL,
+		ActualBallContact.Source.APPROXIMATION)

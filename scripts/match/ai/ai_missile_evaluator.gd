@@ -1,7 +1,7 @@
 extends AiSkillEvaluator
 
-## 飞弹的 AI 评估：分别比较“击球形成射门/推进/解围”和“打人取得伤害/干扰收益”，
-## 只提交达到收益线的最优方案；不因为还能碰到球就发射，也不再强制目标贴着球。
+## 飞弹的 AI 评估：每个最终方向完整结算实际击球与打人收益，只提交达到收益线的最优方案；
+## 打人方向若会附带击球，收益与风险都已并入同一候选。
 func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	if not has_skill(self_state):
 		ai._clear_skill_decision("飞弹")
@@ -22,20 +22,22 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var option := ai._choose_projectile_target(
 			world, self_state, missile.projectile_speed, missile.max_distance,
 			SkillMissile.RADIUS, missile.damage, ai.missile_enemy_ball_range,
-			missile.cooldown, 0.0, 1, "飞弹|%d" % slot)
+			missile.cooldown, 0.0, 1, "飞弹|%d" % slot, missile.ball_kick_speed)
 		if not option.has("direction"):
 			reason_code = String(option.get("reason_code", "no_target"))
 			reason_text = String(option.get("reason_text", "没有合适目标"))
 			continue
+		var heading: Vector2 = option["direction"]
 		var value := float(option["score"])
 		var purpose := String(option["purpose"])
 		var target_label := String(option["target_label"])
 		var action_text := "飞弹·%s·%s(%.2f·命中%d%%)" % [
 			purpose, target_label, value, roundi(float(option.get("hit_probability", 1.0)) * 100.0)]
 		ai._offer_skill(
-			slot, ai._apply_aim_error(world, option["direction"], 1.0), "飞弹",
+			slot, heading, "飞弹",
 			target_label, purpose, value, action_text, float(option["floor"]),
-			String(option["target_kind"]) == "ball")
+			String(option["target_kind"]) == "ball", false,
+			option.get("actual_ball_contact") as ActualBallContact)
 		ai._annotate_last_offer(option)
 		return
 	if not has_slot:

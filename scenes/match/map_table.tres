@@ -8,7 +8,9 @@
 [ext_resource type="Resource" path="res://scenes/match/maps/map_compact_court.tres" id="5_compact"]
 [ext_resource type="Resource" path="res://scenes/match/maps/map_wide_court.tres" id="6_wide"]
 [ext_resource type="Resource" path="res://scenes/match/maps/map_custom_1.tres" id="7_phn4j"]
+[ext_resource type="Resource" path="res://scenes/match/maps/map_custom_2.tres" id="8_phn4j"]
+[ext_resource type="Resource" path="res://scenes/match/maps/map_custom_3.tres" id="9_5rtu5"]
 
 [resource]
 script = ExtResource("1_table")
-maps = Array[ExtResource("1_0ut73")]([ExtResource("2_central"), ExtResource("3_barrier"), ExtResource("4_standard"), ExtResource("5_compact"), ExtResource("6_wide"), ExtResource("7_phn4j")])
+maps = Array[ExtResource("1_0ut73")]([ExtResource("2_central"), ExtResource("3_barrier"), ExtResource("4_standard"), ExtResource("5_compact"), ExtResource("6_wide"), ExtResource("7_phn4j"), ExtResource("8_phn4j"), ExtResource("9_5rtu5")])

@@ -408,11 +408,13 @@ func start_roll_attack(
 	attack_radius: float,
 	knockback_speed: float,
 	knockback_duration: float,
+	recovery_duration: float = 0.0,
+	hit_visual_duration: float = 0.0,
 	slot: int = -1
 ) -> bool:
 	return _roll_attack.start(
 		direction, speed, duration, damage, attack_radius,
-		knockback_speed, knockback_duration, slot)
+		knockback_speed, knockback_duration, recovery_duration, hit_visual_duration, slot)
 
 ## 结束滚动出击并立即停止位移。
 func _finish_roll_attack() -> void:

@@ -20,6 +20,10 @@ class UnitSnapshot extends RefCounted:
 	var strike_ready: bool
 	## 普通击打剩余的冷却时间；用于判断“谁能先接到球”时，冷却中的人不能立即出脚。
 	var strike_cooldown_left: float
+	## 普通击打是否被前摇、击退、冲锋、突进、眩晕等击打类行动锁禁止；跳跃空中不锁击打。
+	var strike_locked: bool
+	## 本帧能否执行一次普通击打（冷却结束且未被击打类行动锁禁止）；不含“球被保护”等全局限制。
+	var can_strike_normal: bool
 	var ball_in_range: bool
 	## 当前生命值与上限；技能 AI 用它们评估打残、打失衡的价值。
 	var health: float
@@ -119,6 +123,12 @@ var prediction_step := 0.05
 ## 本场已进行的 AI 活动时间；用于确定性摆动，不引入随机数。
 var elapsed_time := 0.0
 
+## 同一帧内的触球时间估算缓存：键为单位实例与球速缩放比例；WorldView 每帧重建，不跨帧保留。
+var _touch_cache := {}
+
+## 同一帧内共享的球路预测状态缓存：键为步长与球速缩放比例；WorldView 每帧重建，不跨帧保留。
+var _ball_path_cache := {}
+
 
 ## 查找某个单位在本帧快照中的状态；不在快照中时返回 null。
 func find_unit(unit: Unit) -> UnitSnapshot:
@@ -186,51 +196,259 @@ func _ball_goal_exit_clear(from: Vector2, to: Vector2, side_x: float) -> bool:
 	return absf(y_at_edge - goal_center_y) <= goal_half_height - ball_radius
 
 
+## 一次预计击球直接飞进本方球门所需的高置信度；低于该值只按软风险扣分。
+const OWN_GOAL_HARD_CONFIDENCE := 0.7
+## 软风险折算尺度与上限；只影响 AI 候选收益，不改球与技能的运行时数值。
+const OWN_GOAL_RISK_SCALE := 1.6
+const OWN_GOAL_RISK_CAP := 2.0
+
+
+## 共享自家球门风险判断：只看技能赋予球的第一段直线球路，不推演多次弹墙。
+## contact 必须带着最终提交给 AiIntent 的出球方向与速度；own_team 用于识别对手的二次进攻位置。
+## 硬风险表示“高置信、球速足够、第一段无阻挡直入本方球门”，由调用方排除候选；
+## 软风险只返回 penalty，交给候选收益统一竞争。
+func assess_own_goal_risk(
+	contact: ActualBallContact, own_goal_position: Vector2, own_team: int
+) -> Dictionary:
+	var result := {
+		"expected": false,
+		"hard": false,
+		"penalty": 0.0,
+		"confidence": 0.0,
+		"reason": "",
+		"inherited": false,
+	}
+	if contact == null or not contact.has_contact():
+		return result
+	result["expected"] = true
+	if contact.kind == ActualBallContact.Kind.PROTECT_STOP or contact.out_speed <= 0.001:
+		return result
+
+	var direction := contact.out_direction.normalized()
+	if direction.is_zero_approx():
+		return result
+
+	var confidence := clampf(contact.confidence, 0.0, 1.0)
+	result["confidence"] = confidence
+	var field_width := field_bounds.size.x
+	var goal_x := own_goal_position.x
+	var to_goal_x := goal_x - contact.point.x
+	var goal_ward := direction.x * to_goal_x > 0.001
+	var y_at_goal := 0.0
+	var crosses_line := false
+	var inside_opening := false
+	var goal_alignment := 0.0
+	var distance_to_line := INF
+	if absf(direction.x) > 0.001:
+		var scale := to_goal_x / direction.x
+		if scale > 0.0:
+			crosses_line = true
+			y_at_goal = contact.point.y + direction.y * scale
+			distance_to_line = scale
+			inside_opening = (
+				absf(y_at_goal - goal_center_y) <= goal_half_height - ball_radius)
+			var soft_opening := goal_half_height + ball_radius * 2.0
+			goal_alignment = clampf(
+				1.0 - absf(y_at_goal - goal_center_y) / maxf(soft_opening, 1.0), 0.0, 1.0)
+	elif goal_ward:
+		goal_alignment = 0.5
+
+	var reach := INF
+	if ball_deceleration > 0.001:
+		reach = contact.out_speed * contact.out_speed / (2.0 * ball_deceleration) + ball_radius
+	var speed_reaches := reach >= distance_to_line
+
+	var line_clear := true
+	if terrain != null and crosses_line:
+		line_clear = terrain.has_clear_line(
+			contact.point, Vector2(goal_x, y_at_goal), true)
+
+	# 球本来就在朝本方球门运动，且这一脚与来球方向接近：属原有风险，不按“新造成的乌龙”硬禁。
+	var inherited := false
+	var incoming_speed := ball_velocity.length()
+	if incoming_speed > 1.0 and ball_position.distance_to(own_goal_position) <= field_width * 0.3:
+		var incoming_dir := ball_velocity.normalized()
+		var incoming_goal_ward := incoming_dir.dot(
+			(own_goal_position - ball_position).normalized()) > 0.6
+		inherited = incoming_goal_ward and incoming_dir.dot(direction) > 0.45
+	result["inherited"] = inherited
+
+	if not goal_ward or not crosses_line:
+		return result
+
+	if not inherited and inside_opening and speed_reaches and line_clear \
+			and confidence >= OWN_GOAL_HARD_CONFIDENCE:
+		result["hard"] = true
+		result["reason"] = "第一段球路无阻挡直入本方球门（置信%.0f%%）" % (confidence * 100.0)
+		return result
+
+	if inherited:
+		result["reason"] = "球已朝本方球门运动，属原有风险"
+		return result
+
+	# 软风险：方向、球速、置信度、距离、危险区与对手二次进攻机会共同折算，只扣期望分。
+	var speed_factor := clampf(contact.out_speed / maxf(field_width * 0.22, 1.0), 0.0, 1.0)
+	var proximity := clampf(
+		1.0 - ball_position.distance_to(own_goal_position) / maxf(field_width * 0.55, 1.0),
+		0.0, 1.0)
+	var danger_zone := 1.0 if absf(ball_position.x - goal_x) <= field_width * 0.33 else 0.0
+	var possession := 1.0
+	var exit_point := Vector2(goal_x, y_at_goal)
+	for snapshot in units:
+		if snapshot.team == own_team:
+			continue
+		if snapshot.position.distance_to(exit_point) <= field_width * 0.1:
+			possession += 0.12
+	possession = clampf(possession, 1.0, 1.25)
+
+	var chance := goal_alignment * confidence * speed_factor
+	if not inside_opening:
+		# 不进门但仍朝本方危险区域：按低置信折向/补射风险保留少量扣分。
+		chance *= 0.3 if danger_zone > 0.0 else 0.0
+	elif not speed_reaches:
+		chance *= 0.5
+	if chance <= 0.0:
+		return result
+
+	var penalty := OWN_GOAL_RISK_SCALE * chance * (0.45 + 0.55 * proximity) \
+		* (0.35 + 0.65 * danger_zone) * possession
+	result["penalty"] = minf(penalty, OWN_GOAL_RISK_CAP)
+	result["reason"] = "球路逼近本方球门（置信%.0f%%）" % (confidence * 100.0)
+	return result
+
+
+## 同帧共享的球路预测状态：按固定步长从球当前位置推进到第 index 步结束时。
+## 缓存只在当帧有效；多个单位与评估器因此共用同一条基准球路，不必各自重复推进。
+## 球停下后后续状态保持不变，返回同一个已停下的状态。
+func ball_path_state(step: float, index: int, velocity_scale: float = 1.0) -> Dictionary:
+	var key := var_to_str(step) + "|" + var_to_str(velocity_scale)
+	var states: Array = _ball_path_cache.get(key, [])
+	if states.is_empty():
+		states.append({"position": ball_position, "velocity": ball_velocity * velocity_scale})
+	while states.size() <= index:
+		var last: Dictionary = states[states.size() - 1]
+		var last_velocity: Vector2 = last["velocity"]
+		if last_velocity.is_zero_approx():
+			states.append(last)
+			continue
+		states.append(_advance_ball(
+			last["position"], last_velocity, step, field_bounds.grow(-ball_radius)))
+	_ball_path_cache[key] = states
+	return states[mini(index, states.size() - 1)]
+
+
 ## 估算单位按恒定速度去拦截球时，最早能抵达的球位置。
 ## 球路按当前速度与固定减速模拟，并在场地矩形内沿墙反弹；有地形时内部墙/屏障
 ## 按整格近似反弹，斜面墙按三角形边法线反弹。只用于 AI 选目标，实际运动仍由物理决定。
 func find_intercept_position(unit_position: Vector2, move_speed: float, reach: float, velocity_scale: float = 1.0) -> Vector2:
-	var position := ball_position
-	var velocity := ball_velocity * velocity_scale
+	if ball_position.distance_to(unit_position) <= reach:
+		return ball_position
+	if prediction_step <= 0.0:
+		return ball_position
+
+	var ball_state := {"position": ball_position, "velocity": ball_velocity * velocity_scale}
 	var elapsed := 0.0
+	var full_steps := 0
 	var bounds := field_bounds.grow(-ball_radius)
 
-	if position.distance_to(unit_position) <= reach:
-		return position
-
-	while elapsed < prediction_horizon and prediction_step > 0.0:
+	while elapsed < prediction_horizon:
 		var step := minf(prediction_step, prediction_horizon - elapsed)
 		elapsed += step
-		var state := _advance_ball(position, velocity, step, bounds)
-		position = state["position"]
-		velocity = state["velocity"]
+		if step < prediction_step:
+			ball_state = _advance_ball(ball_state["position"], ball_state["velocity"], step, bounds)
+		else:
+			full_steps += 1
+			ball_state = ball_path_state(prediction_step, full_steps, velocity_scale)
+		var position: Vector2 = ball_state["position"]
+		var velocity: Vector2 = ball_state["velocity"]
 
 		if position.distance_to(unit_position) <= reach + move_speed * elapsed:
 			return position
 		if velocity.is_zero_approx():
 			break
 
-	return position
+	var final_position: Vector2 = ball_state["position"]
+	return final_position
+
+
+## 估算单位最早能完成一次有效普通击打的时间与落点：按现有球路预测逐段检查
+## “击打冷却结束”与“按最大移速能进入攻击范围”两个条件，返回最早满足的采样点。
+## 返回 {ok, time, point, reach_time}；ok 为 false 表示预测窗口内无法有效触球。
+## 近似：忽略加速、绕行地形与击打前摇，只按最大移速直线接近；行动锁剩余时长不可见，
+## 眩晕或空中且球不在攻击范围内视为不可触球（跳跃空中本身不锁普通击打）。
+func estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) -> Dictionary:
+	var cache_key := "%d|%.3f" % [
+		state.unit.get_instance_id() if state.unit != null else 0, velocity_scale]
+	if _touch_cache.has(cache_key):
+		return _touch_cache[cache_key]
+
+	var reach := state.attack_radius + ball_radius
+	var cooldown := maxf(state.strike_cooldown_left, 0.0)
+	var result := {"ok": false, "time": INF, "point": ball_position, "reach_time": INF}
+	if state.ball_in_range and cooldown <= 0.0 and state.can_strike_normal:
+		result = {"ok": true, "time": 0.0, "point": ball_position, "reach_time": 0.0}
+		_touch_cache[cache_key] = result
+		return result
+	if state.stunned or state.strike_locked:
+		_touch_cache[cache_key] = result
+		return result
+
+	var ball_state := {"position": ball_position, "velocity": ball_velocity * velocity_scale}
+	var elapsed := 0.0
+	var full_steps := 0
+	var bounds := field_bounds.grow(-ball_radius)
+	var move_speed := maxf(state.move_speed, 0.001)
+	while elapsed < prediction_horizon and prediction_step > 0.0:
+		var step := minf(prediction_step, prediction_horizon - elapsed)
+		elapsed += step
+		if step < prediction_step:
+			ball_state = _advance_ball(ball_state["position"], ball_state["velocity"], step, bounds)
+		else:
+			full_steps += 1
+			ball_state = ball_path_state(prediction_step, full_steps, velocity_scale)
+		var position: Vector2 = ball_state["position"]
+		var velocity: Vector2 = ball_state["velocity"]
+		var distance := position.distance_to(state.position)
+		var arrive := INF
+		if distance <= reach:
+			arrive = 0.0
+		elif not state.action_locked:
+			arrive = maxf(0.0, distance - reach) / move_speed
+		var touch := maxf(cooldown, arrive)
+		if touch <= elapsed:
+			result = {"ok": true, "time": touch, "point": position, "reach_time": elapsed}
+			break
+		if velocity.is_zero_approx():
+			# 球已停下：按当前停点计算到达时间；方向为直线接近的近似值。
+			if distance <= reach:
+				result = {"ok": true, "time": maxf(cooldown, 0.0), "point": position, "reach_time": elapsed}
+			elif not state.action_locked:
+				result = {
+					"ok": true, "time": maxf(cooldown, maxf(0.0, distance - reach) / move_speed),
+					"point": position, "reach_time": elapsed}
+			break
+	_touch_cache[cache_key] = result
+	return result
 
 
 ## 估算球在当前速度与固定减速下经过 time 秒后的位置；反弹与地形近似与 find_intercept_position 相同。
 ## 只用于 AI 预测，实际运动仍由物理决定；time 应限制在 prediction_horizon 内。
 func predict_ball_position(time: float, velocity_scale: float = 1.0) -> Vector2:
-	var position := ball_position
-	var velocity := ball_velocity * velocity_scale
-	var bounds := field_bounds.grow(-ball_radius)
 	var remaining := maxf(time, 0.0)
+	if remaining <= 0.0 or prediction_step <= 0.0:
+		return ball_position
 
-	while remaining > 0.0 and prediction_step > 0.0:
-		var step := minf(prediction_step, remaining)
-		remaining -= step
-		var state := _advance_ball(position, velocity, step, bounds)
-		position = state["position"]
-		velocity = state["velocity"]
-		if velocity.is_zero_approx():
-			break
-
-	return position
+	var full_steps := 0
+	while remaining >= prediction_step:
+		remaining -= prediction_step
+		full_steps += 1
+	var ball_state := ball_path_state(prediction_step, full_steps, velocity_scale)
+	if remaining > 0.0:
+		ball_state = _advance_ball(
+			ball_state["position"], ball_state["velocity"],
+			remaining, field_bounds.grow(-ball_radius))
+	var result: Vector2 = ball_state["position"]
+	return result
 
 
 ## 推进一段球路模拟并返回新的位置与速度；供单位拦截预测与飞弹球路预测共用。

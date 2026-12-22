@@ -27,7 +27,7 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			world, self_state, launch.projectile_speed, launch.max_distance,
 			maxf(launch.projectile_radius, 1.0), launch.damage,
 			ai.missile_enemy_ball_range, launch.cooldown, 0.0, 1,
-			"史莱姆弹射|%d" % slot)
+			"史莱姆弹射|%d" % slot, launch.ball_kick_speed)
 		if heavy.has("direction"):
 			offered = true
 			var heavy_value := float(heavy["score"])
@@ -39,7 +39,8 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 					skill_name, heavy_purpose, heavy_target, heavy_value,
 					roundi(float(heavy.get("hit_probability", 1.0)) * 100.0)],
 				float(heavy.get("floor", AiController.SKILL_MIN_ADVANTAGE)),
-				String(heavy.get("target_kind", "")) == "ball")
+				String(heavy.get("target_kind", "")) == "ball", false,
+				heavy.get("actual_ball_contact") as ActualBallContact)
 			ai._annotate_last_offer(heavy)
 		else:
 			reason_code = String(heavy.get("reason_code", "no_target"))

@@ -32,6 +32,17 @@ signal attacked(attacker: Node)
 ## 拖尾靠近球一端的宽度相对球直径的比例。
 @export var trail_width_scale: float = 0.85
 
+## 加时赛期间球本体与拖尾通用的红色；拖尾只替换 RGB，保留原有渐变透明度。
+@export var overtime_color: Color = Color(1, 0, 0, 1)
+
+## 加时赛期间攻击踢球的初速倍率；由球场设置，非攻击重定向不受影响。
+var attack_speed_multiplier := 1.0
+
+## 加时赛配色当前是否生效；以及进入前的球本体与拖尾颜色，退出时原样恢复。
+var _overtime_active := false
+var _base_body_color := Color.WHITE
+var _base_trail_color := Color.WHITE
+
 ## 当前重生点；由 BallSpawn 在生成球后绑定。
 var spawn_point: Node2D
 
@@ -46,10 +57,13 @@ var _controller: Node = null
 var _saved_collision_layer := 2
 
 @onready var body_shape: CollisionShape2D = $CollisionShape2D
+@onready var body_visual: Polygon2D = $Visual
 
 
 func _ready() -> void:
 	_saved_collision_layer = collision_layer
+	_base_body_color = body_visual.color
+	_base_trail_color = trail_color
 	add_to_group(GROUP_NAME)
 
 
@@ -220,10 +234,29 @@ func redirect(speed: float, direction: Vector2, attacker: Node = null) -> void:
 	if speed <= 0.0 or direction.is_zero_approx():
 		velocity = Vector2.ZERO
 	else:
+		# 加时赛倍率只作用于攻击踢球；无攻击者的重定向（复位、调试等）保持原速。
+		if attacker != null and is_instance_valid(attacker):
+			speed *= maxf(attack_speed_multiplier, 0.0)
 		velocity = direction.normalized() * speed
 
 	if attacker != null and is_instance_valid(attacker):
 		attacked.emit(attacker)
+
+
+## 由球场在进入/退出加时赛时调用：active 为真时球本体与拖尾变红，并启用攻击初速倍率。
+func set_overtime_active(active: bool, multiplier: float) -> void:
+	attack_speed_multiplier = multiplier if active else 1.0
+	if active == _overtime_active:
+		return
+	_overtime_active = active
+	if body_visual != null:
+		if active:
+			body_visual.color = overtime_color
+			trail_color = Color(overtime_color.r, overtime_color.g, overtime_color.b, _base_trail_color.a)
+		else:
+			body_visual.color = _base_body_color
+			trail_color = _base_trail_color
+	queue_redraw()
 
 
 ## 球当前是否被某个召唤物包裹控制并免疫攻击。

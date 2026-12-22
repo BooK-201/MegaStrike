@@ -1,6 +1,6 @@
 extends AiSkillEvaluator
 
-## 豆腐要塞的 AI 评估：先按真实几何与首次接触规则模拟球和八块屏障的整段互动，
+## 豆腐要塞的 AI 评估：先按真实几何与首次接触规则模拟球和一排投射物/屏障的整段互动，
 ## 再比较“无屏障”与“有屏障”两种球路结果，只在长冷却的付出能换来明显优势时出手。
 ##
 ## 用途分三类：
@@ -8,8 +8,9 @@ extends AiSkillEvaluator
 ## 2. 即时组织进攻：屏障把来球反弹进对方球门，或改变球路/球权归属，让我方在进攻半场先拿到球。
 ## 3. 预判布置：对手明显会先拿到球、且屏障来得及铺满时，覆盖对手的射门线路或解围线路。
 ##
-## 屏障碰撞按运行时的真实规则推演：展开中碰墙提前停止、被球挡住不重叠也不推球、
-## 相邻圆相切、球撞圆形屏障按法线反弹。
+## 投射物与屏障都按运行时的真实规则推演：投射物飞行中不挡球，碰到角色/炮台/球时先按重攻击结算，
+## 或碰到墙（落点被截断）、飞到停止半径时原地变成屏障；相邻圆相切，球撞上已变成的圆形屏障按法线反弹。
+## 推演只跟踪屏障形成位置与球路，不模拟重攻击造成的伤害与击退。
 
 ## 推演步长与物理帧一致。
 const SIM_STEP := 1.0 / 60.0
@@ -75,9 +76,25 @@ func _choose_fortress_option(
 	var horizon := minf(duration, SIM_HORIZON)
 	var caster_pos := self_state.position
 	var baseline := _simulate_ball(
-		world, fortress, [], caster_pos, world.ball_position, world.ball_velocity, horizon)
+		world, fortress, self_state.unit, [], caster_pos,
+		world.ball_position, world.ball_velocity, horizon)
 	var zone_context := _build_zone_context(world, self_state, fortress, baseline)
+	var zone_enabled := bool(zone_context.get("enabled", false))
+	# 预判布置不成立时只剩“屏障改变即时反弹结果”这一类收益：球正进对方球门，
+	# 或我方正常走位已能在门前接到球，任何方向都不会得分。直接退出，不枚举方向。
+	if not zone_enabled:
+		var pre_goal := String(baseline["goal"])
+		if pre_goal == "enemy":
+			return {"reason_code": "own_attack", "reason_text": "球正飞向对方球门，屏障不会改善即时结果"}
+		if pre_goal == "own":
+			var base_control: Dictionary = baseline["control"]
+			var base_own := float(base_control["own"])
+			if base_own < INF - 0.001 and base_own <= float(baseline["goal_time"]) - 0.02:
+				return {"reason_code": "normal_intercept", "reason_text": "正常走位已能在门前接到球"}
 	var directions := _collect_candidate_directions(world, self_state, baseline, horizon)
+	var baseline_path: Array = baseline["path"]
+	# 基准球路在球速低于阈值处提前截断；后续球仍可能以极低速漂移，留出这段余量。
+	var drift_slack := 0.5 * horizon
 	var best := {}
 	var best_score := -INF
 	var reject_code := "no_opportunity"
@@ -88,15 +105,24 @@ func _choose_fortress_option(
 		if direction.is_zero_approx():
 			continue
 		direction = direction.normalized()
+		var reaches_path := _barriers_reach_path(
+			fortress, self_state.unit, caster_pos, direction, baseline_path,
+			world.ball_radius, drift_slack)
+		# 屏障扫不到基准球路就不会有首次反弹，即时评分必然为空；预判布置关闭时
+		# 直接跳过这个方向，省掉墙体扫掠与整段逐帧推演。
+		if not reaches_path and not zone_enabled:
+			continue
 		var placements := fortress.get_barrier_placements(
 			self_state.unit, direction, world.wall_space)
 		if not _has_usable_barrier(placements, fortress):
 			continue
-		var simulated := _simulate_ball(
-			world, fortress, placements, caster_pos, world.ball_position, world.ball_velocity, horizon)
 		var options: Array[Dictionary] = []
-		options.append(_score_immediate(
-			world, self_state, fortress, baseline, simulated, horizon, direction))
+		if reaches_path:
+			var simulated := _simulate_ball(
+				world, fortress, self_state.unit, placements, caster_pos,
+				world.ball_position, world.ball_velocity, horizon)
+			options.append(_score_immediate(
+				world, self_state, fortress, baseline, simulated, horizon, direction))
 		options.append(_score_zone(
 			world, self_state, fortress, zone_context, placements, caster_pos, direction))
 		for option in options:
@@ -146,11 +172,11 @@ func _has_usable_barrier(placements: Array, fortress: TofuFortressSkill) -> bool
 	return false
 
 
-## 推演一段球路：球按预测规则减速/反弹/撞地形，八块屏障从起点向外展开，
-## 被墙截断的屏障提前停下、碰到球时停在球外不推挤；球撞圆形屏障按法线反弹。
-## placements 为空时就是无屏障基准球路。
+## 推演一段球路：球按预测规则减速/反弹/撞地形，整排投射物从起点向外飞行，
+## 碰到角色/炮台、球，或飞到（被墙截断的）停止半径后原地变成屏障；
+## 球撞上已变成的圆形屏障时按法线反弹。placements 为空时就是无屏障基准球路。
 func _simulate_ball(
-	world: WorldView, fortress: TofuFortressSkill, placements: Array,
+	world: WorldView, fortress: TofuFortressSkill, caster: Unit, placements: Array,
 	caster_pos: Vector2, start_position: Vector2, start_velocity: Vector2, horizon: float
 ) -> Dictionary:
 	var barrier_radius := maxf(fortress.barrier_radius, 1.0)
@@ -165,6 +191,19 @@ func _simulate_ball(
 		radii.append(start_radius)
 		target_radii.append(maxf(float(placement["stop_radius"]), start_radius))
 	var barrier_count := directions.size()
+	# 投射物飞行时会碰到的角色与炮台（不含施放者）；墙的落点已由 placements 的墙扫掠截断。
+	var obstacles: Array[Dictionary] = []
+	for other in world.units:
+		if caster != null and other.unit == caster:
+			continue
+		obstacles.append({"position": other.position, "radius": maxf(other.body_radius, 0.0)})
+	for turret in world.turrets:
+		obstacles.append({"position": turret.position, "radius": maxf(turret.body_radius, 0.0)})
+	var converted: Array[bool] = []
+	for barrier_index in range(barrier_count):
+		converted.append(
+			travel_speed <= 0.0
+			or radii[barrier_index] >= target_radii[barrier_index] - 0.0001)
 	var position := start_position
 	var velocity := start_velocity
 	var bounds := world.field_bounds.grow(-ball_radius)
@@ -192,20 +231,35 @@ func _simulate_ball(
 		position = state["position"]
 		velocity = state["velocity"]
 
-		# 屏障向停止半径展开；下一步将碰到球时原地等待（运行时是被球挡住，不会推球或重叠）。
+		# 投射物向停止半径飞行；本步内碰到球、角色/炮台，或飞到被墙截断的停止半径时原地变成屏障。
 		for barrier_index in range(barrier_count):
-			if radii[barrier_index] >= target_radii[barrier_index] - 0.0001:
+			if converted[barrier_index]:
 				continue
-			var next_radius := minf(
-				radii[barrier_index] + travel_speed * SIM_STEP, target_radii[barrier_index])
-			var next_center := caster_pos + directions[barrier_index] * next_radius
-			if next_center.distance_to(position) < barrier_radius + ball_radius - 0.001:
-				continue
-			radii[barrier_index] = next_radius
+			var radial_direction := directions[barrier_index]
+			var from_radius := radii[barrier_index]
+			var target_radius := target_radii[barrier_index]
+			var next_radius := minf(from_radius + travel_speed * SIM_STEP, target_radius)
+			var contact_radius := _projectile_contact_radius(
+				caster_pos, radial_direction, from_radius, next_radius,
+				position, barrier_radius + ball_radius)
+			for obstacle in obstacles:
+				var obstacle_contact := _projectile_contact_radius(
+					caster_pos, radial_direction, from_radius, next_radius,
+					obstacle["position"], barrier_radius + float(obstacle["radius"]))
+				if obstacle_contact < contact_radius:
+					contact_radius = obstacle_contact
+			if contact_radius <= next_radius + 0.0001:
+				radii[barrier_index] = clampf(contact_radius, from_radius, next_radius)
+				converted[barrier_index] = true
+			elif next_radius >= target_radius - 0.0001:
+				radii[barrier_index] = target_radius
+				converted[barrier_index] = true
+			else:
+				radii[barrier_index] = next_radius
 
-		# 球撞到圆形屏障时按法线反弹；只处理正在靠近的接触，避免重叠期间反复反弹。
+		# 球撞到已变成的圆形屏障时按法线反弹；飞行中的投射物不挡球，只处理正在靠近的接触。
 		for barrier_index in range(barrier_count):
-			if radii[barrier_index] <= 0.0001:
+			if not converted[barrier_index] or radii[barrier_index] <= 0.0001:
 				continue
 			var center := caster_pos + directions[barrier_index] * radii[barrier_index]
 			var offset := position - center
@@ -231,11 +285,11 @@ func _simulate_ball(
 				})
 		path.append(position)
 
-		# 球已停下且所有屏障都铺满：之后不会再有新的变化，补满路径以继续计算谁先拿到球。
+		# 球已停下且所有投射物都已变成屏障：之后不会再有新的变化，补满路径以继续计算谁先拿到球。
 		if velocity.length() < 0.5:
 			var all_settled := true
 			for barrier_index in range(barrier_count):
-				if radii[barrier_index] < target_radii[barrier_index] - 0.001:
+				if not converted[barrier_index]:
 					all_settled = false
 					break
 			if all_settled:
@@ -531,3 +585,45 @@ func _segment_distance(point: Vector2, from_position: Vector2, to_position: Vect
 		return point.distance_to(to_position)
 	var weight := clampf((point - from_position).dot(segment) / length_squared, 0.0, 1.0)
 	return point.distance_to(from_position + segment * weight)
+
+
+## 整排投射物从起始半径飞到停止半径时扫过的径向长条，是否有机会碰到基准球路。
+## 碰不到就不会落地形成屏障，带屏障推演与无屏障基准一致，可跳过逐帧推演。
+func _barriers_reach_path(
+	fortress: TofuFortressSkill, caster: Unit, caster_pos: Vector2, direction: Vector2,
+	path: Array, ball_radius: float, drift_slack: float
+) -> bool:
+	var start_radius := maxf(fortress.get_start_radius(caster), 0.0)
+	var stop_radius := maxf(fortress.get_stop_radius(caster), start_radius)
+	var clearance := maxf(fortress.barrier_radius, 1.0) + maxf(ball_radius, 0.0) + maxf(drift_slack, 0.0)
+	var prune_radius := stop_radius + clearance
+	var prune_radius_squared := prune_radius * prune_radius
+	for radial_direction: Vector2 in fortress.get_radial_directions(direction, caster):
+		var from_position := caster_pos + radial_direction * start_radius
+		var to_position := caster_pos + radial_direction * stop_radius
+		for point: Vector2 in path:
+			if point.distance_squared_to(caster_pos) > prune_radius_squared:
+				continue
+			if _segment_distance(point, from_position, to_position) <= clearance:
+				return true
+	return false
+
+
+## 投射物圆心沿径向从 from_radius 飞到 to_radius 时，与目标圆（两圆半径和已计入 contact_radius）
+## 最早接触的径向距离；这一段扫不到就返回 INF。
+func _projectile_contact_radius(
+	caster_pos: Vector2, direction: Vector2, from_radius: float, to_radius: float,
+	target_center: Vector2, contact_radius: float
+) -> float:
+	var offset := target_center - caster_pos
+	var along := offset.dot(direction)
+	var perpendicular_sq := maxf(offset.length_squared() - along * along, 0.0)
+	var combined := maxf(contact_radius, 0.0)
+	if perpendicular_sq > combined * combined:
+		return INF
+	var half_chord := sqrt(maxf(combined * combined - perpendicular_sq, 0.0))
+	var near_radius := along - half_chord
+	var far_radius := along + half_chord
+	if to_radius < near_radius - 0.0001 or from_radius > far_radius + 0.0001:
+		return INF
+	return maxf(near_radius, from_radius)

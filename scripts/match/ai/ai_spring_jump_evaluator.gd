@@ -29,7 +29,8 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		ai._offer_skill(
 			slot, option["direction"], skill_name, "连跳落点", purpose, value,
 			"%s·%s(%.2f)" % [skill_name, purpose, value],
-			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)))
+			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)),
+			false, false, option.get("actual_ball_contact") as ActualBallContact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -67,6 +68,7 @@ func _choose_option(
 	var advantage := ai._evaluate_positional_advantage(world, self_state, target, gain)
 	var value := float(advantage["value"]) + _landing_attack_score(
 		world, self_state, spring, landing)
+	var ball_contact := _landing_ball_contact(world, self_state, spring, landing)
 	# 步行路线被地形挡住时提高优先级；没有地形数据时不额外加分。
 	if world.terrain != null and not world.terrain.has_walkable_line(self_state.position, target):
 		value += 0.12
@@ -77,6 +79,7 @@ func _choose_option(
 		"score": value,
 		"purpose": String(advantage["purpose"]),
 		"floor": AiController.SKILL_MIN_ADVANTAGE,
+		"actual_ball_contact": ball_contact,
 	}
 
 
@@ -112,6 +115,15 @@ func choose_chained_hop_offset(
 		var advantage := ai._evaluate_positional_advantage(world, self_state, target, gain)
 		var value := maxf(float(advantage["value"]), 0.0) * 0.55
 		value += _landing_attack_score(world, self_state, spring, landing)
+		# 空中逐跳决策不是统一候选，无法再交给控制器的门槛前扣分：
+		# 这里对落点实际可能造成的球路先做同样判定，硬风险直接跳过该落点，软风险扣分。
+		var ball_contact := _landing_ball_contact(world, self_state, spring, landing)
+		if ball_contact != null:
+			var risk := world.assess_own_goal_risk(
+				ball_contact, ai._own_goal_position(world), ai.team)
+			if bool(risk.get("hard", false)):
+				continue
+			value -= float(risk.get("penalty", 0.0)) * ai._own_goal_risk_weight(value)
 		if value > best_score:
 			best_score = value
 			best_offset = step
@@ -137,9 +149,37 @@ func _landing_attack_score(
 		var enemy_advantage := ai._evaluate_enemy_skill_advantage(
 			world, other, spring.damage, false, ai.heavy_punch_ball_range)
 		value += maxf(float(enemy_advantage["value"]), 0.2) * 0.45
-	if landing.distance_to(world.ball_position) <= spring.landing_radius + world.ball_radius:
+	var ball_point := world.predict_ball_position(spring.hop_duration, 1.0)
+	if not world.ball_attack_protected \
+			and landing.distance_to(ball_point) <= spring.landing_radius + world.ball_radius:
 		var field_width := maxf(world.field_bounds.size.x, 1.0)
 		var progress := clampf(
-			(landing.x - world.ball_position.x) * ai._attack_sign() / field_width, -1.0, 1.0)
+			(landing.x - ball_point.x) * ai._attack_sign() / field_width, -1.0, 1.0)
 		value += 0.25 + maxf(progress, 0.0) * 0.25
 	return value
+
+
+## 落地轻攻击对球的实际接触：按滞空时间预测球的落点，球在范围内时沿“落点→球”径向击出。
+## 连跳落点与时序都有误差，置信度随之下降，只用于球路风险与诊断，不单独硬禁整段连跳。
+func _landing_ball_contact(
+	world: WorldView, self_state: WorldView.UnitSnapshot,
+	spring: SpringJumpSkill, landing: Vector2
+) -> ActualBallContact:
+	if world.ball_attack_protected or spring.ball_kick_speed <= 0.0:
+		return null
+	var ball_point := world.predict_ball_position(spring.hop_duration, 1.0)
+	if landing.distance_to(ball_point) > spring.landing_radius + world.ball_radius:
+		return null
+	var out_direction := ball_point - landing
+	if out_direction.is_zero_approx() and self_state.unit != null:
+		out_direction = self_state.unit.facing
+	out_direction = out_direction.normalized()
+	var confidence := clampf(0.7 - spring.hop_duration * 0.35, 0.4, 0.7)
+	var contact := ActualBallContact.make(
+		true, confidence, ball_point, out_direction,
+		spring.ball_kick_speed, ActualBallContact.Kind.INCIDENTAL,
+		ActualBallContact.Source.APPROXIMATION, true)
+	# 只把径向出球的方向目的带进诊断；落地收益仍按 _landing_attack_score 的近似计分。
+	var route := ai._evaluate_ball_skill_route(world, ball_point, out_direction)
+	contact.purpose = String(route.get("purpose", ""))
+	return contact

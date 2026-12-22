@@ -24,10 +24,29 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var value := float(option["score"])
 		var purpose := String(option.get("purpose", "冲刺"))
 		var target_label := String(option.get("target_label", "目标"))
+		# 冲刺命中与球路共用叠加瞄准误差后的最终方向；撞人方案附带击球时一并计入球路收益。
+		var heading: Vector2 = ai._apply_aim_error(world, option["direction"], 1.0)
+		var ball_contact := ai._line_ball_contact(
+			world, self_state.position, heading, kick.get_dash_distance(),
+			self_state.body_radius + kick.hit_radius_padding, kick.ball_kick_speed,
+			0.0, 1.0,
+			(ActualBallContact.Kind.PRIMARY if bool(option.get("ball_contact", false))
+				else ActualBallContact.Kind.INCIDENTAL),
+			bool(option.get("ball_contact", false)))
+		if ball_contact != null and not bool(option.get("ball_contact", false)):
+			var route := ai._evaluate_ball_skill_route(world, ball_contact.point, heading)
+			if not String(route["purpose"]).is_empty():
+				value += float(route["value"]) * 0.65
+				ball_contact.value_counted = true
+				ball_contact.purpose = String(route["purpose"])
+		elif ball_contact != null:
+			# 撞球是主目的时，候选 purpose 就是球路目的，直接带进接触描述。
+			ball_contact.purpose = purpose
 		var action_text := "飞踢·%s·%s(%.2f)" % [purpose, target_label, value]
 		ai._offer_skill(
-			slot, option["direction"], skill_name, target_label, purpose, value,
-			action_text, float(option["floor"]), bool(option.get("ball_contact", false)))
+			slot, heading, skill_name, target_label, purpose, value,
+			action_text, float(option["floor"]), bool(option.get("ball_contact", false)),
+			false, ball_contact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)

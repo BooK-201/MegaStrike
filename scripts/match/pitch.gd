@@ -31,6 +31,12 @@ extends Node2D
 ## 开球倒计时每个数字显示的时长，单位：秒。
 @export var countdown_step: float = 1.0
 
+## 每次开球后累计的比赛时间达到该值即进入一次加时赛，单位：秒。
+@export var overtime_threshold: float = 60.0
+
+## 加时赛期间攻击踢球的初速倍率；只在攻击者踢出球时应用。
+@export var overtime_speed_multiplier: float = 1.25
+
 ## 每场开场倒计时期间镜头缩放的起始值；结束值固定为正常取景。
 @export var intro_zoom_start: float = 0.8
 
@@ -186,6 +192,7 @@ const AI_SKILL_EVENT_LIMIT := 32
 @onready var scoreboard: Label = $UILayer/Scoreboard
 @onready var team_list: TeamHud = $UILayer/TeamList
 @onready var countdown_label: Label = $UILayer/Countdown
+@onready var overtime_timer: Label = $UILayer/OvertimeTimer
 @onready var camera: Camera2D = $Camera2D
 
 ## 由 BallSpawn 在运行时生成，不是球场场景里的预置节点。
@@ -240,6 +247,12 @@ var _unit_spawns := {}
 var _left_score := 0
 var _right_score := 0
 var _is_resetting := false
+## 本次开球以来累计的比赛时间；进球、开球重置与比赛结束时清零。
+var _overtime_elapsed := 0.0
+## 当前是否处于加时赛；进入后保持到下一次进球或开球重置。
+var _overtime_active := false
+## 加时赛 HUD 当前缓存的展示文本；只在变化时刷新。
+var _overtime_hud_text_cache := ""
 var _is_finished := false
 var _kickoff_tween: Tween
 var _countdown_tween: Tween
@@ -316,10 +329,12 @@ func _ready() -> void:
 		right_goal.hit.connect(_on_skill_lab_goal_hit.bind(right_goal))
 	_update_scoreboard()
 	team_list.show_members(_own_units)
+	_update_overtime_timer_hud()
 	if _skill_lab_enabled:
 		# 技能试验场不跑开球倒计时、计分与镜头入场；单位与球直接可操作。
 		_skill_lab_ball_home = ball.global_position
 		_is_resetting = false
+		overtime_timer.visible = false
 	else:
 		_start_initial_kickoff()
 
@@ -337,6 +352,7 @@ func _exit_tree() -> void:
 func _physics_process(delta: float) -> void:
 	if _cheat_stun_enemies:
 		_apply_cheat_enemy_stun()
+	_advance_overtime(delta)
 	if _ai_controllers.is_empty():
 		return
 
@@ -469,6 +485,9 @@ func _build_world_view() -> WorldView:
 		snapshot.attack_radius = unit.get_attack_radius()
 		snapshot.strike_ready = unit.get_strike_cooldown_left() <= 0.0
 		snapshot.strike_cooldown_left = maxf(unit.get_strike_cooldown_left(), 0.0)
+		# 与 Unit.try_strike 的实际执行条件对齐：冷却之外还受击打类行动锁限制（跳跃空中不锁）。
+		snapshot.strike_locked = unit.is_strike_locked()
+		snapshot.can_strike_normal = snapshot.strike_ready and not snapshot.strike_locked
 		snapshot.ball_in_range = unit.has_ball_in_attack_range()
 		snapshot.health = unit.get_health()
 		snapshot.max_health = unit.max_health
@@ -908,6 +927,8 @@ func get_ai_observation_entries() -> Array[Dictionary]:
 				"invulnerable": unit.is_invulnerable(),
 				"rocket_charge_active": unit.is_rocket_charge_active(),
 				"strike_ready": unit.get_strike_cooldown_left() <= 0.0,
+				"strike_locked": unit.is_strike_locked(),
+				"can_strike_normal": unit.get_strike_cooldown_left() <= 0.0 and not unit.is_strike_locked(),
 				"ball_in_range": unit.has_ball_in_attack_range(),
 			},
 			"skills": skills,
@@ -1045,6 +1066,8 @@ func configure_skill_lab(
 	ai_enabled = false
 	ai_control_player = false
 	debug_cheats_enabled = false
+	if is_node_ready() and overtime_timer != null:
+		overtime_timer.visible = false
 	if _map_preset == null and MAP_TABLE != null:
 		_map_preset = MAP_TABLE.get_by_id(&"standard")
 
@@ -1776,6 +1799,7 @@ func _apply_shake_offset(progress: float) -> void:
 ## 进球（未达到结束比分）：不冻结场内物体，球与所有单位继续按缩放后的时间运动，同时把镜头推向球门。
 func _start_goal_reaction(goal: Goal) -> void:
 	_is_resetting = true
+	_reset_overtime()
 	_hide_countdown()
 
 	if _kickoff_tween != null and _kickoff_tween.is_valid():
@@ -1888,6 +1912,7 @@ func _hide_countdown() -> void:
 ## 倒计时结束：球与角色回到最终站位并恢复物理处理，恢复正常比赛。
 func _finish_kickoff() -> void:
 	_hide_countdown()
+	_reset_overtime()
 
 	ball.global_position = ball_spawn.global_position
 	ball.velocity = Vector2.ZERO
@@ -1907,3 +1932,43 @@ func _finish_kickoff() -> void:
 
 func _update_scoreboard() -> void:
 	scoreboard.text = "%d:%d" % [_left_score, _right_score]
+
+
+## 每物理帧推进加时赛计时：只在正常比赛阶段累计；达到阈值后本次开球内只触发一次。
+func _advance_overtime(delta: float) -> void:
+	if _overtime_active or _is_resetting or _is_finished or _is_slow_motion or _skill_lab_enabled:
+		return
+	_overtime_elapsed += delta
+	if _overtime_elapsed >= overtime_threshold:
+		_activate_overtime()
+		return
+	_update_overtime_timer_hud()
+
+
+## 进入加时赛：球本体与拖尾变红，攻击踢球的初速按倍率加成；保持到下一次进球。
+func _activate_overtime() -> void:
+	_overtime_active = true
+	_overtime_elapsed = overtime_threshold
+	if ball != null and is_instance_valid(ball):
+		ball.set_overtime_active(true, overtime_speed_multiplier)
+	_update_overtime_timer_hud()
+
+
+## 清零加时赛计时与状态，恢复球的原色与攻击初速；进球与每次开球重置时调用。
+func _reset_overtime() -> void:
+	_overtime_active = false
+	_overtime_elapsed = 0.0
+	if ball != null and is_instance_valid(ball):
+		ball.set_overtime_active(false, 1.0)
+	_update_overtime_timer_hud()
+
+
+## 刷新比分上方的加时赛倒计时：未进入时显示剩余秒数，进入后显示“加时赛”。
+func _update_overtime_timer_hud() -> void:
+	if overtime_timer == null:
+		return
+	var text := "加时赛" if _overtime_active else str(ceili(maxf(overtime_threshold - _overtime_elapsed, 0.0)))
+	if text == _overtime_hud_text_cache:
+		return
+	_overtime_hud_text_cache = text
+	overtime_timer.text = text

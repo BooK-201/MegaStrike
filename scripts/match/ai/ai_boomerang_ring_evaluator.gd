@@ -23,12 +23,23 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			reason_code = String(option.get("reason_code", "no_target"))
 			reason_text = String(option.get("reason_text", "去程与回程走廊上没有目标"))
 			continue
+		var heading: Vector2 = ai._apply_aim_error(world, option["direction"], 0.85)
+		var ball_contact := ai._line_ball_contact(
+			world, self_state.position, heading, float(option.get("travel", 0.0)),
+			ring.ring_radius, ring.ball_kick_speed, 0.0, 1.0,
+			(ActualBallContact.Kind.INCIDENTAL if bool(option.get("enemy_hit", false))
+				else ActualBallContact.Kind.PRIMARY),
+			bool(option.get("ball_on_line", false)))
+		if ball_contact != null:
+			# 去回两段的击球目的单独记录，不占用候选的敌人主目的。
+			ball_contact.purpose = String(option.get("ball_purpose", ""))
 		ai._offer_skill(
-			slot, ai._apply_aim_error(world, option["direction"], 0.85), skill_name,
+			slot, heading, skill_name,
 			String(option.get("target_label", "走廊目标")), String(option.get("purpose", "来回干扰")),
 			float(option["score"]),
 			"回旋彩圈·%s(%.2f)" % [String(option.get("purpose", "来回干扰")), float(option["score"])],
-			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)))
+			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)),
+			false, false, ball_contact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -67,6 +78,7 @@ func _choose_ring_option(
 		var value := 0.0
 		var hit_count := 0
 		var purpose := "来回干扰"
+		var ball_purpose := ""
 		for other in world.units:
 			if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
 				continue
@@ -78,6 +90,7 @@ func _choose_ring_option(
 			if hit_count == 0:
 				purpose = String(advantage["purpose"])
 			hit_count += 1
+		var enemy_hit := hit_count > 0
 		var ball_on_line := ai._distance_point_to_segment(
 			world.ball_position, self_state.position, end) <= radius + world.ball_radius
 		if ball_on_line:
@@ -86,8 +99,9 @@ func _choose_ring_option(
 			var progress := clampf(
 				(end.x - world.ball_position.x) * ai._attack_sign() / field_width, -1.0, 1.0)
 			value += 0.55 + progress * 0.25
+			ball_purpose = "球路干扰" if progress >= 0.0 else "回收球权"
 			if hit_count == 0:
-				purpose = "球路干扰" if progress >= 0.0 else "回收球权"
+				purpose = ball_purpose
 			hit_count += 1
 		# 目标在去程与回程都会再被命中一次，两段总收益高于单次轻攻击，但风险也高，统一折扣。
 		var score := value * 0.82
@@ -99,6 +113,10 @@ func _choose_ring_option(
 			"purpose": purpose,
 			"target_label": "去回走廊",
 			"floor": AiController.SKILL_MIN_ADVANTAGE,
+			"travel": travel,
+			"enemy_hit": enemy_hit,
+			"ball_on_line": ball_on_line,
+			"ball_purpose": ball_purpose,
 		}
 		best_value = score
 	if best.is_empty():

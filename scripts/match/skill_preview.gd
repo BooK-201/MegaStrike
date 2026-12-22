@@ -31,7 +31,7 @@ var _follow_charge_slot := -1
 ## 自动跟随前摇行动锁的施放者与 token；-1 表示当前不是前摇预览。
 var _follow_windup_caster: Unit
 var _follow_windup_token := -1
-## 本次预览的豆腐要塞实际落点（含碰墙提前停下的屏障）；在 show_preview 里算好供 _draw 使用。
+## 本次预览的豆腐要塞实际落点（含碰墙提前落地的投射物）；在 show_preview 里算好供 _draw 使用。
 var _tofu_layout: Array[Dictionary] = []
 
 
@@ -451,30 +451,42 @@ func _draw_rocket_charge(charge: RocketChargeSkill, fill: Color, outline: Color)
 	]), outline)
 
 
-## 滚动出击预览：沿瞄准方向到地形或最大滚动距离的虚线路径，以及接触触发时的范围圈。
+## 滚动出击预览：沿瞄准方向从起点到地形或最大滚动距离终点的矩形，宽度为施放者体型（滚动碰撞宽度）。
 func _draw_rolling_attack(roll: RollingAttackSkill, fill: Color, outline: Color) -> void:
 	var travel := _clear_walkable_distance(maxf(roll.get_max_distance(), 0.0))
-	var end := direction * travel
-	draw_dashed_line(Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
-	draw_circle(end, maxf(roll.attack_radius, 0.0), fill)
-	draw_arc(end, maxf(roll.attack_radius, 0.0), 0.0, TAU, 36, outline, LINE_WIDTH, true)
-	draw_circle(end, owner_unit.get_body_radius(), fill)
-	draw_arc(end, owner_unit.get_body_radius(), 0.0, TAU, 24, outline, LINE_WIDTH, true)
+	var half_width := owner_unit.get_body_radius()
+	draw_set_transform(Vector2.ZERO, direction.angle(), Vector2.ONE)
+	var rect := Rect2(0.0, -half_width, travel, half_width * 2.0)
+	draw_rect(rect, fill)
+	draw_rect(rect, outline, false, LINE_WIDTH, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-## 豆腐要塞预览：沿瞄准方向张开的八条射线，以及每块圆形屏障展开后的停止位置。
+## 豆腐要塞预览：以施放者为圆心、沿瞄准方向张开的扇形；外弧按各投射物的实际落地距离收口（含撞墙截断）。
 func _draw_tofu_fortress(fortress: TofuFortressSkill, fill: Color, outline: Color) -> void:
 	var layout: Array[Dictionary] = _tofu_layout
 	if layout.is_empty():
 		layout = fortress.get_barrier_placements(owner_unit, direction, null)
+	if layout.is_empty():
+		return
+	var arc_points := PackedVector2Array()
 	for placement in layout:
 		var radial_direction: Vector2 = placement["direction"]
-		var start := radial_direction * float(placement["start_radius"])
-		var end := radial_direction * float(placement["stop_radius"])
-		if end.distance_to(start) > 0.5:
-			draw_dashed_line(start, end, outline, LINE_WIDTH * 0.7, DASH_LENGTH, true)
-		draw_circle(end, maxf(fortress.barrier_radius, 1.0), fill)
-		draw_arc(end, maxf(fortress.barrier_radius, 1.0), 0.0, TAU, 24, outline, LINE_WIDTH, true)
+		var stop_radius := maxf(float(placement["stop_radius"]), 0.0)
+		if stop_radius <= 0.01:
+			continue
+		arc_points.append(radial_direction * stop_radius)
+	if arc_points.size() < 2:
+		if arc_points.size() == 1:
+			draw_line(Vector2.ZERO, arc_points[0], outline, LINE_WIDTH, true)
+		return
+	var points := PackedVector2Array()
+	points.append(Vector2.ZERO)
+	points.append_array(arc_points)
+	draw_colored_polygon(points, fill)
+	var outline_points := PackedVector2Array(points)
+	outline_points.append(Vector2.ZERO)
+	draw_polyline(outline_points, outline, LINE_WIDTH, true)
 
 
 ## 火箭冲撞直线可通距离：有地形时二分查找可步行距离。

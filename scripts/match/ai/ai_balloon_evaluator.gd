@@ -29,11 +29,12 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			reason_text = String(option.get("reason_text", "气球没有合适干扰目标"))
 			continue
 		ai._offer_skill(
-			slot, ai._apply_aim_error(world, option["direction"], 0.65), skill_name,
+			slot, option["direction"], skill_name,
 			String(option.get("target_label", "敌群")), String(option.get("purpose", "干扰")),
 			float(option["score"]),
 			"礼花气球·%s(%.2f)" % [String(option.get("purpose", "干扰")), float(option["score"])],
-			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)))
+			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)),
+			false, false, option.get("actual_ball_contact") as ActualBallContact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -74,8 +75,10 @@ func _choose_balloon_option(
 			continue
 		var direction := offset / distance
 		# 气球只在墙上反弹且可穿过屏障，完整反弹路径难以逐帧预测；按放出时的直线飞行距离
-		# 估计自然爆炸点，预测不准的风险由下面的折扣承担。
-		var predicted_end := self_state.position + direction * travel
+		# 估计自然爆炸点，预测不准的风险由下面的折扣承担。敌人覆盖、球路收益与风险都
+		# 按叠加瞄准误差后的最终施放方向结算。
+		var aim_direction := ai._apply_aim_error(world, direction, 0.65)
+		var predicted_end := self_state.position + aim_direction * travel
 		var value := 0.0
 		var hit_count := 0
 		var purpose := "干扰"
@@ -94,16 +97,54 @@ func _choose_balloon_option(
 			continue
 		# 气球飞行缓慢，预计爆炸位置只能粗糙估计，风险折扣后仍要高于统一收益线。
 		var score := value * 0.72
+		var ball_contact := _explosion_ball_contact(
+			world, self_state, balloon, aim_direction, predicted_end)
+		if ball_contact != null:
+			var route := ai._evaluate_ball_skill_route(
+				world, ball_contact.point, ball_contact.out_direction)
+			if not String(route.get("purpose", "")).is_empty():
+				# 气球爆点本身就不确定，正面球路收益按置信度打折后计入，风险由控制器统一扣一次。
+				score += float(route["value"]) * 0.5 * ball_contact.confidence
+				ball_contact.value_counted = true
+				ball_contact.purpose = String(route["purpose"])
+			var risk := world.assess_own_goal_risk(
+				ball_contact, ai._own_goal_position(world), ai.team)
+			if bool(risk.get("hard", false)):
+				continue
 		if score < AiController.SKILL_MIN_ADVANTAGE or score <= best_value:
 			continue
 		best = {
-			"direction": direction,
+			"direction": aim_direction,
 			"score": score,
 			"purpose": purpose,
 			"target_label": "气球预计爆点",
 			"floor": AiController.SKILL_MIN_ADVANTAGE,
+			"actual_ball_contact": ball_contact,
 		}
 		best_value = score
 	if best.is_empty():
 		return {"reason_code": "low_value", "reason_text": "气球预计爆点收益不足"}
 	return best
+
+
+## 气球自然爆炸对球的实际接触：按气球寿命预测球位置，球在爆心半径内时沿“爆心→球”径向击出。
+## 气球会被墙体反弹，实际爆点可能偏离直线估计，因此置信度低；只用于软风险与诊断，
+## 不据此硬禁常规干扰方向（硬风险仍由统一判定拒绝候选）。
+func _explosion_ball_contact(
+	world: WorldView, self_state: WorldView.UnitSnapshot, balloon: BalloonSkill,
+	aim_direction: Vector2, predicted_end: Vector2
+) -> ActualBallContact:
+	if world.ball_attack_protected or balloon.ball_kick_speed <= 0.0:
+		return null
+	var ball_point := world.predict_ball_position(balloon.lifetime, 1.0)
+	if predicted_end.distance_to(ball_point) > balloon.max_radius + world.ball_radius:
+		return null
+	var out_direction := ball_point - predicted_end
+	if out_direction.is_zero_approx():
+		out_direction = aim_direction
+		if out_direction.is_zero_approx() and self_state.unit != null:
+			out_direction = self_state.unit.facing
+	return ActualBallContact.make(
+		true, 0.45, ball_point, out_direction.normalized(),
+		balloon.ball_kick_speed, ActualBallContact.Kind.INCIDENTAL,
+		ActualBallContact.Source.APPROXIMATION)

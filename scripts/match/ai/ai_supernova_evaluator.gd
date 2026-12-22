@@ -23,9 +23,11 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			if not charge_target.is_empty() and radius >= float(charge_target["distance"]) + float(charge_target["radius"]):
 				should_release = true
 			if should_release:
+				# 松开即爆炸：按当帧球位与当前半径提交实际球接触，方向沿用运行时“爆炸中心→球”的径向规则。
 				ai._offer_skill(
 					slot, Vector2.ZERO, skill_name, "炸开", "范围爆发", 10.0,
-					"超新星·炸开(%.0f)" % radius, 0.0, false, true)
+					"超新星·炸开(%.0f)" % radius, 0.0, false, true,
+					_release_ball_contact(world, self_state, nova, radius))
 			else:
 				ai._report_skill_decision(world, skill_name, false, "", radius, 0.0, "charging", "蓄力中")
 			return
@@ -45,7 +47,8 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		ai._offer_skill(
 			slot, Vector2.ZERO, skill_name, "蓄力", purpose, value,
 			"超新星·蓄力·%s(%.2f)" % [purpose, value], float(target["floor"]),
-			bool(target.get("ball_contact", false)))
+			bool(target.get("ball_contact", false)), false,
+			target.get("actual_ball_contact") as ActualBallContact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -85,9 +88,11 @@ func _evaluate_supernova_charge(
 		enemy_count += 1
 
 	var ball_hit := false
+	var ball_contact: ActualBallContact = null
 	var ball_offset := world.ball_position - self_state.position
 	var ball_distance := ball_offset.length()
-	if ball_distance > 0.001 and ball_distance <= max_radius + world.ball_radius:
+	if not world.ball_attack_protected and ball_distance > 0.001 \
+			and ball_distance <= max_radius + world.ball_radius:
 		var ball_direction := ball_offset / ball_distance
 		var route := ai._evaluate_ball_skill_route(world, world.ball_position, ball_direction)
 		if not String(route["purpose"]).is_empty():
@@ -95,6 +100,14 @@ func _evaluate_supernova_charge(
 			value += float(route["value"]) * (0.8 if enemy_count > 0 else 1.0)
 			if enemy_count == 0:
 				purpose = String(route["purpose"])
+			# 爆炸按“施放者位置→球”径向出球；球路收益已算入 value，交给共享风险只扣分。
+			ball_contact = ai._projectile_ball_contact(
+				world, self_state.position, world.ball_position, Vector2.ZERO, 1.0,
+				nova.ball_kick_speed, true,
+				(ActualBallContact.Kind.INCIDENTAL if enemy_count > 0
+					else ActualBallContact.Kind.PRIMARY), true)
+			if ball_contact != null:
+				ball_contact.purpose = String(route["purpose"])
 	if enemy_count == 0 and not ball_hit:
 		return {}
 	if enemy_count > 0 and ball_hit:
@@ -108,7 +121,29 @@ func _evaluate_supernova_charge(
 		"floor": floor,
 		"ball_contact": enemy_count == 0 and ball_hit,
 		"enemy_count": enemy_count,
+		"actual_ball_contact": ball_contact,
 	}
+
+
+## 松开时的实际球接触：球在当前爆炸半径内才成立，出球方向按运行时“爆炸中心→球”径向换算。
+## 松开已无法撤回，风险交给共享判断：硬风险时本帧不松手，等球离开危险径向再释放。
+func _release_ball_contact(
+	world: WorldView, self_state: WorldView.UnitSnapshot, nova: SupernovaSkill, radius: float
+) -> ActualBallContact:
+	if world.ball_attack_protected:
+		return null
+	if self_state.position.distance_to(world.ball_position) > radius + world.ball_radius:
+		return null
+	var kind := ActualBallContact.Kind.PRIMARY
+	for other in world.units:
+		if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
+			continue
+		if self_state.position.distance_to(other.position) <= radius + other.body_radius:
+			kind = ActualBallContact.Kind.INCIDENTAL
+			break
+	return ai._projectile_ball_contact(
+		world, self_state.position, world.ball_position, Vector2.ZERO, 1.0,
+		nova.ball_kick_speed, true, kind, false)
 
 
 ## 在超新星最大范围内选择最近的有效目标（球或敌方角色），返回距离与目标半径；用于判断能否提前松开。

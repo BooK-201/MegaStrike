@@ -26,10 +26,12 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var value := float(option["score"])
 		var purpose := String(option.get("purpose", "穿刺压制"))
 		var target_label := String(option.get("target_label", "敌"))
+		var heading: Vector2 = option["direction"]
 		ai._offer_skill(
-			slot, option["direction"], skill_name, target_label, purpose, value,
+			slot, heading, skill_name, target_label, purpose, value,
 			"风刃·%s·%s(%.2f)" % [purpose, target_label, value],
-			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)))
+			float(option.get("floor", AiController.SKILL_MIN_ADVANTAGE)),
+			false, false, option.get("actual_ball_contact") as ActualBallContact)
 		ai._annotate_last_offer(option)
 		return
 	if not has_slot:
@@ -95,11 +97,25 @@ func _choose_wind_blade_option(
 			direction, maxf(travel_time, 0.05), offset.length(),
 			primary.velocity.length(), primary.body_radius,
 			blade.projectile_radius, 0.0, 1, false, blade.cooldown)
+		# 射线命中、球路与实际球接触统一使用 assessment 已叠加误差的最终方向，不再二次叠加。
+		var heading: Vector2 = assessment["direction"]
+		var ball_contact := ai._line_ball_contact(
+			world, self_state.position, heading, max_distance,
+			blade.projectile_radius, blade.ball_kick_speed, travel_time, velocity_scale,
+			ActualBallContact.Kind.INCIDENTAL, false)
+		if ball_contact != null:
+			var route := ai._evaluate_ball_skill_route(world, ball_contact.point, heading)
+			if not String(route["purpose"]).is_empty():
+				gross += float(route["value"]) * 0.65
+				ball_contact.value_counted = true
+				ball_contact.purpose = String(route["purpose"])
+				if target_label == "敌":
+					target_label = "敌+球"
 		var value := gross * float(assessment["probability"]) - float(assessment["cost"])
 		if value <= best_value:
 			continue
 		best = {
-			"direction": ai._apply_aim_error(world, assessment["direction"], 1.0),
+			"direction": heading,
 			"score": value,
 			"purpose": purpose,
 			"target_label": target_label,
@@ -108,6 +124,7 @@ func _choose_wind_blade_option(
 			"gross_score": gross,
 			"cooldown_cost": float(assessment["cost"]),
 			"angle_error": float(assessment["angle_error"]),
+			"actual_ball_contact": ball_contact,
 		}
 		best_value = value
 	if best.is_empty():

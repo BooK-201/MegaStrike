@@ -1,6 +1,7 @@
 extends AiSkillEvaluator
 
-## 重锤挥击的 AI 评估：比较扇形内“击球路线收益”和中多个敌人的总收益，取达标的最优方案。
+## 重锤挥击的 AI 评估：每个最终扇形方向完整结算球路与敌人收益，取达标的最优方案。
+## 打人方向上若扇形同时覆盖球，附带击球收益与风险也计入该候选。
 func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var skill_name := "重锤挥击"
 	var has_slot := false
@@ -21,14 +22,16 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			reason_code = String(option.get("reason_code", "no_target"))
 			reason_text = String(option.get("reason_text", "扇形内没有可攻击目标"))
 			continue
+		var heading: Vector2 = option["direction"]
 		var value := float(option["score"])
 		var purpose := String(option.get("purpose", "范围压制"))
 		var target_label := String(option.get("target_label", "目标"))
 		var action_text := "重锤挥击·%s·%s(%.2f)" % [purpose, target_label, value]
 		ai._offer_skill(
-			slot, ai._apply_aim_error(world, option["direction"], 1.0), skill_name,
+			slot, heading, skill_name,
 			target_label, purpose, value, action_text, float(option["floor"]),
-			bool(option.get("ball_contact", false)))
+			bool(option.get("ball_contact", false)), false,
+			option.get("actual_ball_contact") as ActualBallContact)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -44,7 +47,8 @@ func has_melee_skill(self_state: WorldView.UnitSnapshot) -> bool:
 	return false
 
 
-## 选择重锤挥击方向：分别计算球路收益与各敌人收益，取达到各自收益线的最优者。
+## 选择重锤挥击方向：每个旋转方向完整结算扇形内的球与敌人。
+## 候选方向先叠加一次瞄准误差，命中判定、球路判断与最终提交都用这一份方向。
 func _choose_hammer_swing_option(
 	world: WorldView, self_state: WorldView.UnitSnapshot, swing: HammerSwingSkill
 ) -> Dictionary:
@@ -58,25 +62,47 @@ func _choose_hammer_swing_option(
 	var best := {}
 	var best_value := -INF
 	var saw_target := false
-
 	var predicted_ball := world.predict_ball_position(lead, velocity_scale)
 	var ball_offset := predicted_ball - self_state.position
 	if ball_offset.length() > 0.001 and ball_offset.length() <= reach + world.ball_radius:
 		var ball_direction := ball_offset.normalized()
 		if _point_in_fan(ball_offset, world.ball_radius, reach, ball_direction, half_angle):
 			saw_target = true
-			var route := ai._evaluate_ball_skill_route(world, predicted_ball, ball_direction)
-			var route_value := float(route["value"])
-			if not String(route["purpose"]).is_empty() and route_value >= ball_floor and route_value > best_value:
-				best = {
-					"direction": ball_direction,
-					"score": route_value,
-					"purpose": String(route["purpose"]),
-					"target_label": "球",
-					"floor": ball_floor,
-					"ball_contact": true,
-				}
-				best_value = route_value
+			var heading := ai._apply_aim_error(world, ball_direction, 1.0)
+			if _ball_in_fan(
+				world, self_state.position, predicted_ball, heading, reach, half_angle):
+				var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
+				var route_value := float(route["value"])
+				if not String(route["purpose"]).is_empty():
+					var enemy_value := 0.0
+					for other in world.units:
+						if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
+							continue
+						var offset := other.position + other.velocity * lead - self_state.position
+						if not _point_in_fan(offset, other.body_radius, reach, heading, half_angle):
+							continue
+						var advantage := ai._evaluate_enemy_skill_advantage(
+							world, other, swing.damage, true, ai.heavy_punch_ball_range)
+						enemy_value += float(advantage["value"]) * 0.6
+					var gross := route_value + enemy_value
+					if gross >= ball_floor and gross > best_value:
+						var contact := ActualBallContact.make(
+							true, 1.0, predicted_ball, heading, swing.ball_kick_speed,
+							ActualBallContact.Kind.PRIMARY,
+							ActualBallContact.Source.AREA_SWEEP, true)
+						contact.purpose = String(route["purpose"])
+						best = {
+							"direction": heading,
+							"score": gross,
+							"purpose": String(route["purpose"]),
+							"target_label": "球" if enemy_value <= 0.0 else "球+敌",
+							"floor": ball_floor,
+							"ball_contact": true,
+							"ball_value": route_value,
+							"enemy_value": enemy_value,
+							"actual_ball_contact": contact,
+						}
+						best_value = gross
 
 	for other in world.units:
 		if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
@@ -89,26 +115,57 @@ func _choose_hammer_swing_option(
 		if not _point_in_fan(offset, other.body_radius, reach, direction, half_angle):
 			continue
 		saw_target = true
+		var heading := ai._apply_aim_error(world, direction, 1.0)
+		if not _point_in_fan(offset, other.body_radius, reach, heading, half_angle):
+			continue
 		var advantage := ai._evaluate_enemy_skill_advantage(
 			world, other, swing.damage, true, ai.heavy_punch_ball_range)
-		var value := float(advantage["value"])
-		if value < AiController.SKILL_MIN_ADVANTAGE or value <= best_value:
+		var gross := float(advantage["value"])
+		var contact: ActualBallContact = null
+		var ball_value := 0.0
+		if not world.ball_attack_protected and _ball_in_fan(
+			world, self_state.position, predicted_ball, heading, reach, half_angle):
+			var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
+			ball_value = float(route["value"])
+			gross += ball_value
+			contact = ActualBallContact.make(
+				true, 1.0, predicted_ball, heading, swing.ball_kick_speed,
+				ActualBallContact.Kind.INCIDENTAL,
+				ActualBallContact.Source.AREA_SWEEP, true)
+			contact.purpose = String(route["purpose"])
+		if gross < AiController.SKILL_MIN_ADVANTAGE or gross <= best_value:
 			continue
+		var label := "敌" if contact == null else "敌+球"
 		best = {
-			"direction": direction,
-			"score": value,
+			"direction": heading,
+			"score": gross,
 			"purpose": String(advantage["purpose"]),
-			"target_label": "敌",
+			"target_label": label,
 			"floor": AiController.SKILL_MIN_ADVANTAGE,
 			"ball_contact": false,
+			"ball_value": ball_value,
+			"enemy_value": float(advantage["value"]),
+			"actual_ball_contact": contact,
 		}
-		best_value = value
+		best_value = gross
 
 	if best.is_empty():
 		if saw_target:
 			return {"reason_code": "low_value", "reason_text": "扇形内目标收益不足"}
 		return {"reason_code": "no_target", "reason_text": "扇形内没有可攻击目标"}
 	return best
+
+
+## 预判球是否落在以 origin 为顶点、朝 heading 的扇形内。
+func _ball_in_fan(
+	world: WorldView, origin: Vector2, ball_position: Vector2, heading: Vector2,
+	reach: float, half_angle: float
+) -> bool:
+	if heading.is_zero_approx():
+		return false
+	var offset := ball_position - origin
+	return offset.length() > 0.001 and offset.length() <= reach + world.ball_radius \
+		and _point_in_fan(offset, world.ball_radius, reach, heading, half_angle)
 
 
 ## 目标圆是否落在以 origin 为顶点、朝 direction 的扇形内；与 SkillArea 的扇形判定一致。

@@ -1,37 +1,37 @@
-[gd_resource type="Resource" script_class="SkillTable" format=3 uid="uid://c6si8f1p6mc6"]
+[gd_resource type="Resource" script_class="SkillTable" format=3]
 
-[ext_resource type="Script" uid="uid://bsf1tl8k3m2ku" path="res://scripts/match/skill_table.gd" id="1_table"]
-[ext_resource type="Script" uid="uid://ch70yemd5q2do" path="res://scripts/match/skill.gd" id="2_skill"]
-[ext_resource type="Script" uid="uid://dm0q1tgxi2ogi" path="res://scripts/match/missile_skill.gd" id="3_missile"]
-[ext_resource type="Script" uid="uid://cf5uceux7q1i2" path="res://scripts/match/heavy_punch_skill.gd" id="4_heavy_punch"]
-[ext_resource type="Script" uid="uid://drdm2orh5tjx5" path="res://scripts/match/speed_boost_skill.gd" id="5_speed_boost"]
-[ext_resource type="Script" uid="uid://c4mymh1gw66sg" path="res://scripts/match/jump_skill.gd" id="6_jump"]
-[ext_resource type="Script" uid="uid://rcukbdk2oh22" path="res://scripts/match/barrier_skill.gd" id="7_barrier"]
-[ext_resource type="Script" uid="uid://dwv8gvx0arg8q" path="res://scripts/match/supernova_skill.gd" id="8_supernova"]
-[ext_resource type="Script" uid="uid://bd80vud0f1lcq" path="res://scripts/match/burst_missile_skill.gd" id="9_burst_missile"]
-[ext_resource type="Script" uid="uid://cva436h6n3o4s" path="res://scripts/match/hook_skill.gd" id="10_hook"]
-[ext_resource type="Script" uid="uid://do3fkh58vfjfi" path="res://scripts/match/volley_skill.gd" id="11_volley"]
-[ext_resource type="Script" uid="uid://bbxtqt3ulrhn1" path="res://scripts/match/flying_kick_skill.gd" id="12_flying_kick"]
-[ext_resource type="Script" uid="uid://c7osrqpnqjs0v" path="res://scripts/match/rocket_charge_skill.gd" id="13_rocket_charge"]
-[ext_resource type="Script" uid="uid://bm8ip1inw6kde" path="res://scripts/match/hammer_swing_skill.gd" id="14_hammer_swing"]
-[ext_resource type="Script" uid="uid://dg0mws8yocmkm" path="res://scripts/match/overdrive_skill.gd" id="15_overdrive"]
-[ext_resource type="Script" uid="uid://dpuahb3eyv0bp" path="res://scripts/match/deploy_turret_skill.gd" id="16_deploy_turret"]
-[ext_resource type="Script" uid="uid://bi8m4jxuuydrb" path="res://scripts/match/flail_smash_skill.gd" id="17_flail_smash"]
-[ext_resource type="Script" uid="uid://nw56g6rpn5pc" path="res://scripts/match/shield_bash_skill.gd" id="18_shield_bash"]
-[ext_resource type="Script" uid="uid://bc0sr18jala8x" path="res://scripts/match/ice_spike_skill.gd" id="19_ice_spike"]
-[ext_resource type="Script" uid="uid://dq7r40nvka37" path="res://scripts/match/ice_ring_skill.gd" id="20_ice_ring"]
-[ext_resource type="Script" uid="uid://b7281i8u3s6gg" path="res://scripts/match/wind_blade_skill.gd" id="21_wind_blade"]
-[ext_resource type="Script" uid="uid://bh074nl4pkfvp" path="res://scripts/match/heal_bomb_skill.gd" id="22_heal_bomb"]
-[ext_resource type="Script" uid="uid://bawxjo3hj6geb" path="res://scripts/match/ignite_skill.gd" id="23_ignite"]
-[ext_resource type="Script" uid="uid://cs0amlseil1jr" path="res://scripts/match/light_blade_skill.gd" id="24_light_blade"]
-[ext_resource type="Script" uid="uid://ns1f4pbwuomi" path="res://scripts/match/slime_launch_skill.gd" id="25_slime_launch"]
-[ext_resource type="Script" uid="uid://cthfcm8skqmu8" path="res://scripts/match/slime_bounce_skill.gd" id="26_slime_bounce"]
-[ext_resource type="Script" uid="uid://dlyg0psn1qwn6" path="res://scripts/match/slime_summon_profile.gd" id="27_slime_summon_profile"]
-[ext_resource type="Script" uid="uid://8vbqp58gbtsv" path="res://scripts/match/balloon_skill.gd" id="28_balloon"]
-[ext_resource type="Script" uid="uid://brd2g6f14dstd" path="res://scripts/match/spring_jump_skill.gd" id="29_spring_jump"]
-[ext_resource type="Script" uid="uid://bnyxj45hwf35x" path="res://scripts/match/boomerang_ring_skill.gd" id="30_boomerang_ring"]
-[ext_resource type="Script" uid="uid://cbhwoiwbplow" path="res://scripts/match/rolling_attack_skill.gd" id="31_rolling_attack"]
-[ext_resource type="Script" uid="uid://ny16fhir5kaw" path="res://scripts/match/tofu_fortress_skill.gd" id="32_tofu_fortress"]
+[ext_resource type="Script" path="res://scripts/match/skill_table.gd" id="1_table"]
+[ext_resource type="Script" path="res://scripts/match/skill.gd" id="2_skill"]
+[ext_resource type="Script" path="res://scripts/match/missile_skill.gd" id="3_missile"]
+[ext_resource type="Script" path="res://scripts/match/heavy_punch_skill.gd" id="4_heavy_punch"]
+[ext_resource type="Script" path="res://scripts/match/speed_boost_skill.gd" id="5_speed_boost"]
+[ext_resource type="Script" path="res://scripts/match/jump_skill.gd" id="6_jump"]
+[ext_resource type="Script" path="res://scripts/match/barrier_skill.gd" id="7_barrier"]
+[ext_resource type="Script" path="res://scripts/match/supernova_skill.gd" id="8_supernova"]
+[ext_resource type="Script" path="res://scripts/match/burst_missile_skill.gd" id="9_burst_missile"]
+[ext_resource type="Script" path="res://scripts/match/hook_skill.gd" id="10_hook"]
+[ext_resource type="Script" path="res://scripts/match/volley_skill.gd" id="11_volley"]
+[ext_resource type="Script" path="res://scripts/match/flying_kick_skill.gd" id="12_flying_kick"]
+[ext_resource type="Script" path="res://scripts/match/rocket_charge_skill.gd" id="13_rocket_charge"]
+[ext_resource type="Script" path="res://scripts/match/hammer_swing_skill.gd" id="14_hammer_swing"]
+[ext_resource type="Script" path="res://scripts/match/overdrive_skill.gd" id="15_overdrive"]
+[ext_resource type="Script" path="res://scripts/match/deploy_turret_skill.gd" id="16_deploy_turret"]
+[ext_resource type="Script" path="res://scripts/match/flail_smash_skill.gd" id="17_flail_smash"]
+[ext_resource type="Script" path="res://scripts/match/shield_bash_skill.gd" id="18_shield_bash"]
+[ext_resource type="Script" path="res://scripts/match/ice_spike_skill.gd" id="19_ice_spike"]
+[ext_resource type="Script" path="res://scripts/match/ice_ring_skill.gd" id="20_ice_ring"]
+[ext_resource type="Script" path="res://scripts/match/wind_blade_skill.gd" id="21_wind_blade"]
+[ext_resource type="Script" path="res://scripts/match/heal_bomb_skill.gd" id="22_heal_bomb"]
+[ext_resource type="Script" path="res://scripts/match/ignite_skill.gd" id="23_ignite"]
+[ext_resource type="Script" path="res://scripts/match/light_blade_skill.gd" id="24_light_blade"]
+[ext_resource type="Script" path="res://scripts/match/slime_launch_skill.gd" id="25_slime_launch"]
+[ext_resource type="Script" path="res://scripts/match/slime_bounce_skill.gd" id="26_slime_bounce"]
+[ext_resource type="Script" path="res://scripts/match/slime_summon_profile.gd" id="27_slime_summon_profile"]
+[ext_resource type="Script" path="res://scripts/match/balloon_skill.gd" id="28_balloon"]
+[ext_resource type="Script" path="res://scripts/match/spring_jump_skill.gd" id="29_spring_jump"]
+[ext_resource type="Script" path="res://scripts/match/boomerang_ring_skill.gd" id="30_boomerang_ring"]
+[ext_resource type="Script" path="res://scripts/match/rolling_attack_skill.gd" id="31_rolling_attack"]
+[ext_resource type="Script" path="res://scripts/match/tofu_fortress_skill.gd" id="32_tofu_fortress"]
 
 [sub_resource type="Resource" id="Resource_missile"]
 resource_name = "飞弹"
@@ -365,17 +365,20 @@ name = "滚动出击"
 cooldown = 7.0
 icon_color = Color(0.72, 0.5, 0.28, 1)
 tags = Array[StringName]([&"位移", &"近战", &"重攻击"])
-description = "朝瞄准方向缓慢滚动前进，方向不可改变；碰到敌人或球时立刻停下，对周围一圈造成重攻击，并把范围内的球直接停住。"
+description = "朝瞄准方向缓慢滚动前进，方向不可改变；碰到敌人、球或墙时立刻停下，对周围一圈造成重攻击并显示攻击范围，把范围内的球直接停住，随后短暂无法行动。"
 
 [sub_resource type="Resource" id="Resource_tofu_fortress"]
 resource_name = "豆腐要塞"
 script = ExtResource("32_tofu_fortress")
+barrier_radius = 10.0
+arc_degrees = 60.0
+lifetime = 4.0
 id = &"tofu_fortress"
 name = "豆腐要塞"
 cooldown = 22.0
 icon_color = Color(0.82, 0.68, 0.42, 1)
 tags = Array[StringName]([&"屏障"])
-description = "朝瞄准方向放出八块圆形屏障，以自身为圆心向外展开成一段圆弧防线；每块屏障到达固定距离后停住并阻挡球。"
+description = "朝瞄准方向放出一排投射物，以自身为圆心沿圆弧向外飞行；每枚投射物碰到墙或到达距离时原地变成圆形屏障阻挡球，碰到敌人或球时先造成重攻击再变成屏障，连成一段圆弧防线。"
 
 [resource]
 script = ExtResource("1_table")
