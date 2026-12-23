@@ -1070,6 +1070,14 @@
 - 文档同步：`docs/design_decisions.md`（D-172，局部修订 D-024、D-068、D-069、D-089、D-090）、`docs/flow.md`、`docs/match.md`、`project_index.md`、本文件。
 - 只读验证：`--headless --import` 退出码 0 且无错误行；`game_flow.tscn` 30 帧 headless smoke 退出码 0 且无错误行；`pitch.gd`、`game_flow.gd`、`match_prepare.gd`、`map_preview.gd` 的 `--check-only` 均退出码 0。未做窗口验证，准备页真实球场取景、拖动/点击投影对齐、面板滑动、相机连续性、暂停只读 UI 与连续暂停/继续仍需窗口验收。
 
+## 2026-12-23：读取预算改为按任务分档，索引增加主题路由
+
+- 起因：另一会话写球队角色设计稿时文档读取接近旧额度上限。排查结论：路由只到模块级；按行数计的额度自 2026-12-09 起未随文档增长调整，且不计行长（决策表单行数百字、`match.md` 第 0 节段落级长行），每次命中段固定 41–81 行，写作类任务还把待改文件计入。
+- 用户决定：改规则和路由表；本次不瘦身 `match.md` 第 0 节与决策表。
+- 规则变更：读取预算按任务分档（单模块小改 200 行、跨模块或机制类 400 行、写设计稿与维护约定按需），只计正文章节，检索定位的输出与本任务要写的文件不计；决策表优先按决策编号定位；“不整读模块文档”不变。
+- 路由变更：`project_index.md` 第 5 节增加“主题 → 小节”路由表；主题路由引用的小节新增、改名或删除时同步改表。
+- 文档同步：`project_rules.md` 第 0/3/8/11 节、`AGENTS.md` 第 2/9 节、`project_index.md` 第 0/5/7 节、本文件。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
@@ -1086,7 +1094,7 @@
 12. **正式版要可追溯**：机制变更先追加正式决策 ID，再改草案与代码；不能用“临时实现”制造第二个真相。
 13. **静态 TileMap 可以直接生成**：Godot 4 的 `TileMapLayer.tile_map_data` 是小端二进制：2 字节格式版本（当前为 0），之后每格 12 字节：`int16 x`、`int16 y`、`uint16 source_id`、`uint16 atlas_x`、`uint16 atlas_y`、`uint16 alternative`。`.tscn` 里可写成 `tile_map_data = PackedByteArray("<base64>")`，不必在编辑器里手绘。基础球场就是按这个布局生成 52 格墙环；PNG 用 `Godot_v4.7.2-stable_win64_console.exe --headless --path <项目> --import` 导入，`project.godot` 未被改写。下次做同类静态 tilemap 先看这条，不要重新研究格式。
 14. **TileMapLayer 碰撞挂在 TileSet 上**：给墙加碰撞时，在 `TileSet` 定义 `physics_layer_0/collision_layer`，在 `TileSetAtlasSource` 的 tile 数据写 `0:0/0/physics_layer_0/polygon_0/points`；球用 `CharacterBody2D` + `move_and_collide()` 手动反射，可同时满足“完全反弹”和“固定减速度”。`RigidBody2D` 的阻尼是指数衰减，不适合固定减速。
-15. **文档读取要预算**：先路由、再 `grep`、只读命中段；除 `project_index.md` 外单任务累计默认 ≤ 200 行。通读整份模块文档通常不提高正确率，只放大上下文。
+15. **文档读取要预算**：先路由、再 `grep`、只读命中段；读取预算按任务分档，档位见 `project_rules.md` 第 0 节。通读整份模块文档通常不提高正确率，只放大上下文。
 16. **查工具路径禁止递归扫盘**：先看 `AGENTS.local.md`，再用 MCP、`Get-Command` 与少量候选目录；找不到就问用户。递归遍历整盘既慢，又会用巨量文件列表吃掉上下文。
 17. **现状摘要与明细分层**（2026-12-19 修订）：`project_index.md` 第 1 节只保留全局事实与每个模块一句话摘要 + 链接，已实现明细迁入各 `docs/<模块>.md` 的“当前实现”小节；索引不再复制明细，避免每个任务开工都重复读大段状态。
 18. **headless 合并验证**：一次 `--import` + 一次目标场景 smoke load 就能覆盖被引用的全部脚本；`--check-only` 只给新增或大改脚本，重复跑不增加信息。

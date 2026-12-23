@@ -1,7 +1,8 @@
-[gd_resource type="Resource" script_class="CharacterTable" format=3]
+[gd_resource type="Resource" script_class="CharacterTable" format=3 uid="uid://vmw3i3truvn7"]
 
-[ext_resource type="Script" path="res://scripts/match/character_table.gd" id="1_table"]
-[ext_resource type="Script" path="res://scripts/match/character_template.gd" id="2_template"]
+[ext_resource type="Script" uid="uid://6n84e1jhwjk4" path="res://scripts/match/character_table.gd" id="1_table"]
+[ext_resource type="Script" uid="uid://8rpxcjndas21" path="res://scripts/match/character_template.gd" id="2_template"]
+[ext_resource type="Script" uid="uid://cuodbvfmt0161" path="res://scripts/match/trait_config.gd" id="3_trait_config"]
 
 [sub_resource type="Resource" id="Resource_alex"]
 resource_name = "艾力克斯"
@@ -9,14 +10,18 @@ script = ExtResource("2_template")
 id = &"alex"
 name = "艾力克斯"
 tag = &"allrounder"
-description = "艾力克斯是老资历，但是他真的很菜"
+description = "艾力克斯普通的不能再普通了"
 ai_aggression = 0.55
 ai_showmanship = 0.55
 ai_teamwork = 0.55
 ai_composure = 0.65
+move_speed = 70.0
 attack_power = 70.0
-body_scale = 1.2
 skill_ids = Array[StringName]([&"missile", &"jump"])
+
+[sub_resource type="Resource" id="Resource_f2kfw"]
+script = ExtResource("3_trait_config")
+effect_type = 5
 
 [sub_resource type="Resource" id="Resource_ben"]
 resource_name = "★烈火队★本"
@@ -25,48 +30,58 @@ id = &"ben"
 name = "★烈火队★本"
 tag = &"fire"
 description = "本会用火"
+trait_config = SubResource("Resource_f2kfw")
 ai_aggression = 0.85
 ai_showmanship = 0.35
 ai_teamwork = 0.4
 ai_composure = 0.3
-move_speed = 75.0
-attack_power = 85.0
+move_speed = 60.0
+attack_power = 70.0
 body_scale = 0.9
 skill_ids = Array[StringName]([&"heavy_punch", &"ignite"])
 
+[sub_resource type="Resource" id="Resource_c5rbl"]
+script = ExtResource("3_trait_config")
+effect_type = 2
+
 [sub_resource type="Resource" id="Resource_chris"]
-resource_name = "Chris"
+resource_name = "克里斯"
 script = ExtResource("2_template")
 id = &"chris"
-name = "Chris"
+name = "克里斯"
 tag = &"sprinter"
+description = "克里斯跑得比较快，除此之外没什么特别的"
+trait_config = SubResource("Resource_c5rbl")
 ai_aggression = 0.35
-ai_showmanship = 0.55
+ai_showmanship = 0.75
 ai_teamwork = 0.55
 ai_composure = 0.45
-move_speed = 110.0
-skill_ids = Array[StringName]([&"speed_boost", &"jump"])
+move_speed = 80.0
+attack_power = 60.0
+skill_ids = Array[StringName]([&"sweep_leg", &"speed_boost"])
 
 [sub_resource type="Resource" id="Resource_david"]
-resource_name = "David"
+resource_name = "大卫"
 script = ExtResource("2_template")
 id = &"david"
-name = "David"
+name = "大卫"
 tag = &"anchor"
+description = "跑起来吧，大卫，你不是跑的比谁都快吗！!"
 ai_aggression = 0.35
 ai_showmanship = 0.3
 ai_teamwork = 0.85
 ai_composure = 0.8
-move_speed = 70.0
+ai_chase_priority = 0.5
+move_speed = 80.0
 attack_power = 70.0
-body_scale = 1.2
-skill_ids = Array[StringName]([&"barrier", &"hook"])
+body_scale = 1.1
+skill_ids = Array[StringName]([&"overdrive", &"speed_boost"])
 
 [sub_resource type="Resource" id="Resource_emma"]
-resource_name = "Emma"
+resource_name = "艾玛"
 script = ExtResource("2_template")
 id = &"emma"
-name = "Emma"
+name = "艾玛"
 tag = &"technician"
 ai_aggression = 0.55
 ai_showmanship = 0.85
@@ -75,6 +90,10 @@ ai_composure = 0.55
 move_speed = 95.0
 skill_ids = Array[StringName]([&"supernova", &"volley"])
 
+[sub_resource type="Resource" id="Resource_kqpgl"]
+script = ExtResource("3_trait_config")
+effect_type = 5
+
 [sub_resource type="Resource" id="Resource_frank"]
 resource_name = "★烈火队★弗兰克"
 script = ExtResource("2_template")
@@ -82,56 +101,64 @@ id = &"Frank"
 name = "★烈火队★弗兰克"
 tag = &"powerhouse"
 description = "弗拉克会用火"
+trait_config = SubResource("Resource_kqpgl")
 ai_aggression = 0.75
 ai_showmanship = 0.8
 ai_teamwork = 0.35
 ai_composure = 0.3
-move_speed = 80.0
-attack_power = 85.0
+move_speed = 50.0
+attack_power = 80.0
 body_scale = 1.1
 skill_ids = Array[StringName]([&"ignite", &"speed_boost"])
 
 [sub_resource type="Resource" id="Resource_grace"]
-resource_name = "Grace"
+resource_name = "小灰灰"
 script = ExtResource("2_template")
-id = &"grace"
-name = "Grace"
+id = &"grey"
+name = "小灰灰"
 tag = &"sweeper"
-ai_aggression = 0.65
-ai_showmanship = 0.55
-ai_teamwork = 0.65
-move_speed = 105.0
-body_scale = 0.9
-skill_ids = Array[StringName]([&"hook", &"flying_kick"])
+ai_aggression = 0.2
+ai_showmanship = 0.2
+ai_teamwork = 0.6
+ai_composure = 0.4
+move_speed = 70.0
+body_scale = 0.8
+skill_ids = Array[StringName]([&"volley", &"jump"])
 
 [sub_resource type="Resource" id="Resource_henry"]
-resource_name = "Henry"
+resource_name = "亨利"
 script = ExtResource("2_template")
 id = &"henry"
-name = "Henry"
+name = "亨利"
 tag = &"wall"
+description = "亨利的梦想是成为一座防御塔"
 ai_aggression = 0.35
 ai_showmanship = 0.4
 ai_teamwork = 0.8
 ai_composure = 0.7
-move_speed = 65.0
-attack_power = 85.0
+move_speed = 70.0
+attack_power = 70.0
 skill_ids = Array[StringName]([&"volley", &"barrier"])
 
 [sub_resource type="Resource" id="Resource_ivy"]
-resource_name = "Ivy"
+resource_name = "艾维外"
 script = ExtResource("2_template")
 id = &"ivy"
-name = "Ivy"
+name = "艾维外"
 tag = &"playmaker"
+description = "ivy略懂一些拳脚"
 ai_aggression = 0.55
 ai_showmanship = 0.7
 ai_teamwork = 0.7
 ai_composure = 0.6
-move_speed = 100.0
-attack_power = 70.0
+move_speed = 70.0
+attack_power = 80.0
 body_scale = 1.1
-skill_ids = Array[StringName]([&"flying_kick", &"missile"])
+skill_ids = Array[StringName]([&"heavy_punch", &"missile"])
+
+[sub_resource type="Resource" id="Resource_4i0nq"]
+script = ExtResource("3_trait_config")
+effect_type = 5
 
 [sub_resource type="Resource" id="Resource_jack"]
 resource_name = "★烈火队★杰克"
@@ -140,11 +167,12 @@ id = &"jack"
 name = "★烈火队★杰克"
 tag = &"allrounder"
 description = "杰克会用火，还有屏障"
+trait_config = SubResource("Resource_4i0nq")
 ai_aggression = 0.65
 ai_showmanship = 0.75
 ai_teamwork = 0.35
 ai_composure = 0.35
-move_speed = 105.0
+move_speed = 60.0
 attack_power = 70.0
 body_scale = 1.2
 skill_ids = Array[StringName]([&"ignite", &"barrier"])
@@ -158,10 +186,10 @@ tag = &"juggernaut"
 ai_aggression = 0.95
 ai_teamwork = 0.4
 ai_composure = 0.35
-move_speed = 62.0
-attack_power = 100.0
+move_speed = 60.0
+attack_power = 75.0
 body_scale = 1.6
-skill_ids = Array[StringName]([&"rocket_charge", &"hammer_swing"])
+skill_ids = Array[StringName]([&"hammer_swing", &"rocket_charge"])
 
 [sub_resource type="Resource" id="Resource_torbjorn"]
 resource_name = "托比昂"
@@ -173,10 +201,10 @@ ai_aggression = 0.35
 ai_showmanship = 0.55
 ai_teamwork = 0.75
 ai_composure = 0.75
-move_speed = 115.0
+move_speed = 70.0
 attack_power = 72.0
 body_scale = 0.75
-skill_ids = Array[StringName]([&"overdrive", &"deploy_turret"])
+skill_ids = Array[StringName]([&"deploy_turret", &"overdrive"])
 
 [sub_resource type="Resource" id="Resource_brigitte"]
 resource_name = "布丽吉塔"
@@ -184,11 +212,12 @@ script = ExtResource("2_template")
 id = &"brigitte"
 name = "布丽吉塔"
 tag = &"guardian"
+description = "强度一般的守护者"
 ai_showmanship = 0.35
 ai_teamwork = 0.9
 ai_composure = 0.7
-move_speed = 92.0
-attack_power = 44.0
+move_speed = 70.0
+attack_power = 70.0
 skill_ids = Array[StringName]([&"flail_smash", &"shield_bash"])
 
 [sub_resource type="Resource" id="Resource_ice_mage"]
@@ -201,9 +230,9 @@ ai_aggression = 0.22
 ai_showmanship = 0.22
 ai_teamwork = 0.9
 ai_composure = 0.92
-move_speed = 88.0
-attack_power = 46.0
-body_scale = 0.78
+move_speed = 70.0
+attack_power = 60.0
+body_scale = 0.8
 skill_ids = Array[StringName]([&"ice_spike", &"ice_ring"])
 
 [sub_resource type="Resource" id="Resource_wind_mage"]
@@ -216,9 +245,9 @@ ai_aggression = 0.36
 ai_showmanship = 0.42
 ai_teamwork = 0.94
 ai_composure = 0.76
-move_speed = 92.0
-attack_power = 52.0
-body_scale = 0.82
+move_speed = 70.0
+attack_power = 70.0
+body_scale = 0.8
 skill_ids = Array[StringName]([&"wind_blade", &"heal_bomb"])
 
 [sub_resource type="Resource" id="Resource_spellblade"]
@@ -231,9 +260,8 @@ ai_aggression = 0.95
 ai_showmanship = 0.6
 ai_teamwork = 0.34
 ai_composure = 0.38
-move_speed = 112.0
+move_speed = 70.0
 attack_power = 80.0
-body_scale = 1.03
 skill_ids = Array[StringName]([&"ignite", &"light_blade"])
 
 [sub_resource type="Resource" id="Resource_slime"]
@@ -247,16 +275,26 @@ ai_aggression = 0.18
 ai_showmanship = 0.42
 ai_teamwork = 0.78
 ai_composure = 0.96
-move_speed = 96.0
-attack_power = 56.0
-body_scale = 0.82
+move_speed = 70.0
 skill_ids = Array[StringName]([&"slime_launch", &"slime_bounce"])
 
+[sub_resource type="Resource" id="Resource_sbfyp"]
+script = ExtResource("3_trait_config")
+effect_type = 2
+
 [sub_resource type="Resource" id="Resource_5ygnw"]
-resource_name = "新角色 1"
+resource_name = "克里斯"
 script = ExtResource("2_template")
-id = &"character_custom_1"
-name = "新角色 1"
+id = &"Kris"
+name = "克里斯"
+description = "这是克里斯"
+trait_config = SubResource("Resource_sbfyp")
+ai_aggression = 0.55
+ai_teamwork = 0.4
+ai_composure = 0.7
+move_speed = 70.0
+attack_power = 70.0
+body_scale = 0.95
 
 [sub_resource type="Resource" id="Resource_balloon_clown"]
 resource_name = "气球小丑"
@@ -269,7 +307,8 @@ ai_aggression = 0.25
 ai_showmanship = 0.78
 ai_teamwork = 0.84
 ai_composure = 0.58
-move_speed = 92.0
+move_speed = 70.0
+attack_power = 70.0
 body_scale = 0.8
 skill_ids = Array[StringName]([&"festival_balloon", &"missile"])
 
@@ -284,8 +323,8 @@ ai_aggression = 0.64
 ai_showmanship = 0.94
 ai_teamwork = 0.46
 ai_composure = 0.36
-move_speed = 108.0
-attack_power = 58.0
+move_speed = 70.0
+attack_power = 70.0
 skill_ids = Array[StringName]([&"spring_jump", &"jump"])
 
 [sub_resource type="Resource" id="Resource_juggler"]
@@ -316,10 +355,16 @@ ai_showmanship = 0.3
 ai_teamwork = 0.92
 ai_composure = 0.84
 ai_chase_priority = 0.85
-move_speed = 100.0
-attack_power = 70.0
+move_speed = 80.0
+attack_power = 95.0
 body_scale = 1.55
 skill_ids = Array[StringName]([&"rolling_attack", &"tofu_fortress"])
+
+[sub_resource type="Resource" id="Resource_juliet_trait"]
+script = ExtResource("3_trait_config")
+effect_type = 2
+cooldown_reduction_tag = &"拳脚"
+cooldown_reduction_ratio = 0.3
 
 [sub_resource type="Resource" id="Resource_juliet"]
 resource_name = "朱莉叶"
@@ -328,13 +373,12 @@ id = &"juliet"
 name = "朱莉叶"
 tag = &"格斗家"
 description = "全面又强大的前锋，能够为队友解围，也能抓住机会击溃对手防守、组织快速进攻。格斗家：拳脚词条技能的冷却缩减。"
-trait_cooldown_tag = &"拳脚"
-trait_cooldown_reduction = 0.3
+trait_config = SubResource("Resource_juliet_trait")
 ai_aggression = 0.82
 ai_showmanship = 0.72
 ai_teamwork = 0.62
 ai_composure = 0.58
-move_speed = 118.0
+move_speed = 100.0
 attack_power = 80.0
 skill_ids = Array[StringName]([&"flying_kick", &"heavy_punch"])
 
@@ -350,8 +394,8 @@ ai_showmanship = 0.1
 ai_teamwork = 0.65
 ai_composure = 0.86
 ai_chase_priority = 0.2
-move_speed = 54.0
-attack_power = 32.0
+move_speed = 50.0
+attack_power = 60.0
 
 [resource]
 script = ExtResource("1_table")

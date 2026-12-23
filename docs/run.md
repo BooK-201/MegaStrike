@@ -1,6 +1,6 @@
-# run — Run 数据与养成（草案 v0.1-draft，数据与赛事部分已实现）
+# run — Run 数据与养成（草案 v0.1-draft，数据、赛事、金币与训练部分已实现）
 
-> **状态**：数据与赛事部分已实现（随机种子、队伍、个体、16 队淘汰赛），其余仍为设计态。**本模块已实现明细的唯一来源是本文第 0 节“当前实现”**；摘要见 [project_index.md](../project_index.md) 第 1 节。
+> **状态**：数据、赛事、金币与训练部分已实现（随机种子、队伍、个体、16 队淘汰赛、比赛奖金与结束经验、经验累计与溢出、锻炼升级/拖拽装备技能/学习新技能/强化技能），其余仍为设计态。**本模块已实现明细的唯一来源是本文第 0 节“当前实现”**；摘要见 [project_index.md](../project_index.md) 第 1 节。
 > **效力**：本文是草案；机制以 [docs/design_decisions.md](design_decisions.md) 的 `CONFIRMED` 决策为准，冲突时正式版优先。
 > 本文只描述数据归属、行为规则与接口契约；实现需用户明确授权。
 > 上位文档：[docs/game_framework.md](game_framework.md)。
@@ -22,17 +22,23 @@
 
 ## 0. 当前实现（部分）
 
-- `scripts/run/run_state.gd`：`RunState`（`RefCounted`）持有 `run_seed`、`map_pool_tag`、`roster`、`lineup`、`tournament`、队伍种子随机流与独立地图随机流；`map_pool_tag` 由外部指定，为空时地图抽取退回全部地图；`start_new_run()` 生成玩家个体，再按种子抽取队友并清空上一届赛事；`start_tournament()` 启动 16 队赛事；`record_tournament_result(own_score, enemy_score, round_index)` 只结算当前轮的第一次玩家赛果并返回结算文案；`roll_next_map_index()` 供流程层每场准备前抽取地图索引；不再持有对手队伍随机流。
+- `scripts/run/run_state.gd`：`RunState`（`RefCounted`）持有 `run_seed`、`map_pool_tag`、`roster`、`lineup`、`tournament`、金币 `coins`、最近奖金 `last_prize_awarded`、队伍种子随机流与独立地图随机流；`map_pool_tag` 由外部指定，为空时地图抽取退回全部地图；`start_new_run()` 生成玩家个体，再按种子抽取队友并清空上一届赛事；`start_tournament()` 启动 16 队赛事；`record_tournament_result(own_score, enemy_score, round_index)` 只结算当前轮的第一次玩家赛果，首次结算时发放本场奖金（D-173）与本场结束经验（D-179，记入 `last_experience_awarded`）并返回结算文案；`roll_next_map_index()` 供流程层每场准备前抽取地图索引；不再持有对手队伍随机流。
 - `scripts/run/tournament_state.gd`：`TournamentState`（`RefCounted`）保存 16 个参赛签位与四轮对局（每场 `a`、`b`、`winner`），提供当前轮次、玩家对手、逐场对阵、冠军与终局查询。`start()` 按 `BRACKET_SEED_ORDER` 与 `SEED_TEAM_PATHS` 建立对阵：玩家为 1 号种子，其余 15 席按队伍资源路径认队、复用现有预设队伍并用种子编号区分，因此设计工具里改队伍 id 不影响签表（D-146）；`record_player_result(player_won, round_index)` 只接受当前轮的第一次结算，同轮其他对局与玩家止步后的剩余轮次按种子序号较小者自动晋级（D-139）。8 号种子签位使用马戏团 `circus`，原烈焰队仍保留在 12 号种子（D-145）。
-- `scripts/run/unit_profile.gd`：`UnitProfile`（`RefCounted`）保存个体快照，字段为 `id`、`display_name`、`preset_id`、`tag`、AI 性格四轴（`ai_aggression`、`ai_showmanship`、`ai_teamwork`、`ai_composure`）、数值、两个技能 id（`skill_ids`）、`is_user`、等级 `level` 与当前等级经验 `experience`；AI 性格随模板拷贝且只影响 AI 决策偏好。
-- 等级与经验（D-070）：玩家与队友初始 `level = 1`、`experience = 0`；`get_experience_to_next_level()` 给出 1 级的 100 与之后每级多 50 的升级需求；`gain_experience()` 结算经验并处理连续升级，升级后保留多余经验。经验在比赛中写回，随 Run 跨比赛保留，新 Run 从 1 级重新开始；升级不改变个体数值。
+- `scripts/run/unit_profile.gd`：`UnitProfile`（`RefCounted`）保存个体快照，字段为 `id`、`display_name`、`preset_id`、`tag`、AI 性格四轴（`ai_aggression`、`ai_showmanship`、`ai_teamwork`、`ai_composure`）、数值（含最大生命值 `max_health`）、已学会技能 `learned_skill_ids`、两个已装备技能 id（`skill_ids`）、各技能栏位的强化等级 `skill_enhancement_levels`（与 `skill_ids` 对齐）、`is_user`、等级 `level` 与当前等级经验 `experience`；AI 性格随模板拷贝且只影响 AI 决策偏好。
+- 等级与经验（D-070、D-179）：玩家与队友初始 `level = 1`、`experience = 0`；`get_experience_to_next_level()` 给出 1 级的 100 与之后每级多 50 的升级需求；`gain_experience()` 只累加经验，不自动升级、不扣除阈值，经验可超过当前等级阈值并无限保留溢出；经验在比赛中写回，随 Run 跨比赛保留，新 Run 从 1 级重新开始；经验本身不改变个体数值。升级由基地手动执行（`train_level_up()`，消耗当前等级经验阈值与奖金，提升等级、移动速度、攻击力与最大生命值），见第 0 节。
 - 个体数值在生成时从 `CharacterTemplate` 拷贝；模板只读，调整模板不影响已生成个体（D-019）。
 - 队伍规模由 `RunState.TEAMMATE_COUNT` 控制；当前为玩家 + 四名队友（D-020、D-089）。
 - 队伍生成使用种子随机流；地图选择使用从 Run 种子派生的独立地图随机流（D-042），对手队伍选择使用另一个从 Run 种子派生的独立随机流（D-053），三者互不消耗；地图池由 `map_pool_tag` 指定并在抽取前过滤候选地图（D-065）；自动生成种子等随机走全局随机。
 - `lineup`（D-068、D-089、D-090）：3 个上场位置的 profile id 数组；门将位始终为玩家，前锋上/前锋下可留空或由队友占用。`set_lineup_slot()` 校验位置与队员：玩家不能移到前锋位，队友不能占用门将位，同一名队友最多占一个前锋位；`swap_lineup_slots()` 交换两个前锋位（允许空位，门将位不参与，失败不改状态）；拖到空白处下场通过清空原前锋位实现。`lineup` 随 Run 保留，下一场准备阶段自动沿用上一场选人，新 Run 时门将位预置玩家、前锋位留空。
-- 流程接入：选角确认时由 `RunState` 生成玩家个体，再按种子随机抽取 4 名队友，随后调用 `start_tournament()` 创建赛事并进入对阵表；每场准备前由流程层用地图随机流抽取地图索引，对手取赛事当前轮对手席位。
-- 队伍已通过球场重生点进入比赛：球场按 `lineup` 逐位置生成我方单位，空位置不生成；比赛经验由 match 写回 Run，赛事晋级/终局由 `record_tournament_result()` 写入 `tournament`；未实现：金币、战术、战绩、招募、训练、通知与 `meta` 接入。
-- `scenes/run/` 尚不存在；本模块目前只有数据脚本。
+- 流程接入：选角确认时由 `RunState` 生成玩家个体，再按种子随机抽取 4 名队友，随后调用 `start_tournament()` 创建赛事并进入基地（`meta`）；每场准备前由流程层用地图随机流抽取地图索引，对手取赛事当前轮对手席位；赛程表展示四轮对阵与各队信息，并从基地进入当前轮比赛准备或开始新赛事（D-173）。
+- 队伍已通过球场重生点进入比赛：球场按 `lineup` 逐位置生成我方单位，空位置不生成；比赛经验由 match 写回 Run，赛事晋级/终局、本场奖金与比赛结束经验由 `record_tournament_result()` 写入 `tournament` 并累加金币与经验；未实现：战术、战绩、招募与通知。
+- 金币与奖金（D-173）：`coins` 随 Run 保留，新 Run 时重置为 `STARTING_COINS`；每场玩家赛果首次结算时按胜负与进球数发放奖金并记入 `last_prize_awarded`，同一轮重复结算不再发放；赛事结束不清空金币，开始新赛事沿用当前金币；奖金常量：`MATCH_WIN_PRIZE`、`MATCH_LOSS_PRIZE`、`MATCH_GOAL_PRIZE_BONUS`。比赛结束经验（D-179）：`record_tournament_result()` 首次结算时另给我方全员发放结束经验，按胜负取 `MATCH_WIN_EXPERIENCE` 或 `MATCH_LOSS_EXPERIENCE`，记入 `last_experience_awarded`，同轮重复结算不重复发放。
+- 训练（D-174）：基地通过 `RunState` 命令花费金币训练球员，先校验后修改，失败返回 false 且不改变任何状态；`get_level_up_cost()`、`get_skill_upgrade_cost()` 查询费用（无效目标或已达上限返回 -1）；`get_level_up_block_reason()`、`get_learn_skill_block_reason()`、`get_equip_skill_block_reason()`、`get_unequip_skill_block_reason()`、`get_skill_upgrade_block_reason()` 返回不可用原因，空字符串表示可执行。
+- 锻炼升级（D-179）：`train_level_up(profile_id)` 手动升级，消耗当前等级的经验阈值（`get_experience_to_next_level()`）与随等级递增的奖金（`LEVEL_UP_BASE_COST`、`LEVEL_UP_COST_STEP`），提升 `level` 并增加移动速度、攻击力与最大生命值 `max_health`（`LEVEL_UP_MOVE_SPEED_GAIN`、`LEVEL_UP_ATTACK_POWER_GAIN`、`LEVEL_UP_MAX_HEALTH_GAIN`）；经验不足或奖金不足时失败且不改变状态；经验只累计不自动升级，溢出保留。
+- 学习新技能（D-179）：`train_learn_skill(profile_id, skill_id, skill_table)` 把 `SkillTable` 中尚未学会的技能加入 `UnitProfile.learned_skill_ids`，费用为 `LEARN_SKILL_COST`；新学技能进入技能库、不自动装备，已学会的技能不可重复学习。
+- 装备与卸下技能（D-179）：`train_equip_skill(profile_id, skill_id, slot)` 把已学会技能装备到指定技能栏位——目标栏为空时装备（技能原在其他栏位则移动到该栏并清空原栏），目标栏已有其他技能时两栏交换技能与强化等级，从未装备过的技能把目标栏强化等级归零；`train_unequip_skill(profile_id, slot)` 卸下该栏位技能并清零强化等级；失败不改变状态。
+- 强化技能：`train_upgrade_skill(profile_id, slot)` 提升该栏位的强化等级（上限 `MAX_SKILL_ENHANCEMENT_LEVEL`），费用随当前强化等级递增（`SKILL_UPGRADE_BASE_COST`、`SKILL_UPGRADE_COST_STEP`）；强化等级存于 `UnitProfile.skill_enhancement_levels`，比赛时只缩短对应技能的冷却时间（D-175，每级减免 `UnitProfile.SKILL_ENHANCEMENT_COOLDOWN_REDUCTION_PER_LEVEL`，见 [docs/match.md](match.md)）。
+- `scenes/run/` 尚不存在；本模块目前只有数据脚本，基地面板在 `scenes/meta/base.tscn`（见 [docs/meta.md](meta.md) 第 0 节）。
 
 ## 1. 职责
 
@@ -163,6 +169,8 @@
 
 ## 5. 训练
 
+> 本节属性训练的草案已被 D-174 取代：已实现的是基地中的锻炼升级、学习新技能与强化技能（见第 0 节与 D-174、D-175）；`train_unit(unit_id, stat)` 草案未实现。
+
 ### 5.1 前置条件
 
 - 有选中的球员。
@@ -193,7 +201,7 @@
 
 ## 7. 比赛结算
 
-> 首版已实现的是赛事晋级结算（D-139，见 3.3）：按比分记录玩家胜负、晋级、止步或夺冠，经验仍按 D-070 写回；本节金币、奖励公式与 Hub 返回仍是后续草案，首版未实现。
+> 已实现的是赛事晋级结算（D-139，见 3.3）与本场奖金发放（D-173）：按比分记录玩家胜负、晋级、止步或夺冠，首次结算时发放奖金并累加金币，经验仍按 D-070 写回；结算界面显示本场奖金与当前奖金，点击“前往基地”返回基地。本节其余奖励公式、战绩与场次统计仍是草案，未实现。
 
 ### 7.1 输入
 
@@ -249,19 +257,22 @@
 - 获取玩家本人门将。
 - 获取可首发外场球员列表。
 - 获取当前战术。
-- 获取战绩与场次。
-- 获取最近结果。
+- 获取战绩与场次（未实现）。
+- 获取最近结果（未实现）。
+
+已实现的部分：金币字段 `coins`、最近奖金 `last_prize_awarded`，以及 `get_level_up_cost()`、`get_skill_upgrade_cost()`、`get_level_up_block_reason()`、`get_learn_skill_block_reason()`、`get_skill_upgrade_block_reason()`（见第 0 节）。
 
 ### 9.2 命令
 
 - `start_new_run()`：清空并初始化。
 - `start_tournament(team_table, player_label)`：建立本届 16 队淘汰赛对阵。
 - `record_tournament_result(own_score, enemy_score, round_index)`：按当前轮次幂等记录玩家赛果并推进对阵。
-- `recruit_unit()`：校验并招募，返回成功/失败与原因。
-- `train_unit(unit_id, stat)`：校验并训练，返回成功/失败与原因。
-- `set_tactics(tactics)`：校验并保存。
-- `settle_match(match_result)`：幂等结算。
-- `end_run()`：结束本轮（规则待定）。
+- `train_level_up(profile_id)`、`train_learn_skill(profile_id, slot, skill_id, skill_table)`、`train_upgrade_skill(profile_id, slot)`：已实现的训练命令（D-174、D-175），校验失败返回 false 且不改变状态。
+- `recruit_unit()`：校验并招募，返回成功/失败与原因（未实现）。
+- `train_unit(unit_id, stat)`：按属性训练的草案命令（已被 D-174 取代，未实现）。
+- `set_tactics(tactics)`：校验并保存（未实现）。
+- `settle_match(match_result)`：幂等结算（未实现；首版奖金与晋级由 `record_tournament_result()` 结算）。
+- `end_run()`：结束本轮（规则待定，未实现）。
 
 ### 9.3 通知
 
@@ -292,4 +303,4 @@
 - 训练是否允许选择位置/转职。
 - 是否引入伤病、疲劳、合同、永久成长。
 - 首版是否需要磁盘存档。
-- 奖励公式与难度曲线的具体参数。
+- 难度曲线的具体参数（首版奖金公式已由 D-173 确定）。

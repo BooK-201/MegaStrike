@@ -48,7 +48,8 @@ func has_melee_skill(self_state: WorldView.UnitSnapshot) -> bool:
 
 
 ## 选择重锤挥击方向：每个旋转方向完整结算扇形内的球与敌人。
-## 候选方向先叠加一次瞄准误差，命中判定、球路判断与最终提交都用这一份方向。
+## 候选方向先叠加一次瞄准误差，命中判定与最终提交瞄准方向都用这一份方向；
+## 球的击飞方向按扇形顶点（施放者位置）到预测球位置的径向方向评估，角色与炮台仍按瞄准方向击退。
 func _choose_hammer_swing_option(
 	world: WorldView, self_state: WorldView.UnitSnapshot, swing: HammerSwingSkill
 ) -> Dictionary:
@@ -71,7 +72,8 @@ func _choose_hammer_swing_option(
 			var heading := ai._apply_aim_error(world, ball_direction, 1.0)
 			if _ball_in_fan(
 				world, self_state.position, predicted_ball, heading, reach, half_angle):
-				var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
+				var kick_direction := ball_direction if ball_offset.length() > 0.001 else heading
+				var route := ai._evaluate_ball_skill_route(world, predicted_ball, kick_direction)
 				var route_value := float(route["value"])
 				if not String(route["purpose"]).is_empty():
 					var enemy_value := 0.0
@@ -87,7 +89,7 @@ func _choose_hammer_swing_option(
 					var gross := route_value + enemy_value
 					if gross >= ball_floor and gross > best_value:
 						var contact := ActualBallContact.make(
-							true, 1.0, predicted_ball, heading, swing.ball_kick_speed,
+							true, 1.0, predicted_ball, kick_direction, swing.ball_kick_speed,
 							ActualBallContact.Kind.PRIMARY,
 							ActualBallContact.Source.AREA_SWEEP, true)
 						contact.purpose = String(route["purpose"])
@@ -125,11 +127,13 @@ func _choose_hammer_swing_option(
 		var ball_value := 0.0
 		if not world.ball_attack_protected and _ball_in_fan(
 			world, self_state.position, predicted_ball, heading, reach, half_angle):
-			var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
+			var kick_offset := predicted_ball - self_state.position
+			var kick_direction := kick_offset.normalized() if kick_offset.length() > 0.001 else heading
+			var route := ai._evaluate_ball_skill_route(world, predicted_ball, kick_direction)
 			ball_value = float(route["value"])
 			gross += ball_value
 			contact = ActualBallContact.make(
-				true, 1.0, predicted_ball, heading, swing.ball_kick_speed,
+				true, 1.0, predicted_ball, kick_direction, swing.ball_kick_speed,
 				ActualBallContact.Kind.INCIDENTAL,
 				ActualBallContact.Source.AREA_SWEEP, true)
 			contact.purpose = String(route["purpose"])

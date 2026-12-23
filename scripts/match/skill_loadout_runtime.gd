@@ -92,6 +92,14 @@ func clear_cooldowns() -> void:
 		_cooldown_left[index] = 0.0
 
 
+## 减少所有技能栏位的当前剩余冷却（下限为 0）；不储备尚未开始的冷却，不影响生效状态、热量或基础冷却。
+func reduce_cooldowns(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	for index in range(_cooldown_left.size()):
+		_cooldown_left[index] = maxf(_cooldown_left[index] - amount, 0.0)
+
+
 func get_heat(slot: int) -> float:
 	if slot < 0 or slot >= _heat.size():
 		return 0.0

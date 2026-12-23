@@ -2,11 +2,13 @@ class_name HammerSwingSkill
 extends Skill
 
 ## 重锤挥击：短暂前摇后，朝指定方向释放扇形重攻击。
-## 前摇期间显示扇形攻击范围；命中敌方角色与炮台时造成伤害并沿指定方向击退，命中球时沿指定方向击飞。
+## 前摇期间显示扇形攻击范围并按倍率缓慢移动；命中敌方角色与炮台时造成伤害并沿指定方向击退，命中球时沿施放者中心到球的方向击飞。
 
 @export_group("重锤挥击")
-## 前摇时长，单位：秒；期间角色站定且无法行动。
+## 前摇时长，单位：秒；期间角色无法行动，但可按 windup_move_speed_multiplier 缓慢移动。
 @export var windup_time: float = 0.3
+## 前摇期间的移动速度倍率；0 表示完全站定。
+@export var windup_move_speed_multiplier: float = 0.25
 ## 扇形半径，单位：像素。
 @export var reach: float = 82.0
 ## 扇形张角，单位：度；以瞄准方向为中线向两侧展开。
@@ -33,7 +35,7 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	if attack_direction.is_zero_approx():
 		return false
 
-	var token := unit.begin_skill_action(slot)
+	var token := unit.begin_skill_action(slot, windup_move_speed_multiplier)
 	if token == 0:
 		return false
 

@@ -5,6 +5,7 @@ extends Control
 ## 准备阶段按真实 Pitch 的重生点与当前相机投影绘制名字、可点击区与落点环；
 ## 我方前锋标记可拖动，也可接收队友拖动：拖到另一前锋位换位、拖到空白处下场、从名单拖入上场。
 ## 暂停只读模式不显示固定重生点名字与拖放标记，只按真实单位当前位置响应点击查看详情。
+## 当前选中查看详情的角色带一圈高亮环：准备阶段按重生点槽位绘制，暂停只读阶段按真实单位位置绘制。
 
 signal spawn_pressed(is_own: bool, slot: int)
 signal member_dropped(profile_id: StringName, from_slot: int, target_slot: int)
@@ -18,6 +19,7 @@ const OWN_SPAWN_COLOR := Color(0.35, 0.65, 1.0, 1.0)
 const ENEMY_SPAWN_COLOR := Color(1.0, 0.4, 0.4, 1.0)
 const EMPTY_SPAWN_COLOR := Color(0.6, 0.66, 0.74, 0.8)
 const DROP_TARGET_RING_COLOR := Color(0.55, 1.0, 0.62, 1.0)
+const SELECTION_RING_COLOR := Color(1.0, 0.86, 0.35, 1.0)
 const LABEL_COLOR := Color(0.94, 0.97, 1.0, 1.0)
 const LABEL_BG_COLOR := Color(0.04, 0.05, 0.07, 0.85)
 
@@ -37,6 +39,9 @@ var _enemy_names: Array[String] = ["", "", ""]
 var _own_ids: Array[StringName] = [&"", &"", &""]
 ## 当前拖动悬停的我方前锋位置；-1 表示没有有效落点。
 var _drop_target_slot := -1
+## 当前在地图上高亮的选中角色；slot < 0 表示无高亮。
+var _selected_is_own := false
+var _selected_slot := -1
 ## 最近一次按真实球场与相机投影得到的可点击重生点：position、radius、is_own、slot。
 var _spawn_markers: Array[Dictionary] = []
 ## 最近一次同步给 Pitch 的中央区域，避免布局/处理循环重复设置相机。
@@ -66,6 +71,8 @@ func bind_pitch(pitch: Pitch) -> void:
 	_pitch = pitch
 	_has_synced_view_area = false
 	_last_synced_view_area = Rect2()
+	_selected_is_own = false
+	_selected_slot = -1
 	_refresh_spawn_markers()
 	_sync_pitch_view_area()
 	queue_redraw()
@@ -113,6 +120,18 @@ func set_roster_names(
 	_own_names = _names_of_size(own_names)
 	_enemy_names = _names_of_size(enemy_names)
 	_own_ids = _ids_of_size(own_ids)
+	queue_redraw()
+
+
+## 更新地图上要高亮的选中角色；slot 越界或小于 0 时清除高亮。
+func set_preview_selection(is_own: bool, slot: int) -> void:
+	if slot < 0 or slot >= SPAWN_SLOT_COUNT:
+		is_own = false
+		slot = -1
+	if _selected_is_own == is_own and _selected_slot == slot:
+		return
+	_selected_is_own = is_own
+	_selected_slot = slot
 	queue_redraw()
 
 
@@ -367,30 +386,54 @@ func _ids_of_size(source: Array[StringName]) -> Array[StringName]:
 
 
 func _draw() -> void:
-	if _mode != Mode.PREPARE:
+	if _mode == Mode.PREPARE:
+		_refresh_spawn_markers()
+		for marker in _spawn_markers:
+			var is_own := bool(marker.get("is_own", false))
+			var slot := int(marker.get("slot", -1))
+			if slot < 0 or slot >= SPAWN_SLOT_COUNT:
+				continue
+			var screen_position: Vector2 = marker.get("position", Vector2.ZERO)
+			var radius: float = marker.get("radius", 6.0)
+			var name_text: String = _own_names[slot] if is_own else _enemy_names[slot]
+			var has_player := not name_text.is_empty()
+			var marker_color := OWN_SPAWN_COLOR if is_own else ENEMY_SPAWN_COLOR
+			if has_player:
+				# 只画彩色描边，避免遮住真实球场上的单位；颜色仍按敌我区分。
+				draw_arc(screen_position, radius, 0.0, TAU, 24, Color(0, 0, 0, 0.7), 3.0)
+				draw_arc(screen_position, radius, 0.0, TAU, 24, marker_color, 1.5)
+			else:
+				draw_arc(screen_position, radius, 0.0, TAU, 24, EMPTY_SPAWN_COLOR, 2.0)
+
+			if is_own and slot == _drop_target_slot:
+				draw_arc(screen_position, radius + 4.0, 0.0, TAU, 28, DROP_TARGET_RING_COLOR, 3.0)
+			if _is_selected_marker(marker):
+				_draw_selection_ring(screen_position, radius)
+
+			_draw_spawn_name(screen_position, radius, name_text if has_player else "空")
 		return
-	_refresh_spawn_markers()
-	for marker in _spawn_markers:
-		var is_own := bool(marker.get("is_own", false))
-		var slot := int(marker.get("slot", -1))
-		if slot < 0 or slot >= SPAWN_SLOT_COUNT:
-			continue
-		var screen_position: Vector2 = marker.get("position", Vector2.ZERO)
-		var radius: float = marker.get("radius", 6.0)
-		var name_text: String = _own_names[slot] if is_own else _enemy_names[slot]
-		var has_player := not name_text.is_empty()
-		var marker_color := OWN_SPAWN_COLOR if is_own else ENEMY_SPAWN_COLOR
-		if has_player:
-			# 只画彩色描边，避免遮住真实球场上的单位；颜色仍按敌我区分。
-			draw_arc(screen_position, radius, 0.0, TAU, 24, Color(0, 0, 0, 0.7), 3.0)
-			draw_arc(screen_position, radius, 0.0, TAU, 24, marker_color, 1.5)
-		else:
-			draw_arc(screen_position, radius, 0.0, TAU, 24, EMPTY_SPAWN_COLOR, 2.0)
+	if _mode == Mode.PAUSE_READONLY and _selected_slot >= 0:
+		for marker in _live_unit_markers():
+			if _is_selected_marker(marker):
+				_draw_selection_ring(
+					marker.get("position", Vector2.ZERO),
+					float(marker.get("radius", 6.0))
+				)
 
-		if is_own and slot == _drop_target_slot:
-			draw_arc(screen_position, radius + 4.0, 0.0, TAU, 28, DROP_TARGET_RING_COLOR, 3.0)
 
-		_draw_spawn_name(screen_position, radius, name_text if has_player else "空")
+func _is_selected_marker(marker: Dictionary) -> bool:
+	if _selected_slot < 0:
+		return false
+	return (
+		bool(marker.get("is_own", false)) == _selected_is_own
+		and int(marker.get("slot", -1)) == _selected_slot
+	)
+
+
+## 选中角色的高亮环：深色底环加金色描边，画在名字之前以免遮住文字。
+func _draw_selection_ring(center: Vector2, radius: float) -> void:
+	draw_arc(center, radius + 7.0, 0.0, TAU, 32, Color(0, 0, 0, 0.75), 5.0)
+	draw_arc(center, radius + 7.0, 0.0, TAU, 32, SELECTION_RING_COLOR, 2.5)
 
 
 ## 重生点上方的名字：深色底 + 浅色字，避免与地形混在一起。

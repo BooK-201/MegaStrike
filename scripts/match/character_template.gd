@@ -24,11 +24,24 @@ const SKILL_SLOT_COUNT: int = 2
 ## 角色描述：展示给玩家的角色说明文本；允许为空，空字符串表示暂无描述。
 @export_multiline var description: String = ""
 
-@export_group("特质效果")
-## 特质减免冷却所针对的技能词条；与 tag 一起描述“某特质对某词条生效”，不绑定具体技能或角色 id。
+@export_group("特质配置")
+## 角色特质配置：效果类型枚举 + 该效果所需参数；留空或类型为“无”表示没有特质效果。
+## 生成 UnitProfile 时复制为独立快照，运行时不会回写本资源。
+@export var trait_config: TraitConfig = null
+
+@export_group("特质效果（旧版迁移入口）")
+## 旧版冷却减免所针对的技能词条；仅在未配置 trait_config 时作为迁移入口转为格斗家配置。
 @export var trait_cooldown_tag: StringName = &""
-## 对带有 trait_cooldown_tag 词条的已装备技能，冷却缩减的比例（0..0.95）；0 表示没有此效果。
+## 旧版冷却缩减比例（0..0.95）；仅在未配置 trait_config 时作为迁移入口生效。
 @export_range(0.0, 0.95, 0.01) var trait_cooldown_reduction: float = 0.0
+
+## 返回当前生效的特质配置副本：优先 trait_config，未配置时把旧版冷却字段迁移为格斗家配置。
+func get_resolved_trait_config() -> TraitConfig:
+	if trait_config != null and trait_config.effect_type != TraitConfig.EffectType.NONE:
+		return trait_config.copy()
+	if trait_cooldown_tag != &"" and trait_cooldown_reduction > 0.0:
+		return TraitConfig.from_legacy_cooldown(trait_cooldown_tag, trait_cooldown_reduction)
+	return null
 
 ## AI 性格：四轴取值 0..1，仅影响 AI 决策偏好与稳定性，不改变角色数值、判定或玩家操作。
 ## 好斗：越倾向打伤害、打失衡、争抢与压制；表现欲：越倾向射门、范围爆发与使用技能；

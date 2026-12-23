@@ -1,6 +1,6 @@
 extends Control
 
-## 比赛结算界面：显示比分、双方球员数据、本场 MVP 与每名队员获得的经验及升级结果。
+## 比赛结算界面：显示比分、双方球员数据、本场 MVP 与每名队员获得的经验及当前进度。
 ## 数据由 flow 在收到 match_finished 后从 Pitch 读取并传入。
 
 signal advanced
@@ -31,7 +31,7 @@ func show_summary(
 ) -> void:
 	tournament_label.text = tournament_text
 	tournament_label.visible = not tournament_text.is_empty()
-	button.text = "查看对阵"
+	button.text = "前往基地"
 	_show_player_stats(player_stats, own_score, enemy_score)
 	_show_experience_summary(entries)
 
@@ -97,7 +97,7 @@ func _show_player_stats(player_stats: Array[Dictionary], own_score: int, enemy_s
 	stats_label.text = "\n".join(lines)
 
 
-## 展示本场经验与升级；条目缺失时保留可读的占位说明。
+## 展示本场经验与当前进度；经验只累加不自动升级，条目缺失时保留可读的占位说明。
 func _show_experience_summary(entries: Array[Dictionary]) -> void:
 	if entries.is_empty():
 		summary_label.text = "本场没有可显示的经验结算。"
@@ -105,31 +105,24 @@ func _show_experience_summary(entries: Array[Dictionary]) -> void:
 
 	var lines := PackedStringArray()
 	var total_experience := 0
-	var upgraded_members := 0
 	for entry in entries:
 		var display_name := String(entry.get("display_name", ""))
 		if display_name.is_empty():
 			display_name = "球员"
 		var identity := "玩家" if bool(entry.get("is_user", false)) else "队友"
-		var gained := int(entry.get("experience_gained", 0))
-		var level_before := int(entry.get("level_before", 1))
-		var level_after := int(entry.get("level_after", level_before))
+		var gained := int(entry.get("experience_gained", 0)) + int(entry.get("end_experience", 0))
+		var level_after := int(entry.get("level_after", 1))
 		var experience_after := int(entry.get("experience_after", 0))
 		var experience_to_next := int(entry.get("experience_to_next_level", 0))
 		total_experience += gained
 
-		var line := "%s（%s）：+%d 经验" % [display_name, identity, gained]
-		if level_after > level_before:
-			upgraded_members += 1
-			line += "    Lv.%d → Lv.%d（升级）" % [level_before, level_after]
-		else:
-			line += "    Lv.%d" % level_after
+		var line := "%s（%s）：+%d 经验    Lv.%d" % [display_name, identity, gained, level_after]
 		if experience_to_next > 0:
 			line += "    当前经验 %d/%d" % [experience_after, experience_to_next]
 		lines.append(line)
 
 	lines.append("")
-	lines.append("本场共获得 %d 经验，%d 名队员升级。" % [total_experience, upgraded_members])
+	lines.append("本场共获得 %d 经验。" % total_experience)
 	summary_label.text = "\n".join(lines)
 
 

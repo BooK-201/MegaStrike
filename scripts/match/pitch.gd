@@ -1943,11 +1943,14 @@ func _apply_profile(unit: Unit, profile: UnitProfile) -> void:
 	unit.display_name = profile.display_name
 	unit.move_speed = profile.move_speed
 	unit.attack_power = profile.attack_power
+	unit.max_health = profile.max_health
 	unit.body_scale = profile.body_scale
 	unit.strike_cooldown = profile.strike_cooldown
-	unit.skill_cooldown_tag = profile.trait_cooldown_tag
-	unit.skill_cooldown_reduction = profile.trait_cooldown_reduction
+	unit.configure_trait(profile.trait_config)
 	unit.configure_skill_slots(profile.skill_ids, SKILL_TABLE)
+	unit.configure_skill_enhancements(
+		profile.skill_enhancement_levels, UnitProfile.SKILL_ENHANCEMENT_COOLDOWN_REDUCTION_PER_LEVEL
+	)
 	unit.set_level_progress(profile.level, profile.experience, profile.get_experience_to_next_level())
 
 
@@ -1992,15 +1995,16 @@ func _on_unit_struck(striker: Unit, hit_ball: bool) -> void:
 		return
 	_ball_event_id += 1
 	_ball_last_kicker = striker
-	# 只有普通击打命中球才给 +1 经验；技能命中球不获得经验（D-071）。
-	_award_unit_experience(striker, 1)
+	# 只有普通击打命中球才给 +5 经验；技能命中球不获得经验（D-071、D-179）。
+	_award_unit_experience(striker, 5)
 
 
-## 任何攻击（击打或技能）命中球时调用：只记录最后攻击者，供球门命中时结算 +10（D-070、D-071）。
+## 任何攻击（击打或技能）命中球时调用：只记录最后攻击者，供球门命中时结算 +50 经验（D-070、D-071、D-179）。
 func _on_ball_attacked(attacker: Node) -> void:
 	var unit := attacker as Unit
 	if unit == null:
 		return
+	unit.notify_ball_attacked()
 	_ball_last_attacker = unit
 	if _match_stats.has(unit):
 		var stats: Dictionary = _match_stats[unit]
@@ -2058,7 +2062,8 @@ func _gain_profile_experience(profile: UnitProfile, amount: int) -> void:
 		unit.set_level_progress(profile.level, profile.experience, profile.get_experience_to_next_level())
 
 
-## 本场结算摘要：按 Run 队伍顺序返回每名队员的经验获取、升级前后等级与当前经验进度。
+## 本场结算摘要：按 Run 队伍顺序返回每名队员的本场过程经验、等级与当前经验进度。
+## 经验只累加不自动升级，因此 level_before 与 level_after 相同、levels_gained 为 0（D-179）。
 ## 由 flow 在收到 match_finished 后、释放球场前读取；未传入 Run 时返回空数组。
 func get_match_experience_summary() -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
@@ -2173,9 +2178,9 @@ func _on_goal_depleted(goal: Goal) -> void:
 
 	_update_scoreboard()
 
-	# 我方（左方）攻破右侧球门时，全队获得 +20 经验（D-070）。
+	# 我方（左方）攻破右侧球门时，全队获得 +100 经验（D-070、D-179）。
 	if goal == right_goal:
-		_award_team_experience(20)
+		_award_team_experience(100)
 
 	if _left_score >= score_to_win or _right_score >= score_to_win:
 		_finish_match()
@@ -2183,7 +2188,7 @@ func _on_goal_depleted(goal: Goal) -> void:
 		_start_goal_reaction(goal)
 
 
-## 球门命中时同步结算：球撞门给最后攻击球的我方单位 +10 经验（D-070），
+## 球门命中时同步结算：球撞门给最后攻击球的我方单位 +50 经验（D-070、D-179），
 ## 并给攻击对方球门的球员记录 1 点破门数据（D-114）。
 func _on_goal_hit_scoring(by_ball: bool, attacker: Unit, goal: Goal) -> void:
 	if _is_finished or _is_paused:
@@ -2191,7 +2196,7 @@ func _on_goal_hit_scoring(by_ball: bool, attacker: Unit, goal: Goal) -> void:
 	var credited := attacker
 	if by_ball:
 		credited = _ball_last_attacker
-		_award_unit_experience(_ball_last_attacker, 10)
+		_award_unit_experience(_ball_last_attacker, 50)
 	if credited == null or not is_instance_valid(credited) or not _match_stats.has(credited):
 		return
 	var goal_team := Unit.TEAM_OWN

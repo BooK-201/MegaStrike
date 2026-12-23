@@ -1,0 +1,103 @@
+class_name CloudHandSkill
+extends Skill
+
+## 云手：朝瞄准方向在身前矩形范围内瞬间推出一掌，只结算一次。
+## 敌方角色按轻攻击扣血，目标仍有生命值时不被击退；球沿施放方向击飞。
+## 不包含持续掌风、多段命中、护体或额外状态。
+
+@export_group("云手")
+## 矩形从角色中心向前延伸的长度，单位：像素。
+@export var reach: float = 64.0
+## 矩形垂直于攻击方向的宽度，单位：像素。
+@export var width: float = 44.0
+## 每个目标受到的伤害。
+@export var damage: float = 18.0
+## 轻攻击在目标生命值归零或这一下打到零时使用的击退速度，单位：像素/秒。
+@export var knockback_speed: float = 220.0
+## 致命轻攻击的击退持续时间，单位：秒。
+@export var knockback_duration: float = 0.25
+## 命中球时赋予球的击飞速度，方向沿施放方向，单位：像素/秒。
+@export var ball_kick_speed: float = 280.0
+## 命中后范围覆盖层继续显示的时长，单位：秒。
+@export var hit_visual_duration: float = 0.1
+
+
+## 瞬间结算一次矩形轻攻击，并显示短暂的通用矩形范围。
+func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
+	var unit := caster as Unit
+	if unit == null:
+		return false
+
+	var attack_direction := direction.normalized() if not direction.is_zero_approx() else unit.facing.normalized()
+	if attack_direction.is_zero_approx():
+		return false
+
+	var token := unit.begin_skill_action(slot)
+	if token == 0:
+		return false
+
+	unit.start_skill_cooldown(slot, cooldown)
+	_spawn_range_visual(unit, slot, attack_direction)
+	unit.end_skill_action(token)
+	_apply_hit(unit, attack_direction)
+	return true
+
+
+## 生成与命中矩形一致的通用覆盖层；云手没有前摇，生成后直接进入命中高亮。
+func _spawn_range_visual(unit: Unit, slot: int, attack_direction: Vector2) -> void:
+	var visual := SkillTelegraphVisual.new()
+	visual.owner_unit = unit
+	visual.source_slot = slot
+	visual.shape = SkillTelegraphVisual.Shape.RECT
+	visual.rect_length = maxf(reach, 0.0)
+	visual.rect_width = maxf(width, 0.0)
+	visual.windup_time = 0.0
+	visual.impact_duration = maxf(hit_visual_duration, 0.0)
+	unit.add_child(visual)
+	visual.position = Vector2.ZERO
+	visual.rotation = attack_direction.angle()
+	visual.begin_impact()
+
+
+## 对矩形内的敌方角色与炮台各结算一次轻攻击；球最多被击飞一次。
+func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
+	var attack_reach := maxf(reach, 0.0)
+	var half_width := maxf(width, 0.0) * 0.5
+
+	for node in unit.get_tree().get_nodes_in_group(Unit.GROUP_NAME):
+		var target := node as Unit
+		if target == null or target == unit or target.team == unit.team or target.is_invulnerable():
+			continue
+		var offset := target.global_position - unit.global_position
+		if not _point_in_rect(offset, attack_direction, target.get_body_radius(), attack_reach, half_width):
+			continue
+		target.take_light_hit(damage, attack_direction, knockback_speed, knockback_duration, unit)
+
+	for node in unit.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
+		var turret := node as SkillTurret
+		if turret == null or turret.team == unit.team or not turret.is_alive():
+			continue
+		var offset := turret.global_position - unit.global_position
+		if not _point_in_rect(offset, attack_direction, turret.get_body_radius(), attack_reach, half_width):
+			continue
+		turret.take_damage(damage)
+
+	var ball := SkillArea._find_ball_in_region(
+		unit, unit.global_position, sqrt(attack_reach * attack_reach + half_width * half_width) + 32.0)
+	if ball == null:
+		return
+	var ball_offset := ball.global_position - unit.global_position
+	if not _point_in_rect(ball_offset, attack_direction, ball.get_radius(), attack_reach, half_width):
+		return
+	ball.redirect(maxf(ball_kick_speed, 0.0), attack_direction, unit)
+
+
+## 目标圆是否进入从施放者中心向前延伸的矩形；与重拳使用相同的体型边缘容差。
+func _point_in_rect(
+	offset: Vector2, attack_direction: Vector2, target_radius: float,
+	attack_reach: float, half_width: float
+) -> bool:
+	var forward_distance := offset.dot(attack_direction)
+	if forward_distance + target_radius < 0.0 or forward_distance - target_radius > attack_reach:
+		return false
+	return absf(offset.dot(attack_direction.orthogonal())) - target_radius <= half_width

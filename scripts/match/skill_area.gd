@@ -59,7 +59,7 @@ static func apply_blast(
 
 
 ## 对以施放者为顶点、朝 direction、半径为 reach、张角为 arc_radians 的扇形区域结算重攻击。
-## 角色、炮台与球都沿指定的 attack_direction 被击退或击飞，而不是沿离开扇形顶点的方向。
+## 角色与炮台沿指定的 direction 被击退；命中球时沿扇形顶点（施放者中心）到球的方向击飞。
 static func apply_fan(
 	caster: Unit,
 	direction: Vector2,
@@ -105,7 +105,8 @@ static func apply_fan(
 	if ball != null:
 		var ball_offset := ball.global_position - caster.global_position
 		if _point_in_fan(ball_offset, ball.get_radius(), fan_reach, fan_direction, half_angle):
-			ball.redirect(maxf(ball_speed, 0.0), fan_direction, caster)
+			var kick_direction := ball_offset.normalized() if not ball_offset.is_zero_approx() else fan_direction
+			ball.redirect(maxf(ball_speed, 0.0), kick_direction, caster)
 			hits += 1
 	return hits
 

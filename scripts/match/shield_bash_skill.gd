@@ -38,7 +38,7 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	barrier.owner_unit = unit
 	barrier.source_slot = slot
 	barrier.barrier_size = Vector2(maxf(barrier_thickness, 1.0), maxf(barrier_length, 1.0))
-	barrier.duration = maxf(dash_duration, 0.0) + 0.1
+	barrier.duration = unit.query_barrier_duration(maxf(dash_duration, 0.0) + 0.1, self)
 	barrier.follow_unit = unit
 	barrier.follow_offset = bash_direction * maxf(barrier_spawn_distance, 0.0)
 	barrier.dismiss_when_not_dashing = true
@@ -57,3 +57,8 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 ## 突进距离；供预览与 AI 判断。
 func get_dash_distance() -> float:
 	return maxf(dash_speed, 0.0) * maxf(dash_duration, 0.0)
+
+
+## 产物为屏障，供特质按产物类别识别。
+func produces_barrier() -> bool:
+	return true

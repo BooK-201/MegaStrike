@@ -152,6 +152,8 @@ func _draw() -> void:
 		_draw_missile(skill as MissileSkill, fill, outline)
 	elif skill is HeavyPunchSkill:
 		_draw_heavy_punch(skill as HeavyPunchSkill, fill, outline)
+	elif skill is CloudHandSkill:
+		_draw_cloud_hand(skill as CloudHandSkill, fill, outline)
 	elif skill is SpeedBoostSkill:
 		_draw_speed_boost(fill, outline)
 	elif skill is JumpSkill:
@@ -176,6 +178,8 @@ func _draw() -> void:
 		_draw_tofu_fortress(skill as TofuFortressSkill, fill, outline)
 	elif skill is HammerSwingSkill:
 		_draw_hammer_swing(skill as HammerSwingSkill, fill, outline)
+	elif skill is SweepLegSkill:
+		_draw_sweep_leg(skill as SweepLegSkill, fill, outline)
 	elif skill is OverdriveSkill:
 		_draw_overdrive(fill, outline)
 	elif skill is DeployTurretSkill:
@@ -244,6 +248,25 @@ func _draw_heavy_punch(punch: HeavyPunchSkill, fill: Color, outline: Color) -> v
 	draw_rect(rect, fill)
 	draw_rect(rect, outline, false, LINE_WIDTH, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 云手预览：与命中判定一致的矩形，起点在玩家中心。
+func _draw_cloud_hand(cloud: CloudHandSkill, fill: Color, outline: Color) -> void:
+	var width := maxf(cloud.width, 0.0)
+	var rect := Rect2(0.0, -width * 0.5, maxf(cloud.reach, 0.0), width)
+	draw_set_transform(Vector2.ZERO, direction.angle(), Vector2.ONE)
+	draw_rect(rect, fill)
+	draw_rect(rect, outline, false, LINE_WIDTH, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 扫堂腿预览：以自身为中心的近身圆形范围。
+func _draw_sweep_leg(sweep: SweepLegSkill, fill: Color, outline: Color) -> void:
+	var radius := maxf(sweep.reach, 0.0)
+	if radius <= 0.0:
+		return
+	draw_circle(Vector2.ZERO, radius, fill)
+	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, outline, LINE_WIDTH, true)
 
 
 ## 加速预览：玩家身边的半透明自身范围圈。

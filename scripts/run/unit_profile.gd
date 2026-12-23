@@ -25,9 +25,8 @@ var ai_composure: float = 0.5
 ## 动态球权认领的主动性倍率快照。
 var ai_chase_priority: float = 1.0
 
-## 特质冷却减免的快照：带指定词条的技能按比例缩减冷启动冷却。
-var trait_cooldown_tag: StringName = &""
-var trait_cooldown_reduction: float = 0.0
+## 特质配置的独立值快照副本；null 表示没有特质效果。
+var trait_config: TraitConfig = null
 
 ## 移动速度，单位：像素/秒。
 var move_speed: float = 0.0
@@ -35,14 +34,26 @@ var move_speed: float = 0.0
 ## 攻击力：决定击球初速。
 var attack_power: float = 0.0
 
+## 稳定：即最大生命值，决定单位血量上限；锻炼升级可提升。
+var max_health: float = Unit.BASE_MAX_HEALTH
+
 ## 体型倍率：缩放角色外观与碰撞体；攻击范围由体型决定。
 var body_scale: float = 1.0
 
 ## 击打冷却，单位：秒；所有角色统一为 0.7 秒（D-072）。
 var strike_cooldown: float = 0.7
 
+## 已学会的技能 id 技能库；初始包含模板技能，可拖拽装备到两个技能栏位。
+var learned_skill_ids: Array[StringName] = []
+
 ## 两个技能栏位引用的技能 id 快照；空字符串表示空栏位。
 var skill_ids: Array[StringName] = [&"", &""]
+
+## 每个技能栏位的强化等级；0 表示未强化，与 skill_ids 一一对应；只由基地锻炼提升（D-175）。
+var skill_enhancement_levels: Array[int] = [0, 0]
+
+## 技能强化每级缩减的冷却比例；与特质冷却减免分开计算（D-175）。
+const SKILL_ENHANCEMENT_COOLDOWN_REDUCTION_PER_LEVEL: float = 0.08
 
 ## 是否玩家本人；玩家本人在一轮 Run 内只有一个。
 var is_user: bool = false
@@ -59,7 +70,7 @@ const EXPERIENCE_STEP_PER_LEVEL: int = 50
 ## 当前等级；升级后保留多余经验，等级只增不减。
 var level: int = INITIAL_LEVEL
 
-## 当前等级内已累积的经验；达到升级所需经验后扣除并提升等级。
+## 当前累计经验；达到升级阈值后保留溢出、不自动升级，升级时手动扣除阈值。
 var experience: int = 0
 
 
@@ -77,13 +88,19 @@ static func from_template(template: CharacterTemplate, user_owned: bool) -> Unit
 	profile.ai_teamwork = template.ai_teamwork
 	profile.ai_composure = template.ai_composure
 	profile.ai_chase_priority = template.ai_chase_priority
-	profile.trait_cooldown_tag = template.trait_cooldown_tag
-	profile.trait_cooldown_reduction = template.trait_cooldown_reduction
+	profile.trait_config = template.get_resolved_trait_config()
 	profile.move_speed = template.move_speed
 	profile.attack_power = template.attack_power
 	profile.body_scale = template.body_scale
 	profile.strike_cooldown = template.strike_cooldown
 	profile.skill_ids = template.skill_ids.duplicate()
+	profile.learned_skill_ids.clear()
+	for skill_id in template.skill_ids:
+		if skill_id != &"" and not profile.learned_skill_ids.has(skill_id):
+			profile.learned_skill_ids.append(skill_id)
+	profile.skill_enhancement_levels.clear()
+	for _slot in range(profile.skill_ids.size()):
+		profile.skill_enhancement_levels.append(0)
 	profile.is_user = user_owned
 	return profile
 
@@ -93,16 +110,9 @@ func get_experience_to_next_level() -> int:
 	return BASE_EXPERIENCE_TO_LEVEL + EXPERIENCE_STEP_PER_LEVEL * maxi(level - 1, 0)
 
 
-## 增加经验并处理连续升级；返回本次提升的等级数。
-## 负数或零不生效；升级后保留超过阈值的经验，不修改球员数值。
-func gain_experience(amount: int) -> int:
+## 增加经验；只累加、不自动升级，超过当前等级阈值的溢出经验全部保留。
+## 负数或零不生效。
+func gain_experience(amount: int) -> void:
 	if amount <= 0:
-		return 0
-
+		return
 	experience += amount
-	var levels_gained := 0
-	while experience >= get_experience_to_next_level():
-		experience -= get_experience_to_next_level()
-		level += 1
-		levels_gained += 1
-	return levels_gained

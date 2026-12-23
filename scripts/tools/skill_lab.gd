@@ -58,7 +58,6 @@ const CHARACTER_NUMBER_FIELDS := [
 	{"property": "ai_teamwork", "label": "团队意识", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
 	{"property": "ai_composure", "label": "冷静", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
 	{"property": "ai_chase_priority", "label": "追球主动性", "group": "AI 性格", "min": 0.05, "max": 1.0, "step": 0.01},
-	{"property": "trait_cooldown_reduction", "label": "特质冷却缩减", "group": "特质效果", "min": 0.0, "max": 0.95, "step": 0.01},
 	{"property": "move_speed", "label": "移动速度", "group": "基础属性", "min": 0.0, "max": 1000.0, "step": 0.01},
 	{"property": "attack_power", "label": "攻击力", "group": "基础属性", "min": 0.0, "max": 1000.0, "step": 0.01},
 	{"property": "body_scale", "label": "体型倍率", "group": "基础属性", "min": 0.05, "max": 5.0, "step": 0.01},
@@ -188,7 +187,8 @@ var _character_summary_label: Label
 var _character_name_input: LineEdit
 var _character_id_input: LineEdit
 var _character_tag_input: LineEdit
-var _character_trait_cd_tag_input: LineEdit
+## 角色特质效果类型下拉框；角色页只允许切换效果类型，不提供特质参数编辑。
+var _character_trait_effect_option: OptionButton
 var _character_description_input: TextEdit
 var _character_fields_box: VBoxContainer
 var _character_spins := {}
@@ -629,9 +629,13 @@ func _build_character_ui(parent: VBoxContainer) -> void:
 	_character_fields_box.add_child(_make_labeled_row("名称", _character_name_input))
 	_character_tag_input = _make_character_line_edit("输入特质分类", _on_character_tag_changed)
 	_character_fields_box.add_child(_make_labeled_row("特质", _character_tag_input))
-	_character_trait_cd_tag_input = _make_character_line_edit(
-		"输入享受特质冷却缩减的技能词条", _on_character_trait_cd_tag_changed)
-	_character_fields_box.add_child(_make_labeled_row("减免词条", _character_trait_cd_tag_input))
+	_character_trait_effect_option = OptionButton.new()
+	_character_trait_effect_option.add_theme_font_size_override("font_size", 10)
+	for type in TraitConfig.get_all_effect_types():
+		_character_trait_effect_option.add_item(TraitConfig.get_effect_type_name(type))
+	_fit_option_width(_character_trait_effect_option)
+	_character_trait_effect_option.item_selected.connect(_on_character_trait_effect_selected)
+	_character_fields_box.add_child(_make_labeled_row("特质效果", _character_trait_effect_option))
 
 	var description_label := Label.new()
 	description_label.text = "描述"
@@ -2069,7 +2073,6 @@ func _refresh_character_fields() -> void:
 		_character_id_input.text = String(character.id)
 		_character_name_input.text = character.name
 		_character_tag_input.text = String(character.tag)
-		_character_trait_cd_tag_input.text = String(character.trait_cooldown_tag)
 		_character_description_input.text = character.description
 		for info in CHARACTER_NUMBER_FIELDS:
 			var prop_name := String(info["property"])
@@ -2080,9 +2083,22 @@ func _refresh_character_fields() -> void:
 		_character_id_input.text = ""
 		_character_name_input.text = ""
 		_character_tag_input.text = ""
-		_character_trait_cd_tag_input.text = ""
 		_character_description_input.text = ""
+	_refresh_character_trait_fields(character)
 	_syncing_ui = false
+
+
+## 刷新角色页的特质效果下拉；旧版冷却字段通过迁移入口解析为对应的特效配置显示。
+func _refresh_character_trait_fields(character: CharacterTemplate) -> void:
+	if _character_trait_effect_option == null:
+		return
+	var config: TraitConfig = character.get_resolved_trait_config() if character != null else null
+	var effect_type := TraitConfig.EffectType.NONE
+	if config != null:
+		effect_type = config.effect_type
+	var index := TraitConfig.get_all_effect_types().find(effect_type)
+	if index >= 0:
+		_character_trait_effect_option.select(index)
 
 
 ## 角色名改变时同步施放者显示名与施放者下拉文字。
@@ -2107,8 +2123,7 @@ func _apply_character_design_to_caster() -> void:
 	caster.attack_power = character.attack_power
 	caster.body_scale = character.body_scale
 	caster.strike_cooldown = character.strike_cooldown
-	caster.skill_cooldown_tag = character.trait_cooldown_tag
-	caster.skill_cooldown_reduction = character.trait_cooldown_reduction
+	caster.configure_trait(character.get_resolved_trait_config())
 	caster.refresh_body_scale()
 
 
@@ -2211,18 +2226,42 @@ func _on_character_tag_changed(new_text: String) -> void:
 	_refresh_tuning_status()
 
 
-func _on_character_trait_cd_tag_changed(new_text: String) -> void:
+## 取得角色页要写入的特质配置；首次写入时把旧版冷却字段落成配置并清空旧字段，确保只走一套入口。
+func _ensure_character_trait_config(character: CharacterTemplate) -> TraitConfig:
+	var has_legacy := character.trait_cooldown_tag != &"" or character.trait_cooldown_reduction > 0.0
+	if character.trait_config == null or (
+		character.trait_config.effect_type == TraitConfig.EffectType.NONE and has_legacy):
+		var resolved := character.get_resolved_trait_config()
+		character.trait_config = resolved if resolved != null else TraitConfig.new()
+	if has_legacy:
+		character.trait_cooldown_tag = &""
+		character.trait_cooldown_reduction = 0.0
+	return character.trait_config
+
+
+func _on_character_trait_effect_selected(index: int) -> void:
 	if _syncing_ui:
 		return
 	var character := _find_character(_caster_id)
 	if character == null:
 		return
-	character.trait_cooldown_tag = StringName(new_text.strip_edges())
+	var types := TraitConfig.get_all_effect_types()
+	if index < 0 or index >= types.size():
+		return
+	var effect_type: TraitConfig.EffectType = types[index]
+	var config := _ensure_character_trait_config(character)
+	if config.effect_type != effect_type:
+		# 每个角色只保留一种特质效果：切换类型时换成该类型的默认配置，不残留旧类型参数。
+		var fresh := TraitConfig.new()
+		fresh.effect_type = effect_type
+		character.trait_config = fresh
 	_character_dirty = true
 	_apply_character_design_to_caster()
-	var cd_tag := String(character.trait_cooldown_tag)
-	_tune_notice = "已应用：%s 的冷却减免词条 = %s" % [
-		_character_option_name(character), cd_tag if not cd_tag.is_empty() else "（空）"]
+	_syncing_ui = true
+	_refresh_character_trait_fields(character)
+	_syncing_ui = false
+	_tune_notice = "已应用：%s 的特质效果 = %s" % [
+		_character_option_name(character), TraitConfig.get_effect_type_name(effect_type)]
 	_refresh_tuning_status()
 
 
@@ -2257,8 +2296,6 @@ func _on_character_number_changed(value: float, prop_name: String) -> void:
 		_tune_notice += "（AI 行为在观察场/正式比赛生效）"
 	elif prop_name == "strike_cooldown":
 		_tune_notice += "（下一次击打生效）"
-	elif prop_name == "trait_cooldown_reduction":
-		_tune_notice += "（之后开始的技能冷却生效）"
 	_refresh_tuning_status()
 
 
@@ -2516,6 +2553,7 @@ func _on_ball_attacked(attacker: Node) -> void:
 	var unit := attacker as Unit
 	if unit == null:
 		return
+	unit.notify_ball_attacked()
 	_append_event("击球：%s → 球（球速 %.0f）" % [unit.display_name, _pitch.ball.velocity.length()])
 
 

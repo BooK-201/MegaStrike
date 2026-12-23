@@ -46,13 +46,13 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_constants/margin_left = 28
-theme_override_constants/margin_top = 22
+theme_override_constants/margin_top = 10
 theme_override_constants/margin_right = 28
-theme_override_constants/margin_bottom = 22
+theme_override_constants/margin_bottom = 10
 
 [node name="Root" type="VBoxContainer" parent="Margin"]
 layout_mode = 2
-theme_override_constants/separation = 14
+theme_override_constants/separation = 8
 
 [node name="Title" type="Label" parent="Margin/Root"]
 layout_mode = 2
@@ -65,15 +65,15 @@ layout_mode = 2
 theme_override_constants/separation = 32
 alignment = 1
 
+[node name="StageLabel" type="Label" parent="Margin/Root/InfoRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "—"
+
 [node name="MapLabel" type="Label" parent="Margin/Root/InfoRow"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "地图：—"
-
-[node name="EnemyLabel" type="Label" parent="Margin/Root/InfoRow"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "对手：—"
+text = "—"
 
 [node name="Columns" type="HBoxContainer" parent="Margin/Root"]
 layout_mode = 2
@@ -89,9 +89,9 @@ clip_contents = true
 [node name="LeftMargin" type="MarginContainer" parent="Margin/Root/Columns/LeftPanel"]
 layout_mode = 2
 theme_override_constants/margin_left = 14
-theme_override_constants/margin_top = 14
+theme_override_constants/margin_top = 10
 theme_override_constants/margin_right = 14
-theme_override_constants/margin_bottom = 14
+theme_override_constants/margin_bottom = 10
 
 [node name="LeftContent" type="VBoxContainer" parent="Margin/Root/Columns/LeftPanel/LeftMargin"]
 layout_mode = 2
@@ -123,18 +123,13 @@ theme_override_styles/panel = SubResource("StyleBoxEmpty_center")
 [node name="CenterMargin" type="MarginContainer" parent="Margin/Root/Columns/CenterPanel"]
 layout_mode = 2
 theme_override_constants/margin_left = 14
-theme_override_constants/margin_top = 14
+theme_override_constants/margin_top = 10
 theme_override_constants/margin_right = 14
-theme_override_constants/margin_bottom = 14
+theme_override_constants/margin_bottom = 10
 
 [node name="CenterContent" type="VBoxContainer" parent="Margin/Root/Columns/CenterPanel/CenterMargin"]
 layout_mode = 2
 theme_override_constants/separation = 10
-
-[node name="MapTitle" type="Label" parent="Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 18
-text = "球场预览（拖动队友到前锋位）"
 
 [node name="MapPreview" type="Control" parent="Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent"]
 unique_name_in_owner = true
@@ -160,9 +155,9 @@ custom_minimum_size = Vector2(230, 0)
 [node name="RightMargin" type="MarginContainer" parent="Margin/Root/Columns/RightPanel"]
 layout_mode = 2
 theme_override_constants/margin_left = 14
-theme_override_constants/margin_top = 14
+theme_override_constants/margin_top = 10
 theme_override_constants/margin_right = 14
-theme_override_constants/margin_bottom = 14
+theme_override_constants/margin_bottom = 10
 
 [node name="RightScroll" type="ScrollContainer" parent="Margin/Root/Columns/RightPanel/RightMargin"]
 layout_mode = 2
@@ -244,7 +239,6 @@ theme_override_constants/separation = 8
 
 [node name="SkillTooltip" type="PanelContainer" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent/DetailSkills"]
 unique_name_in_owner = true
-visible = false
 layout_mode = 2
 size_flags_horizontal = 3
 
@@ -260,14 +254,6 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 autowrap_mode = 3
-
-[node name="TargetLabel" type="Label" parent="Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.95, 0.85, 0.45, 1)
-text = "上场位置：未选择队员"
-clip_text = true
-text_overrun_behavior = 3
 
 [node name="BottomBar" type="HBoxContainer" parent="Margin/Root"]
 layout_mode = 2

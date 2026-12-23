@@ -37,10 +37,15 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	barrier.owner_unit = unit
 	barrier.source_slot = slot
 	barrier.barrier_size = Vector2(maxf(barrier_thickness, 1.0), maxf(barrier_length, 1.0))
-	barrier.duration = maxf(duration, 0.0)
+	barrier.duration = unit.query_barrier_duration(maxf(duration, 0.0), self)
 	barrier.rotation = facing.angle()
 
 	field.add_child(barrier)
 	barrier.global_position = unit.global_position + facing * maxf(spawn_distance, 0.0)
 	unit.start_skill_cooldown(slot, cooldown)
+	return true
+
+
+## 产物为屏障，供特质按产物类别识别。
+func produces_barrier() -> bool:
 	return true

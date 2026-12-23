@@ -127,10 +127,8 @@ const DEFAULT_ATTACK_RANGE_SCALE: float = 1.6
 ## 击打冷却，单位：秒；所有角色统一为 0.7 秒，不随角色浮动（D-072）。
 @export var strike_cooldown: float = 0.7
 
-## 特质冷却减免：对带 skill_cooldown_tag 词条的技能，冷启动冷却缩减 skill_cooldown_reduction 比例。
-## 由角色快照在生成单位时写入，与具体角色 id 或技能名无关。
-var skill_cooldown_tag: StringName = &""
-var skill_cooldown_reduction: float = 0.0
+## 各技能栏位的强化冷却倍率（1.0 表示无强化）；由比赛按球员快照写入（D-175）。
+var skill_cooldown_multipliers: PackedFloat32Array = PackedFloat32Array()
 
 ## 普通击打对范围内敌方炮台造成的伤害；炮台不承受击退。
 @export var turret_strike_damage: float = 8.0
@@ -188,6 +186,9 @@ var _skill_action: SkillActionRuntime
 
 ## 技能栏位运行时：技能引用、冷却、生效标记、热量与炮台登记都在其中。
 var _skill_loadout: SkillLoadoutRuntime
+
+## 角色特质的专属运行时：特质配置副本与皇帝减伤等临时状态都在其中。
+var _trait: TraitRuntime
 
 ## 场景里配置的体型基础半径；用于按体型倍率换算，不随倍率变化。
 var _base_body_radius := 0.0
@@ -250,6 +251,8 @@ func _init() -> void:
 	_skill_action.bind(self)
 	_skill_loadout = SkillLoadoutRuntime.new()
 	_skill_loadout.bind(self)
+	_trait = TraitRuntime.new()
+	_trait.bind(self)
 
 func _ready() -> void:
 	add_to_group(GROUP_NAME)
@@ -352,6 +355,7 @@ func _draw_overdrive_heat() -> void:
 		draw_rect(Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), OVERDRIVE_HEAT_COLOR)
 
 func _physics_process(delta: float) -> void:
+	_trait.tick(delta)
 	if debug_zero_cooldown:
 		_strike_cooldown_left = 0.0
 	else:
@@ -395,7 +399,11 @@ func _physics_process(delta: float) -> void:
 		_check_knockback_wall_impact()
 		return
 	if _skill_action.has_action_lock():
-		velocity = Vector2.ZERO
+		var action_move_multiplier := _skill_action.get_action_lock_move_multiplier()
+		if action_move_multiplier > 0.0:
+			velocity = move_direction * move_speed * get_move_speed_multiplier() * action_move_multiplier
+		else:
+			velocity = Vector2.ZERO
 		move_and_slide()
 		return
 
@@ -658,15 +666,30 @@ func is_dashing() -> bool:
 
 ## 设置移动方向；方向长度不超过 1 时保留长度作为速度倍率（AI 可在接近目标时减速），
 ## 超过 1 时截断，保证斜向移动不加速。玩家键盘输入与原先一样为满速。
-## 击退、跳跃与站定前摇期间无视移动输入。
+## 击退、跳跃与站定前摇期间无视移动输入；带移动倍率的行动锁期间仍可输入。
 func move_in_direction(direction: Vector2) -> void:
-	if is_action_locked():
+	if is_action_locked() and not _allows_action_lock_movement():
 		return
 	if direction.is_zero_approx():
 		move_direction = Vector2.ZERO
 		return
 	move_direction = direction.limit_length(1.0)
 	facing = move_direction.normalized()
+
+## 行动锁是否是当前唯一的限制且允许按倍率移动；其他位移或强控状态仍阻止移动输入。
+func _allows_action_lock_movement() -> bool:
+	if not _skill_action.has_action_lock() or _skill_action.get_action_lock_move_multiplier() <= 0.0:
+		return false
+	return not (
+		is_stunned()
+		or is_invulnerable()
+		or is_rocket_carried()
+		or _knockback_remaining > 0.0
+		or _fly_kick.is_active()
+		or is_dashing()
+		or is_roll_attack_active()
+		or is_rocket_charge_active()
+	)
 
 ## 碰撞体是否属于敌方且仍存活的炮台；用分组与公开方法判断，避免与炮台脚本形成类型循环依赖。
 func _is_enemy_turret(body: Object) -> bool:
@@ -724,9 +747,10 @@ func _tick_skill_charge(delta: float) -> void:
 func _finish_pending_hold_release() -> void:
 	_skill_action.finish_pending_release()
 
-## 进入站定前摇等行动锁定状态；成功返回非零 token，失败返回 0。
-func begin_skill_action(slot: int = -1) -> int:
-	return _skill_action.begin_action(slot)
+## 进入前摇等行动锁定状态；成功返回非零 token，失败返回 0。
+## move_speed_multiplier 为行动锁期间允许的移动速度倍率，默认 0 表示站定。
+func begin_skill_action(slot: int = -1, move_speed_multiplier: float = 0.0) -> int:
+	return _skill_action.begin_action(slot, move_speed_multiplier)
 
 ## 结束指定 token 的行动锁定；token 已失效时忽略。
 func end_skill_action(token: int) -> void:
@@ -846,6 +870,7 @@ func take_heavy_hit(
 	# 即使伤害为 0，这次重攻击仍算“受到攻击”，会打断恢复与解除失衡的等待。
 	_register_hit()
 	_apply_hit_knockback(direction, knockback_speed, knockback_duration)
+	_notify_source_attack_landed(source, true)
 	return true
 
 
@@ -863,9 +888,18 @@ func take_light_hit(
 
 	take_damage(damage, source)
 	if health > 0.0:
+		_notify_source_attack_landed(source, false)
 		return true
 	_apply_hit_knockback(direction, knockback_speed, knockback_duration)
+	_notify_source_attack_landed(source, false)
 	return true
+
+
+## 确认命中后通知攻击者特质（如打火机附加灼伤）；空来源或自身不触发。
+func _notify_source_attack_landed(source: Unit, is_heavy: bool) -> void:
+	if source == null or source == self:
+		return
+	source.notify_attack_landed(self, is_heavy)
 
 
 ## 重攻击与“目标没有生命值时的轻攻击”共用的击退流程：火箭冲撞的前摇、冲撞与惯性阶段
@@ -1069,6 +1103,44 @@ func configure_skill_slots(skill_ids: Array[StringName], table: SkillTable) -> v
 	_skill_loadout.configure(skill_ids, table)
 
 
+## 按球员快照的强化等级配置各栏位的冷却倍率；与词条冷却减免分开计算（D-175）。
+func configure_skill_enhancements(levels: Array[int], reduction_per_level: float) -> void:
+	skill_cooldown_multipliers = PackedFloat32Array()
+	for level in levels:
+		var reduction := clampf(reduction_per_level * float(maxi(level, 0)), 0.0, 0.9)
+		skill_cooldown_multipliers.append(1.0 - reduction)
+
+
+## 按角色快照配置本单位的特质；null 表示没有特质效果。运行时只保存配置副本。
+func configure_trait(config: TraitConfig) -> void:
+	_trait.configure(config)
+
+
+## 查询本次生成的屏障应使用的持续时间；只影响本次实例，不改技能共享定义。
+func query_barrier_duration(base_duration: float, skill: Skill = null) -> float:
+	return _trait.modify_barrier_duration(base_duration, skill)
+
+
+## 技能成功释放后通知特质（皇帝仅对位移词条触发或刷新临时减伤）。
+func _on_skill_release_succeeded(_slot: int, skill: Skill) -> void:
+	_trait.notify_skill_released(skill)
+
+
+## 本单位确认轻/重攻击命中目标后，由目标回调通知特质（打火机附加灼伤）。
+func notify_attack_landed(target: Unit, is_heavy: bool) -> void:
+	_trait.apply_hit_burn(target, is_heavy)
+
+
+## 本单位真实击球后由球场或技能试验场经 Ball.attacked 转发通知（钻石减少当前剩余冷却）。
+func notify_ball_attacked() -> void:
+	_trait.notify_ball_attacked()
+
+
+## 减少所有技能栏位当前剩余冷却；不影响基础冷却、生效状态或热量。
+func reduce_skill_cooldowns(seconds: float) -> void:
+	_skill_loadout.reduce_cooldowns(seconds)
+
+
 ## 尝试释放指定栏位的技能：空栏位、冷却中、持续生效中或行动被锁定时返回 false。
 ## direction 对普通方向技能是瞄准方向；对指定落点技能是施放者指向落点的相对向量，长度表示距离。
 ## 火箭冲撞期间：无位移词条的近战技能直接释放且不停止冲撞；近战且带位移词条的技能返回 false；
@@ -1092,7 +1164,10 @@ func try_use_skill(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
 		direction = facing
 	if skill.uses_hold():
 		return begin_skill_hold(slot, direction)
-	return skill.activate(self, slot, direction)
+	if skill.activate(self, slot, direction):
+		_on_skill_release_succeeded(slot, skill)
+		return true
+	return false
 
 
 ## 技能栏位总数。
@@ -1124,15 +1199,9 @@ func set_skill_active(slot: int, value: bool) -> void:
 func start_skill_cooldown(slot: int, seconds: float) -> void:
 	if debug_zero_cooldown:
 		return
-	var duration := maxf(seconds, 0.0)
-	if (
-		duration > 0.0
-		and skill_cooldown_tag != &""
-		and skill_cooldown_reduction > 0.0
-	):
-		var skill := get_skill(slot)
-		if skill != null and skill.has_tag(skill_cooldown_tag):
-			duration *= 1.0 - clampf(skill_cooldown_reduction, 0.0, 0.95)
+	var duration := _trait.modify_skill_cooldown(get_skill(slot), maxf(seconds, 0.0))
+	if duration > 0.0 and slot >= 0 and slot < skill_cooldown_multipliers.size():
+		duration *= skill_cooldown_multipliers[slot]
 	_skill_loadout.start_cooldown(slot, duration)
 
 
@@ -1171,9 +1240,9 @@ func start_overdrive_speed_boost(
 ) -> bool:
 	return _speed_boost.start_overdrive(multiplier, drain_per_second, slot, cooldown_after)
 
-## 当前移动速度倍率：加速效果与冰冻减速共同生效；多个加速取最大值，冰冻使用同一状态的一份减速比例。
+## 当前移动速度倍率：加速效果、冰冻减速与失衡特质实时共同生效；多个加速取最大值，冰冻使用同一状态的一份减速比例。
 func get_move_speed_multiplier() -> float:
-	return _speed_boost.get_multiplier() * get_freeze_multiplier()
+	return _speed_boost.get_multiplier() * get_freeze_multiplier() * _trait.get_move_speed_multiplier(is_imbalanced())
 
 ## 当前体型碰撞半径；供技能按体型判断矩形命中范围。
 func get_body_radius() -> float:
@@ -1346,11 +1415,11 @@ func set_body_color(color: Color) -> void:
 	_body_color = color
 	_stop_strike_flash()
 
-## 同步等级与经验进度；数值未变化时不重复发信号。重新开球不会清空这些数据。
+## 同步等级与经验进度；溢出经验原样保留，数值未变化时不重复发信号。重新开球不会清空这些数据。
 func set_level_progress(new_level: int, new_experience: int, new_experience_to_next_level: int) -> void:
 	var clamped_level := maxi(new_level, 1)
 	var clamped_next := maxi(new_experience_to_next_level, 1)
-	var clamped_experience := clampi(new_experience, 0, clamped_next - 1)
+	var clamped_experience := maxi(new_experience, 0)
 	if level == clamped_level and experience == clamped_experience and experience_to_next_level == clamped_next:
 		return
 
@@ -1440,8 +1509,9 @@ func take_damage(amount: float, source: Unit = null) -> void:
 	if amount <= 0.0 or debug_invulnerable:
 		return
 	_register_hit()
+	var final_amount := amount * _trait.get_damage_taken_multiplier()
 	var health_before := health
-	set_health(health - amount)
+	set_health(health - final_amount)
 	var actual_damage := health_before - health
 	if actual_damage > 0.0:
 		damaged.emit(actual_damage, source)
@@ -1493,6 +1563,7 @@ func reset_state() -> void:
 	_finish_all_speed_boosts()
 	_skill_loadout.clear_turrets()
 	_skill_loadout.clear_active()
+	_trait.reset()
 	clear_status_effects()
 	_stop_strike_flash()
 	_sync_hard_control_visual()

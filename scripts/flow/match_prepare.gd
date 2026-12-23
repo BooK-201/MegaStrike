@@ -3,10 +3,11 @@ extends Control
 ## 比赛准备：
 ## 左栏只显示队伍全部队员的头像与名字，队友可拖到地图上的我方前锋重生点；
 ## 队友也可从地图拖动换位或拖到空白处下场；玩家固定为门将，不能拖动；
-## 中栏地图略缩图显示可点击的双方重生点与角色名；右栏预览选中的球员（含对方），
-## 名字下方显示等级与经验条（敌方仅显示等级），并显示其上场状态。
+## 中栏真实球场上的交互层显示可点击的双方重生点与角色名，并高亮当前查看详情的角色；
+## 右栏预览选中的球员（含对方），名字下方显示等级与经验条（敌方仅显示等级）。
 ## 左栏每行右侧固定显示两个技能图标，已上场队员的名字变灰；左栏宽度不随名字长短变化。
-## 右栏两个技能各占一行：方形图标加技能全称；鼠标悬停该行时在下方显示技能名、词条与简介。
+## 右栏两个技能各占一行：方形图标加技能全称；默认查看第一个技能，点击图标或文字切换详情，
+## 当前查看的技能图标带一圈高亮。
 ## 位置选择直接写入 RunState.lineup，下一场准备阶段自动沿用上一场的选人。
 
 signal advanced
@@ -52,11 +53,13 @@ class PrepareMemberRow extends Button:
 		return {"kind": &"prepare_member", "profile_id": profile_id, "from_slot": -1}
 
 
-## 技能图标：沿用 HUD 的占位样式（技能底色加技能名首字），只负责显示；悬停由所在行处理。
+## 技能图标：沿用 HUD 的占位样式（技能底色加技能名首字），只负责显示；点击由所在行处理。
 class SkillIcon extends ColorRect:
 	const EMPTY_COLOR := Color(0.14, 0.17, 0.22, 0.95)
+	const HIGHLIGHT_COLOR := Color(0.95, 0.85, 0.45, 1.0)
 
 	var caption: Label
+	var highlight: Panel
 	var current_skill: Skill
 
 	func _init(icon_size: float) -> void:
@@ -73,7 +76,25 @@ class SkillIcon extends ColorRect:
 		caption.add_theme_font_size_override("font_size", int(icon_size * 0.5))
 		add_child(caption)
 		caption.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		highlight = Panel.new()
+		highlight.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var highlight_style := StyleBoxFlat.new()
+		highlight_style.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+		highlight_style.border_color = HIGHLIGHT_COLOR
+		highlight_style.set_border_width_all(2)
+		highlight_style.set_corner_radius_all(5)
+		highlight.add_theme_stylebox_override("panel", highlight_style)
+		add_child(highlight)
+		highlight.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		highlight.offset_left = -3.0
+		highlight.offset_top = -3.0
+		highlight.offset_right = 3.0
+		highlight.offset_bottom = 3.0
+		highlight.visible = false
 		show_skill(null)
+
+	func set_highlighted(highlighted: bool) -> void:
+		highlight.visible = highlighted
 
 	func show_skill(new_skill: Skill) -> void:
 		current_skill = new_skill
@@ -104,13 +125,12 @@ const MEMBER_SKILL_ICON_SIZE := 24.0
 @onready var center_panel: PanelContainer = $Margin/Root/Columns/CenterPanel
 @onready var center_margin: MarginContainer = $Margin/Root/Columns/CenterPanel/CenterMargin
 @onready var center_content: VBoxContainer = $Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent
-@onready var map_title: Label = $Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent/MapTitle
 @onready var map_legend: Label = $Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent/MapLegend
 @onready var right_panel: PanelContainer = $Margin/Root/Columns/RightPanel
 @onready var bottom_bar: HBoxContainer = $Margin/Root/BottomBar
 @onready var bottom_spacer: Control = $Margin/Root/BottomBar/BottomSpacer
+@onready var stage_label: Label = %StageLabel
 @onready var map_label: Label = %MapLabel
-@onready var enemy_label: Label = %EnemyLabel
 @onready var member_list: VBoxContainer = %MemberList
 @onready var map_preview: MapPreview = %MapPreview
 @onready var detail_name: Label = %DetailName
@@ -123,7 +143,6 @@ const MEMBER_SKILL_ICON_SIZE := 24.0
 @onready var skill_icons: VBoxContainer = %SkillIcons
 @onready var skill_tooltip: PanelContainer = %SkillTooltip
 @onready var skill_tooltip_label: Label = %SkillTooltipLabel
-@onready var target_label: Label = %TargetLabel
 @onready var button: Button = %Button
 
 ## 当前 Run；选择上场队员时直接写回它的 lineup。
@@ -136,12 +155,12 @@ var _member_buttons := {}
 var _preview_profile_id: StringName = &""
 var _preview_is_enemy := false
 var _preview_enemy_slot := -1
-## 右栏的两个技能图标，与技能栏位一一对应；只显示图标，详细说明在悬停提示中。
+## 右栏的两个技能图标，与技能栏位一一对应；当前查看详情的图标带高亮。
 var _skill_icons: Array[SkillIcon] = []
 ## 右栏两行技能的全称标签，与技能栏位一一对应。
 var _skill_name_labels: Array[Label] = []
-## 当前鼠标悬停的图标下标；-1 表示没有悬停任何技能图标。
-var _hovered_skill_icon := -1
+## 当前右栏查看详情的技能栏位下标；切换预览球员时回到 0（第一个技能）。
+var _selected_skill_index := 0
 ## 当前覆盖层模式：准备、只读暂停或比赛中的非活动状态。
 var _screen_mode: ScreenMode = ScreenMode.INACTIVE
 ## 绑定的真实球场；准备拖动成功时同步刷新其预览单位。
@@ -169,10 +188,10 @@ func _ready() -> void:
 	resized.connect(_on_root_resized)
 	for index in range(2):
 		var row := HBoxContainer.new()
-		row.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.mouse_filter = Control.MOUSE_FILTER_STOP
+		row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		row.add_theme_constant_override("separation", 8)
-		row.mouse_entered.connect(_on_skill_row_hovered.bind(index))
-		row.mouse_exited.connect(_on_skill_row_unhovered.bind(index))
+		row.gui_input.connect(_on_skill_row_gui_input.bind(index))
 		skill_icons.add_child(row)
 		var icon := SkillIcon.new(SKILL_ICON_SIZE)
 		row.add_child(icon)
@@ -191,7 +210,7 @@ func _configure_overlay_mouse_filters() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var pass_through: Array[Control] = [
 		background, margin, root_box, title_label, info_row, columns,
-		center_panel, center_margin, center_content, map_title, map_legend,
+		center_panel, center_margin, center_content, map_legend,
 		bottom_bar, bottom_spacer,
 	]
 	for control in pass_through:
@@ -203,12 +222,12 @@ func _configure_overlay_mouse_filters() -> void:
 	button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
-## 由流程层在挂载后调用，显示本轮摘要、对手队伍、上场选人，并绑定中央的真实球场。
+## 由流程层在挂载后调用，显示比赛阶段与地图名称、上场选人，并绑定中央的真实球场。
 func show_run(
 	run: RunState,
 	map_preset: MapPreset,
 	enemy_team: TeamPreset,
-	enemy_text: String = "—",
+	stage_text: String = "—",
 	pitch: Pitch = null
 ) -> void:
 	_run = run
@@ -219,8 +238,8 @@ func show_run(
 	_active_transition = &""
 	_kill_ui_tween()
 	modulate.a = 1.0
-	map_label.text = "地图：%s" % (map_preset.display_name if map_preset != null else "—")
-	enemy_label.text = "对手：%s" % enemy_text
+	map_label.text = map_preset.display_name if map_preset != null and not map_preset.display_name.is_empty() else "—"
+	stage_label.text = stage_text if not stage_text.is_empty() else "—"
 	map_preview.bind_pitch(_pitch)
 	map_preview.set_mode(MapPreview.Mode.PREPARE)
 	map_preview.set_interaction_locked(false)
@@ -249,7 +268,6 @@ func _apply_prepare_visual_state() -> void:
 	background.visible = false
 	title_label.modulate.a = 1.0
 	info_row.modulate.a = 1.0
-	map_title.modulate.a = 1.0
 	map_legend.modulate.a = 1.0
 	bottom_bar.modulate.a = 1.0
 	left_panel.modulate.a = 1.0
@@ -332,7 +350,7 @@ func play_match_start_transition() -> void:
 	tween.set_parallel(true)
 	tween.tween_property(left_panel, "position:x", float(targets["left"]), duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(right_panel, "position:x", float(targets["right"]), duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	for node in [title_label, info_row, map_title, map_legend, bottom_bar]:
+	for node in [title_label, info_row, map_legend, bottom_bar]:
 		tween.tween_property(node, "modulate:a", 0.0, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tween.chain().tween_callback(_on_start_transition_tween_finished)
 
@@ -634,7 +652,7 @@ func _sync_member_buttons() -> void:
 		row.set_pressed_no_signal(not _preview_is_enemy and profile_id == _preview_profile_id)
 
 
-## 刷新右栏预览与当前上场状态；预览对象可以是任意我方队员或对方槽位角色。
+## 刷新右栏预览与地图选中高亮；预览对象可以是任意我方队员或对方槽位角色。
 func _show_preview() -> void:
 	var profile: UnitProfile
 
@@ -661,14 +679,14 @@ func _show_preview() -> void:
 			experience_bar.value = float(clampi(profile.experience, 0, experience_to_next))
 			experience_value.text = "%d/%d" % [profile.experience, experience_to_next]
 		detail_stats.text = "\n".join(PackedStringArray([
-			"血量：%.0f" % Unit.BASE_MAX_HEALTH,
+			"血量：%.0f" % profile.max_health,
 			"速度：%.0f" % profile.move_speed,
 			"力量：%.0f" % profile.attack_power,
-			"体型：%.2f" % profile.body_scale,
 		]))
 
+	_selected_skill_index = 0
 	_update_skill_icons(profile)
-	_update_lineup_status()
+	_sync_map_selection()
 
 
 ## 按预览球员的两个技能栏位刷新图标；没有球员或空栏位显示空图标。
@@ -676,9 +694,10 @@ func _update_skill_icons(profile: UnitProfile) -> void:
 	for slot in range(_skill_icons.size()):
 		var skill := _profile_skill(profile, slot)
 		_skill_icons[slot].show_skill(skill)
+		_skill_icons[slot].set_highlighted(slot == _selected_skill_index and skill != null)
 		if slot < _skill_name_labels.size():
 			_skill_name_labels[slot].text = _skill_full_name(skill)
-	_refresh_skill_tooltip()
+	_refresh_skill_detail()
 
 
 func _profile_skill(profile: UnitProfile, slot: int) -> Skill:
@@ -693,25 +712,35 @@ func _skill_full_name(skill: Skill) -> String:
 	return skill.name if not skill.name.is_empty() else String(skill.id)
 
 
-func _on_skill_row_hovered(index: int) -> void:
-	_hovered_skill_icon = index
-	_refresh_skill_tooltip()
-
-
-func _on_skill_row_unhovered(index: int) -> void:
-	if _hovered_skill_icon != index:
+## 点击技能图标或其名称：切换右栏当前查看详情的技能栏位。
+func _on_skill_row_gui_input(event: InputEvent, index: int) -> void:
+	if not (event is InputEventMouseButton):
 		return
-	_hovered_skill_icon = -1
-	_refresh_skill_tooltip()
-
-
-## 悬停详情面板直接显示在技能行下方；鼠标离开该行即收起。
-func _refresh_skill_tooltip() -> void:
-	if _hovered_skill_icon < 0 or _hovered_skill_icon >= _skill_icons.size():
-		skill_tooltip.visible = false
+	var mouse_event := event as InputEventMouseButton
+	if mouse_event.button_index != MOUSE_BUTTON_LEFT or not mouse_event.pressed:
 		return
-	skill_tooltip_label.text = _skill_detail_text(_skill_icons[_hovered_skill_icon].current_skill)
+	if _interaction_locked or _screen_mode == ScreenMode.INACTIVE:
+		return
+	_select_skill(index)
+
+
+func _select_skill(index: int) -> void:
+	if index < 0 or index >= _skill_icons.size() or index == _selected_skill_index:
+		return
+	_selected_skill_index = index
+	for slot in range(_skill_icons.size()):
+		var skill := _skill_icons[slot].current_skill
+		_skill_icons[slot].set_highlighted(slot == _selected_skill_index and skill != null)
+	_refresh_skill_detail()
+
+
+## 技能详情面板常驻在技能行下方，显示当前选中技能的词条与简介。
+func _refresh_skill_detail() -> void:
 	skill_tooltip.visible = true
+	if _selected_skill_index < 0 or _selected_skill_index >= _skill_icons.size():
+		skill_tooltip_label.text = _skill_detail_text(null)
+		return
+	skill_tooltip_label.text = _skill_detail_text(_skill_icons[_selected_skill_index].current_skill)
 
 
 func _skill_detail_text(skill: Skill) -> String:
@@ -727,26 +756,19 @@ func _skill_detail_text(skill: Skill) -> String:
 	return "%s\n词条：%s\n简介：%s" % [title, tag_text, description]
 
 
-## 右栏状态行：显示预览球员实际占用的位置，未上场队友提示需要拖到前锋位。
-func _update_lineup_status() -> void:
+## 在地图上高亮当前右栏预览的角色：我方按 lineup 槽位，敌方按预览槽位。
+func _sync_map_selection() -> void:
 	if _preview_is_enemy:
-		target_label.text = "对方球员（仅预览）"
+		map_preview.set_preview_selection(false, _preview_enemy_slot)
 		return
 	if _run == null or _preview_profile_id == &"":
-		target_label.text = "上场位置：未选择队员"
+		map_preview.set_preview_selection(true, -1)
 		return
-	var profile := _run.get_profile_by_id(_preview_profile_id)
-	if profile == null:
-		target_label.text = "上场位置：未上场"
-		return
-	if profile.is_user:
-		target_label.text = "上场位置：门将（固定）"
-		return
-	for slot in range(1, RunState.POSITION_COUNT):
-		if _run.lineup[slot] == profile.id:
-			target_label.text = "上场位置：%s" % RunState.POSITION_NAMES[slot]
+	for slot in range(RunState.POSITION_COUNT):
+		if _run.lineup[slot] == _preview_profile_id:
+			map_preview.set_preview_selection(true, slot)
 			return
-	target_label.text = "上场位置：未上场"
+	map_preview.set_preview_selection(true, -1)
 
 
 ## 当前预览的敌方槽位对应角色；缺失时返回 null。

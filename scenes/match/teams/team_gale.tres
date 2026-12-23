@@ -1,9 +1,10 @@
-[gd_resource type="Resource" script_class="TeamPreset" format=3]
+[gd_resource type="Resource" script_class="TeamPreset" format=3 uid="uid://dy58v6x2qdhwf"]
 
-[ext_resource type="Script" path="res://scripts/match/team_preset.gd" id="1_preset"]
+[ext_resource type="Script" uid="uid://b66te0gm1qpaf" path="res://scripts/match/team_preset.gd" id="1_preset"]
 
 [resource]
+resource_name = "疾风队"
 script = ExtResource("1_preset")
 id = &"gale"
 display_name = "疾风队"
-character_ids = Array[StringName]([&"grace", &"chris", &"emma"])
+character_ids = Array[StringName]([&"david", &"chris", &"emma"])

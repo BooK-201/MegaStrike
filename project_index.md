@@ -2,17 +2,17 @@
 
 > 本文件只做**路由**：项目有什么、细节在哪。开工只读本文件，再按任务窄读 `docs/` 里相关的小节，**不要整读** `docs/`。
 > 协作规矩见 [project_rules.md](project_rules.md)（冲突时以规矩为准）；代理操作摘要见 [AGENTS.md](AGENTS.md)（会话首次请求自动加载）。
-> **当前阶段以文本框架为主**：默认只写设计文本；已有 `core`、`flow`、`run`（数据部分）与 `match` 的部分实现；模块摘要见第 1 节，已实现明细在对应 `docs/<模块>.md` 的“当前实现”小节。
+> **当前阶段以文本框架为主**：默认只写设计文本；已有 `core`、`flow`、`run`（数据、金币与训练部分）、`meta`（基地界面）与 `match` 的部分实现；模块摘要见第 1 节，已实现明细在对应 `docs/<模块>.md` 的“当前实现”小节。
 > **草案与正式版**：`docs/game_framework.md` 与各模块文档是草案；机制以 [docs/design_decisions.md](docs/design_decisions.md) 的 `CONFIRMED` 决策为准，冲突时正式版优先。
 
 ## 0. 怎么读
 
 1. 完整读本文件（唯一允许整读的入口），确认全局事实、模块摘要、目录与路由。
-2. 读 [docs/design_decisions.md](docs/design_decisions.md) 的当前决策表，只取与任务相关的 `CONFIRMED` 行；触及第 2 节未决项先停。
-3. 按任务到 `docs/<模块>.md` 先 `grep` 小节标题/关键词，再 `read` 命中行前后 20–40 行与父标题；模块现状明细在对应文档的 `## 0. 当前实现` 小节，按需窄读；**不整读模块文档**。
+2. 读 [docs/design_decisions.md](docs/design_decisions.md) 的当前决策表，只取与任务相关的 `CONFIRMED` 行；优先按任务给出的决策编号定位，只能用关键词时先看命中条数，命中过多就换更具体的词或只看每行开头，再整行读少数几条；触及第 2 节未决项先停。
+3. 先在第 5 节“主题路由”查任务主题对应的小节并直接读；表里没有的主题，到 `docs/<模块>.md` 先 `grep` 小节标题/关键词，再 `read` 命中行前后 20–40 行与父标题；模块现状明细在对应文档的 `## 0. 当前实现` 小节，按需窄读；**不整读模块文档**。
 4. 需要边界/中断/文档同步规则时按小节读 [project_rules.md](project_rules.md)；需要总体设计时按小节读 [docs/game_framework.md](docs/game_framework.md)。
 5. [docs/history.md](docs/history.md) 只在回溯或排错时读，实现任务开工不读；需要时只读尾部或 `grep` 命中段。
-6. 除本文件外，单任务文档读取累计默认不超过 200 行；超过时先说明原因。
+6. 读取预算按任务分档：除本文件外，单模块小改默认不超过 200 行，跨模块或机制类任务不超过 400 行，写设计稿或维护约定时按需读相关小节；只计正文章节，检索定位的输出与本任务要写的文件不计；超出所属档位先说明原因。
 7. 本文件与实际结构对不上时停下问，不要猜；正式版与草案冲突时以正式版为准。
 
 ## 1. 当前状态（摘要）
@@ -20,16 +20,17 @@
 > 本节只维护全局事实与各模块一句话摘要；**每个模块的已实现明细只在对应 `docs/<模块>.md` 的“当前实现”小节维护**，本索引不复制明细。
 
 - 引擎：Godot 4.7.2.stable
-- 阶段：**文本框架为主 + 按授权实现**。游戏方向已确认，机制细则仍在讨论；`run` 已有部分实现，`meta` 未实现，`core`、`flow`、`match` 已有部分实现。
+- 阶段：**文本框架为主 + 按授权实现**。游戏方向已确认，机制细则仍在讨论；`run`、`meta`、`core`、`flow`、`match` 均已有部分实现（`meta` 目前只有基地界面）。
 - 游戏方向【已确认】：**肉鸽弹球（踢球）游戏**。玩家是教练兼守门员，培养球员，与队友、对手一起踢球。
 - 核心循环【已确认】：比赛获得奖励 → 招募、训练升级球员 → 布置战术 → 比赛。
 
 | 模块 | 现状摘要 | 明细文档 |
 | --- | --- | --- |
 | core | 框架外壳已实现：`World`/`UILayer` 挂载点、外壳显隐与退出 | [docs/core.md](docs/core.md) 第 0 节 |
-| flow | 流程骨架与首版赛事已实现：主界面 → 角色选择 → 淘汰赛对阵表 → 比赛准备 → 比赛 → 结算；准备即挂载常驻真实球场并连续转场，正式比赛正常阶段支持只读 Esc 暂停/继续（D-172） | [docs/flow.md](docs/flow.md) 第 0 节 |
-| run（部分） | Run 数据与赛事已实现：随机种子、队伍、上场位置、经验、16 队淘汰赛对阵与晋级/夺冠结果、独立地图随机流；金币/战术/战绩/招募/训练/完整奖励结算未实现 | [docs/run.md](docs/run.md) 第 0 节 |
-| match（部分） | 球场、球、球员、玩家、二十九个带词条标签的技能、球门、HUD、开球倒计时与进球演出、AI 与技能决策、地图地形、角色/队伍表、作者工具已实现；开球后按比赛时间累计的加时赛已接通（球与拖尾变红、攻击出球初速加成，D-160），先到 3 分已接通；正式流程共用常驻球场并支持场景树冻结的只读暂停（D-172），完整比赛状态机与金币/战绩结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
+| flow | 流程骨架与首版赛事已实现：主界面 → 角色选择 → 基地 → 比赛准备 → 比赛 → 结算 → 基地；准备即挂载常驻真实球场并连续转场，正式比赛正常阶段支持只读 Esc 暂停/继续（D-172），结算显示本场奖金与经验合计并前往基地（D-173、D-179） | [docs/flow.md](docs/flow.md) 第 0 节 |
+| run（部分） | Run 数据、赛事与养成已实现：随机种子、队伍、上场位置、经验、16 队淘汰赛对阵与晋级/夺冠结果、独立地图随机流、金币、比赛奖金与结束经验结算（D-173、D-179）、经验只累加不自动升级与溢出保留、锻炼升级（消耗经验与奖金提升速度/力量/最大生命值）/拖拽装备技能/学习新技能/强化技能（D-174、D-175、D-179）；战术/战绩/招募未实现 | [docs/run.md](docs/run.md) 第 0 节 |
+| match（部分） | 球场、球、球员、玩家、二十九个带词条标签的技能、球门、HUD、开球倒计时与进球演出、AI 与技能决策、地图地形、角色/队伍表、作者工具已实现；开球后按比赛时间累计的加时赛已接通（球与拖尾变红、攻击出球初速加成，D-160），先到 3 分已接通；正式流程共用常驻球场并支持场景树冻结的只读暂停（D-172），技能强化冷却减免已接入（D-175），比赛过程经验与个体最大生命值写入已接入（D-179），通用角色特质配置与六种效果（守护者、格斗家、皇帝、狂战士、打火机、钻石）已接入（D-176、D-177），完整比赛状态机与战绩结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
+| meta（基地部分） | 基地面板已实现：查看全队角色并用奖金锻炼（升级、用两个技能栏与技能库拖拽装备/卸下/交换技能、学习新技能、强化技能；锻炼页去掉括号与注释，按头像名字、等级经验、速度/力量/稳定展示），赛程表查看四轮对阵与各队信息、进入当前轮准备或开始新赛事（D-173～D-175、D-179）；招募/战术/重置确认/战绩未实现 | [docs/meta.md](docs/meta.md) 第 0 节 |
 
 - 主场景：`res://scenes/flow/game_flow.tscn`；由 `flow` 在运行时实例化 `scenes/core/main.tscn` 作为框架外壳。
 - 输入映射：玩家移动 `player_move_up/down/left/right`（WASD 与方向键）、击打 `player_strike`（鼠标左键）、第一技能 `player_skill_1`（鼠标右键）与第二技能 `player_skill_2`（Shift）、瞄准时取消 `player_skill_cancel`（C，只取消非蓄力技能的瞄准，不取消超新星与冰锥的蓄力）；两个技能均为按住显示预览、松开释放；核心外壳只用内置 `ui_cancel`（Esc）退出，外壳隐藏后 Esc 归玩法，正式比赛正常进行阶段用 Esc 暂停/继续（D-172），当前流程未实现返回或退出。
@@ -38,7 +39,7 @@
 - 第三方插件：无。
 - 正式决策：见 [docs/design_decisions.md](docs/design_decisions.md)；草案文档与正式决策冲突时，以正式决策为准。
 - 版本管理：Git 已初始化；`main` 分支跟踪 `origin`（`git@github.com:BooK-201/MegaStrike.git`）。
-- 已知未实现（摘要）：完整比赛状态机与完整奖励结算、`meta` 模块、`run` 的金币/训练/招募/战术、AI 战术接入与难度曲线、赛事存档；首版 16 队淘汰赛已实现（D-139），明细以各模块文档的“未实现/设计态”小节为准，设计态不得视为现状。
+- 已知未实现（摘要）：完整比赛状态机与战绩结算、`run` 的招募/战术、`meta` 的招募/战术/重置确认/战绩、AI 战术接入与难度曲线、赛事存档；首版 16 队淘汰赛已实现（D-139），金币、奖金、经验与训练已实现（D-173～D-175、D-179），明细以各模块文档的“未实现/设计态”小节为准，设计态不得视为现状。
 
 ## 2. 目录结构（现状）
 
@@ -54,6 +55,7 @@ E:\Godot\MegaStrike\
 ├── scenes\
 │   ├── core\main.tscn
 │   ├── flow\ game_flow.tscn, main_menu.tscn, character_select.tscn, tournament_bracket.tscn, match_prepare.tscn, match_result.tscn
+│   ├── meta\ base.tscn
 │   ├── match\
 │   │   ├── pitch.tscn, goal.tscn, ball.tscn, ball_spawn.tscn, ball_visual.tscn
 │   │   ├── unit.tscn, unit_visual.tscn, player.tscn, team_member_row.tscn
@@ -66,6 +68,7 @@ E:\Godot\MegaStrike\
 ├── scripts\
 │   ├── core\main.gd
 │   ├── flow\ game_flow.gd, flow_screen.gd, tournament_bracket.gd, match_result.gd, character_select.gd, match_prepare.gd, map_preview.gd, prepare_drag_avatar.gd
+│   ├── meta\ base.gd
 │   ├── run\ run_state.gd, tournament_state.gd, unit_profile.gd
 │   ├── match\
 │   │   ├── pitch.gd, ball.gd, ball_spawn.gd, ball_visual.gd, goal.gd
@@ -73,12 +76,12 @@ E:\Godot\MegaStrike\
 │   │   ├── rocket_charge_runtime.gd, jump_runtime.gd, fly_kick_runtime.gd, dash_runtime.gd, rolling_attack_runtime.gd
 │   │   ├── speed_boost_runtime.gd, skill_action_runtime.gd, skill_loadout_runtime.gd
 │   │   ├── ai_controller.gd, ai_intent.gd, team_ai.gd, world_view.gd, ai_perf_sampler.gd
-│   │   ├── ai\ ai_skill_evaluator.gd, ai_move_policy.gd, ai_kick_policy.gd, 其余二十八个 ai_*_evaluator.gd
+│   │   ├── ai\ ai_skill_evaluator.gd, ai_move_policy.gd, ai_kick_policy.gd, 其余三十个 ai_*_evaluator.gd
 │   │   ├── map_preset.gd, map_table.gd, team_preset.gd, team_table.gd, map_terrain.gd, terrain_map.gd
-│   │   ├── character_table.gd, character_template.gd
+│   │   ├── character_table.gd, character_template.gd, trait_config.gd, trait_runtime.gd
 │   │   ├── skill.gd, skill_table.gd, skill_area.gd, skill_area_visual.gd, skill_preview.gd, skill_telegraph_visual.gd, skill_punch_visual.gd
 │   │   ├── missile_skill.gd, heavy_punch_skill.gd, speed_boost_skill.gd, jump_skill.gd, slime_bounce_skill.gd, barrier_skill.gd, supernova_skill.gd
-│   │   ├── burst_missile_skill.gd, hook_skill.gd, volley_skill.gd, flying_kick_skill.gd, rocket_charge_skill.gd, hammer_swing_skill.gd
+│   │   ├── burst_missile_skill.gd, hook_skill.gd, volley_skill.gd, flying_kick_skill.gd, rocket_charge_skill.gd, hammer_swing_skill.gd, cloud_hand_skill.gd, sweep_leg_skill.gd
 │   │   ├── overdrive_skill.gd, deploy_turret_skill.gd, flail_smash_skill.gd, shield_bash_skill.gd
 │   │   ├── ice_spike_skill.gd, ice_ring_skill.gd, wind_blade_skill.gd, heal_bomb_skill.gd, ignite_skill.gd, light_blade_skill.gd, slime_launch_skill.gd, slime_summon_profile.gd, balloon_skill.gd, spring_jump_skill.gd, boomerang_ring_skill.gd, rolling_attack_skill.gd, tofu_fortress_skill.gd
 │   │   ├── skill_missile.gd, skill_burst_missile.gd, skill_hook_projectile.gd, skill_volley.gd, skill_barrier.gd, skill_slime_projectile.gd, tofu_barrier.gd
@@ -89,9 +92,9 @@ E:\Godot\MegaStrike\
 └── addons\（暂空，保留 .gitkeep）
 ```
 
-`meta` 等未实现模块与 `scenes/run/` 尚未创建，按需再建；**设计文档不等于已实现模块**。
+`meta` 的招募/战术/重置确认/战绩等未实现部分与 `scenes/run/` 尚未创建，按需再建；**设计文档不等于已实现模块**。
 
-新队伍与新角色的轻量填写模板见 [docs/team_design_template.md](docs/team_design_template.md)；按该模板整理的四队草案见 [docs/team_design_draft.md](docs/team_design_draft.md)。均不代表已确认设计或已授权实现。
+新队伍与新角色的轻量填写模板见 [docs/team_design_template.md](docs/team_design_template.md)；按该模板整理的新队伍草案见 [docs/team_design_draft.md](docs/team_design_draft.md)。均不代表已确认设计或已授权实现。
 
 ## 3. 构建规范
 
@@ -140,17 +143,44 @@ E:\Godot\MegaStrike\
 | 模块 | 入口 | 文档 | 一句话职责 |
 | --- | --- | --- | --- |
 | core | `scenes/core/main.tscn` | [docs/core.md](docs/core.md) | 框架外壳与挂载点 |
-| flow | `scenes/flow/game_flow.tscn`（主场景） | [docs/flow.md](docs/flow.md) | 流程界面切换、赛事对阵与比赛挂载 |
-| run（部分） | `scripts/run/run_state.gd` | [docs/run.md](docs/run.md) | Run 数据、赛事与养成（数据与赛事部分已实现） |
+| flow | `scenes/flow/game_flow.tscn`（主场景） | [docs/flow.md](docs/flow.md) | 流程界面切换、基地路由与比赛挂载 |
+| run（部分） | `scripts/run/run_state.gd` | [docs/run.md](docs/run.md) | Run 数据、赛事与养成（数据、金币、经验与训练已实现） |
+| meta（基地部分） | `scenes/meta/base.tscn` | [docs/meta.md](docs/meta.md) | 基地面板：队伍锻炼（含技能栏/技能库拖拽装备）与赛程表/开赛 |
 | match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 单场比赛运行时、技能、AI 与地图地形 |
+
+### 主题路由（按任务主题查小节）
+
+按任务主题在下表查到小节后直接读该小节，不必从头检索整份文档。小节以标题为准、编号仅供浏览，标题可用 `grep` 命中；较长的节（`3.5.2 技能`、`3.5 球员`、各文档第 0 节）先在节内 `grep` 关键词，再读命中行附近。表里没有的主题，按第 0 节第 3 条的办法定位。
+
+| 任务主题 | 文档与小节 | 代码/数据出处 |
+| --- | --- | --- |
+| 技能的定义与效果 | [match.md](docs/match.md) · `3.5.2 技能` | `scripts/match/skill.gd` 及同目录 `*_skill.gd`、`scenes/match/skill_table.tres` |
+| AI 如何使用技能 | [match.md](docs/match.md) · `7.13`～`7.30` 各小节，按标题定位 | `scripts/match/ai/` |
+| 角色模板与特质 | [match.md](docs/match.md) · `3.3.1 角色模板库`、`7.30 通用角色特质配置与六种效果` | `scripts/match/character_template.gd`、`scripts/match/trait_config.gd`、`scenes/match/character_table.tres` |
+| 预设队伍 | [match.md](docs/match.md) · `3.3.3 预设队伍` | `scenes/match/teams/` |
+| 球员数值口径 | [run.md](docs/run.md) · `2.2 球员档案`；[match.md](docs/match.md) · `3.5 球员` | `scripts/run/unit_profile.gd`、`scripts/match/unit.gd` |
+| 失衡、硬直 | [match.md](docs/match.md) · `3.5 球员` | — |
+| 经验与升级 | [match.md](docs/match.md) · `3.5.3 经验与升级` | — |
+| 地图与地形 | [match.md](docs/match.md) · `3.10 地图与地形` | `scripts/match/pitch.gd` |
+| 球与球物理 | [match.md](docs/match.md) · `3.4 球与球重生点`、`6. 球物理` | — |
+| 球门、开球、进球与计分 | [match.md](docs/match.md) · `3.6 球门`、`3.8 开球与倒计时`、`8. 得分与重置` | — |
+| 比赛状态、暂停、结束与结算 | [match.md](docs/match.md) · `4. 比赛状态`、`9. 结束与结算` | — |
+| 玩家输入 | [match.md](docs/match.md) · `5.2 输入（玩家，已实现）` | — |
+| HUD 与界面层 | [match.md](docs/match.md) · `3.7 计分板与 UI 层`、`10. HUD 与反馈` | — |
+| 赛前准备、选队与淘汰赛 | [flow.md](docs/flow.md) · `6.`～`9.` 各小节；流程总览看 `0. 当前实现` | `scripts/flow/game_flow.gd`、`scripts/flow/match_prepare.gd` |
+| 金币、招募、训练与结算 | [run.md](docs/run.md) · `0. 当前实现（部分）`、`4. 招募`、`5. 训练`、`7. 比赛结算` | `scripts/run/run_state.gd` |
+| 基地界面 | [meta.md](docs/meta.md) · `0. 当前实现`、`2. 信息架构`、`4. 交互规则` | `scripts/meta/` |
+| 框架外壳与挂载点 | [core.md](docs/core.md) · `5. 玩法模块接入` | — |
+| 作者工具（技能试验场、AI 观察场） | [match.md](docs/match.md) · `7.16 AI 观察场`、`7.25 技能试验场` | `scripts/tools/skill_lab.gd` |
+| 新队伍与新角色设计稿 | 先读 [team_design_template.md](docs/team_design_template.md)，再查本表“技能的定义与效果”“角色模板与特质”“球员数值口径”三行 | — |
+| 机制依据与改动原因 | [design_decisions.md](docs/design_decisions.md) · 决策表，按决策编号查 | — |
 
 ## 6. 设计态模块（未建，勿当现状）
 
-以下模块只在文档中定义，没有对应目录、场景、脚本、Autoload 或输入映射。实现前必须先读正式决策与设计文档，并得到用户明确授权。`match` 与 `run` 已部分实现，只登记在第 5 节；未实现部分仍按设计态处理。
+以下模块只在文档中定义，没有对应目录、场景、脚本、Autoload 或输入映射。实现前必须先读正式决策与设计文档，并得到用户明确授权。`match`、`run` 与 `meta` 已部分实现，只登记在第 5 节；未实现部分仍按设计态处理。
 
 | 模块 | 计划职责 | 设计文档 |
 | --- | --- | --- |
-| meta | 俱乐部 Hub：阵容、招募、训练、战术、开赛 | [docs/meta.md](docs/meta.md) |
 | ui | 共享主题/通用控件（暂不单列） | 待有复用需求再建 |
 
 跨模块的总规则、数据流与待确认决策见 [docs/game_framework.md](docs/game_framework.md)；正式机制见 [docs/design_decisions.md](docs/design_decisions.md)。
@@ -165,14 +195,15 @@ E:\Godot\MegaStrike\
 - **长条目拆短行**：状态与接口条目按实体/参数拆分，避免单行数百字；便于 `grep` 与局部 `edit`。
 - **不记录可调参数的具体数值**：只写名字、作用与所在节点，不写默认值或调参值；结构性常量（碰撞层、视口基准尺寸、数据格式等）可以保留。
 - 文档按模块拆分，较长文档开头有小节目录；新增文档要能让 `grep` 直接定位小节。
+- **主题路由同步**：第 5 节主题路由引用的小节新增、改名或删除时同步改表；出现常查的新主题时补一行，不把整份目录抄进表里。
 - 每次更新在回复中列出改动的文件与小节。
 
 ## 8. 跨模块注意事项
 
-- **默认不写代码**：`meta` 目前只有文档；`run` 已有数据部分，`core`、`flow`、`match` 已有部分实现（摘要见第 1 节）。新增任何实现需用户当轮明确授权，不要因为“先搭个空场景”就创建目录、Autoload 或输入映射。
+- **默认不写代码**：`meta` 已有基地界面，`run` 已有数据、金币与训练部分，`core`、`flow`、`match` 已有部分实现（摘要见第 1 节）。新增任何实现需用户当轮明确授权，不要因为“先搭个空场景”就创建目录、Autoload 或输入映射。
 - **草案不是实施依据**：`docs/game_framework.md` 与 `run/meta/match` 都是草案；实施时机制有变，以 [docs/design_decisions.md](docs/design_decisions.md) 的正式决策为准。正式版未覆盖的机制仍是未决项。
 - **方向已确认，细则未定**：肉鸽弹球足球、教练兼守门员、养成循环已确认；视角、操控范围、比赛形式、Run 终止条件等仍是待定项，先读 [docs/game_framework.md](docs/game_framework.md) 第 16 节。
-- **不要让设计文档变成现状**：`docs/meta.md` 标注为设计态；`run.md`、`match.md` 中已实现的小节以“已实现”标注，其余仍是设计态。现状摘要以本文件第 1 节为准，已实现明细以对应 `docs/<模块>.md` 的“当前实现”小节为准；两者冲突时停下核对。
+- **不要让设计文档变成现状**：`docs/meta.md` 仅基地界面已实现（第 0 节），其余为设计态；`run.md`、`match.md` 中已实现的小节以“已实现”标注，其余仍是设计态。现状摘要以本文件第 1 节为准，已实现明细以对应 `docs/<模块>.md` 的“当前实现”小节为准；两者冲突时停下核对。
 - **数据归属**：Run 级数据（金币/阵容/战术/战绩）归 `run`；比赛瞬时数据归 `match`；Hub 本地 UI 状态归 `meta`。任何实现都必须保持这个边界。
 - **比赛结算只一次**：奖励、战绩、场次只能由 `run` 的结算接口写入一次；UI 不重复结算。
 - **无 Autoload/事件总线/存档**：目前没有；是否需要、何时加，要在实现前确认并登记。

@@ -1,0 +1,171 @@
+extends AiSkillEvaluator
+
+## 云手的 AI 评估：技能瞬间结算，不预测前摇位移；逐个方向检查矩形内的敌人与球。
+## 轻攻击的控制收益由敌人评估参数 control=false 表示。
+func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var skill_name := "云手"
+	var has_slot := false
+	var reason_code := "no_slot"
+	var reason_text := "无云手栏位"
+	for slot in range(self_state.skills.size()):
+		var cloud := self_state.skills[slot] as CloudHandSkill
+		if cloud == null:
+			continue
+		has_slot = true
+		var block_reason := ai._skill_block_reason(self_state, slot)
+		if not block_reason.is_empty():
+			reason_code = "unavailable"
+			reason_text = block_reason
+			continue
+		var option := _choose_cloud_hand_option(world, self_state, cloud)
+		if not option.has("direction"):
+			reason_code = String(option.get("reason_code", "no_target"))
+			reason_text = String(option.get("reason_text", "云手范围内没有可攻击目标"))
+			continue
+		var heading: Vector2 = option["direction"]
+		var value := float(option["score"])
+		var purpose := String(option.get("purpose", "打血量"))
+		var target_label := String(option.get("target_label", "敌"))
+		var action_text := "云手·%s·%s(%.2f)" % [purpose, target_label, value]
+		ai._offer_skill(
+			slot, heading, skill_name, target_label, purpose, value, action_text,
+			float(option["floor"]), bool(option.get("ball_contact", false)), false,
+			option.get("actual_ball_contact") as ActualBallContact)
+		return
+	if not has_slot:
+		ai._clear_skill_decision(skill_name)
+		return
+	ai._report_skill_decision(world, skill_name, false, "", 0.0, 0.0, reason_code, reason_text)
+
+
+## 云手带近战词条，冲撞期间仍可评估并正常释放。
+func has_melee_skill(self_state: WorldView.UnitSnapshot) -> bool:
+	for skill in self_state.skills:
+		if skill is CloudHandSkill:
+			return true
+	return false
+
+
+## 在矩形范围内的球与敌人中择优；命中判定、球路判断与提交共用最终瞄准方向。
+func _choose_cloud_hand_option(
+	world: WorldView, self_state: WorldView.UnitSnapshot, cloud: CloudHandSkill
+) -> Dictionary:
+	var reach := maxf(cloud.reach, 0.0)
+	var width := maxf(cloud.width, 0.0)
+	if reach <= 0.0 or width <= 0.0:
+		return {"reason_code": "no_range", "reason_text": "云手没有有效范围"}
+	var velocity_scale := clampf(1.0 - ai.prediction_error, 0.0, 1.0)
+	var ball_floor := maxf(AiController.SKILL_MIN_ADVANTAGE, maxf(ai.missile_min_ball_score, 0.0))
+	var best := {}
+	var best_value := -INF
+	var saw_enemy := false
+	var saw_invulnerable := false
+	var predicted_ball := world.predict_ball_position(0.0, velocity_scale)
+	var ball_offset := predicted_ball - self_state.position
+	if not world.ball_attack_protected and ball_offset.length() > 0.001 \
+			and ball_offset.length() <= reach + world.ball_radius:
+		var ball_direction := ball_offset.normalized()
+		if _point_in_rect(
+			self_state.position, ball_direction, predicted_ball, world.ball_radius, reach, width):
+			var heading := ai._apply_aim_error(world, ball_direction, 1.0)
+			if _point_in_rect(
+				self_state.position, heading, predicted_ball, world.ball_radius, reach, width):
+				var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
+				var route_value := float(route["value"])
+				if not String(route["purpose"]).is_empty():
+					var enemy_value := 0.0
+					for other in world.units:
+						if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
+							continue
+						if not _point_in_rect(
+							self_state.position, heading, other.position,
+							other.body_radius, reach, width):
+							continue
+						var advantage := ai._evaluate_enemy_skill_advantage(
+							world, other, cloud.damage, false, ai.heavy_punch_ball_range)
+						enemy_value += float(advantage["value"]) * 0.6
+					var gross := route_value + enemy_value
+					if gross >= ball_floor and gross > best_value:
+						var contact := ActualBallContact.make(
+							true, 1.0, predicted_ball, heading, cloud.ball_kick_speed,
+							ActualBallContact.Kind.PRIMARY,
+							ActualBallContact.Source.AREA_SWEEP, true)
+						contact.purpose = String(route["purpose"])
+						best = {
+							"direction": heading,
+							"score": gross,
+							"purpose": String(route["purpose"]),
+							"target_label": "球" if enemy_value <= 0.0 else "球+敌",
+							"floor": ball_floor,
+							"ball_contact": true,
+							"actual_ball_contact": contact,
+						}
+						best_value = gross
+
+	for other in world.units:
+		if other.team == ai.team or other.unit == ai.unit:
+			continue
+		if other.invulnerable:
+			saw_invulnerable = true
+			continue
+		saw_enemy = true
+		var direction := other.position - self_state.position
+		if direction.is_zero_approx():
+			continue
+		direction = direction.normalized()
+		if not _point_in_rect(
+			self_state.position, direction, other.position, other.body_radius, reach, width):
+			continue
+		var heading := ai._apply_aim_error(world, direction, 1.0)
+		if not _point_in_rect(
+			self_state.position, heading, other.position, other.body_radius, reach, width):
+			continue
+		var advantage := ai._evaluate_enemy_skill_advantage(
+			world, other, cloud.damage, false, ai.heavy_punch_ball_range)
+		var gross := float(advantage["value"])
+		var contact: ActualBallContact = null
+		if not world.ball_attack_protected and _point_in_rect(
+			self_state.position, heading, predicted_ball, world.ball_radius, reach, width):
+			var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
+			gross += float(route["value"])
+			contact = ActualBallContact.make(
+				true, 1.0, predicted_ball, heading, cloud.ball_kick_speed,
+				ActualBallContact.Kind.INCIDENTAL,
+				ActualBallContact.Source.AREA_SWEEP, true)
+			contact.purpose = String(route["purpose"])
+		if gross < AiController.SKILL_MIN_ADVANTAGE or gross <= best_value:
+			continue
+		var label := "敌" if contact == null else "敌+球"
+		var target_name := other.unit.display_name if other.unit != null else ""
+		if not target_name.is_empty():
+			label += "·%s" % target_name
+		best = {
+			"direction": heading,
+			"score": gross,
+			"purpose": String(advantage["purpose"]),
+			"target_label": label,
+			"floor": AiController.SKILL_MIN_ADVANTAGE,
+			"ball_contact": false,
+			"actual_ball_contact": contact,
+		}
+		best_value = gross
+
+	if best.is_empty():
+		if saw_enemy:
+			return {"reason_code": "low_value", "reason_text": "云手范围内目标收益不足"}
+		if saw_invulnerable:
+			return {"reason_code": "target_invulnerable", "reason_text": "目标处于跳跃空中"}
+		return {"reason_code": "no_target", "reason_text": "云手范围内没有可攻击的敌人"}
+	return best
+
+
+## 目标圆是否落在以 origin 为起点、朝 direction 的云手矩形内。
+func _point_in_rect(
+	origin: Vector2, direction: Vector2, target_position: Vector2,
+	target_radius: float, reach: float, width: float
+) -> bool:
+	var offset := target_position - origin
+	var forward_distance := offset.dot(direction)
+	if forward_distance + target_radius < 0.0 or forward_distance - target_radius > maxf(reach, 0.0):
+		return false
+	return absf(offset.dot(direction.orthogonal())) - target_radius <= maxf(width, 0.0) * 0.5

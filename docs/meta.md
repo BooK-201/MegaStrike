@@ -1,12 +1,13 @@
-# meta — 俱乐部 Hub（草案 v0.1-draft）
+# meta — 俱乐部 Hub（草案 v0.1-draft，基地界面已实现）
 
-> **状态**：设计态，未实现。当前没有 `scenes/meta/`、`scripts/meta/` 或 Hub 场景。
+> **状态**：基地界面已实现（`scenes/meta/base.tscn`、`scripts/meta/base.gd`）；本文其余内容（招募、战术、重置 Run、战绩等）仍为设计态。**本模块已实现明细的唯一来源是本文第 0 节“当前实现”**；摘要见 [project_index.md](../project_index.md) 第 1 节。
 > **效力**：本文是草案；机制以 [docs/design_decisions.md](design_decisions.md) 的 `CONFIRMED` 决策为准，冲突时正式版优先。
 > 本文只描述 Hub 的信息架构与交互行为；实现需用户明确授权。
 > 上位文档：[docs/game_framework.md](game_framework.md)；数据规则见 [docs/run.md](run.md)。
 
 ## 目录
 
+- [0. 当前实现](#0-当前实现)
 - [1. 职责](#1-职责)
 - [2. 信息架构](#2-信息架构)
 - [3. 页面状态](#3-页面状态)
@@ -16,6 +17,20 @@
 - [7. 边界](#7-边界)
 - [8. 验收](#8-验收)
 - [9. 待定](#9-待定)
+
+## 0. 当前实现
+
+- 场景与脚本：`scenes/meta/base.tscn`（根节点 `Base`）挂载 `scripts/meta/base.gd`，界面由脚本构建并挂载到 `Main.UILayer`；流程层调用 `show_run(run, character_table, skill_table)` 传入 `RunState` 与角色表、技能表。每次刷新都直接读取 `RunState`，不缓存金币或阵容副本。
+- 顶栏：标题“基地”、当前奖金（`RunState.coins`）、面板切换“队伍”/“赛程表”，下方显示赛事状态与操作反馈。
+- 队伍面板：左侧列出 `roster` 全员（名称、等级、位置、特质、已装备技能）；右侧为选中队员的锻炼页，自上而下为头像与名字、等级与经验值、速度/力量/稳定（稳定显示 `UnitProfile.max_health`）、两个技能栏（显示已装备技能、强化等级与冷却缩减）与技能库、学习新技能；页面文案不使用括号与注释，全部通过 `RunState` 接口读写（D-174、D-179）：
+  - 锻炼升级：`train_level_up(profile_id)`，消耗当前等级经验阈值与奖金，同时提升移动速度、攻击力与最大生命值；费用 `get_level_up_cost()`，经验由比赛累计且溢出保留；不可操作原因 `get_level_up_block_reason()`。
+  - 装备、卸下与交换技能：技能库列出 `learned_skill_ids` 全部已学技能；已学会技能可从技能库拖到技能栏装备、从技能栏拖回技能库卸下、两栏之间互拖交换，分别调用 `train_equip_skill(profile_id, skill_id, slot)` 与 `train_unequip_skill(profile_id, slot)`；不可操作原因 `get_equip_skill_block_reason()`、`get_unequip_skill_block_reason()`。
+  - 学习新技能：选项来自 `SkillTable` 中尚未学会的技能，预览显示冷却、词条与描述；`train_learn_skill(profile_id, skill_id, skill_table)`，学会后加入技能库、不自动装备；不可操作原因 `get_learn_skill_block_reason()`。
+  - 强化技能：按槽位 `train_upgrade_skill(profile_id, slot)`，按钮与费用显示在对应技能栏位下方；费用 `get_skill_upgrade_cost()`；不可操作原因 `get_skill_upgrade_block_reason()`。
+  - 操作成功显示结果提示并刷新；不可操作时按钮禁用并显示原因；失败不改变状态。
+- 赛程表面板：按四轮列展示 `TournamentState` 的全部对局（晋级、淘汰、待定与本队标记，D-139）；点击任意席位在右侧查看信息——本队显示阵容摘要，对手显示该队模板成员的名字、特质、简介、基础数值与技能，当前轮对手另有标记。操作按钮：赛事未结束时显示“进入<当前轮>准备”，发出 `start_match_requested`；赛事已结束时显示“开始新赛事”，发出 `new_tournament_requested`。切换期间锁定重复点击。
+- 流程接入：`flow` 在角色选择确认后与结算界面确认后进入基地；收到 `start_match_requested` 进入比赛准备，收到 `new_tournament_requested` 清空当前 Run 并回到角色选择。
+- 未实现：招募、战术、重置 Run 二次确认、战绩、通知与存档；旧对阵表场景保留但不再由流程路由（见 [docs/flow.md](flow.md) 第 0 节）。
 
 ## 1. 职责
 
@@ -123,6 +138,8 @@ Hub
 - 若后续加入“刷新招募池”，需单独设计，不混入首版。
 
 ### 4.3 训练
+
+> 正式版已由 D-174 确定：当前实现的训练为锻炼升级、学习新技能与强化技能，见第 0 节；以下属性训练是未实现的草案，不作为实施依据。
 
 1. 选中球员。
 2. 选择要训练的属性。

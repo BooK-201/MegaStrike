@@ -52,6 +52,7 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	if placements.is_empty():
 		return false
 	var barriers: Array[TofuBarrier] = []
+	var barrier_lifetime := unit.query_barrier_duration(lifetime, self)
 	for placement in placements:
 		var radial_direction: Vector2 = placement["direction"]
 		var barrier := BARRIER_SCENE.instantiate() as TofuBarrier
@@ -60,7 +61,7 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 				spawned.dismiss()
 			return false
 		barrier.configure(
-			unit, slot, barrier_radius, travel_speed, lifetime,
+			unit, slot, barrier_radius, travel_speed, barrier_lifetime,
 			damage, knockback_speed, knockback_duration, ball_kick_speed,
 			unit.global_position + radial_direction * float(placement["start_radius"]),
 			unit.global_position + radial_direction * float(placement["stop_radius"]))
@@ -68,6 +69,11 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 		barriers.append(barrier)
 
 	unit.start_skill_cooldown(slot, cooldown)
+	return true
+
+
+## 产物为屏障，供特质按产物类别识别。
+func produces_barrier() -> bool:
 	return true
 
 

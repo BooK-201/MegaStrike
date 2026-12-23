@@ -1,11 +1,11 @@
 extends Node
 
 ## 游戏流程骨架：
-## 主界面 → 角色选择 → 16 队淘汰赛对阵表 → 比赛准备 → 比赛 → 结算 → 对阵表 → …
-## 止步或夺冠后本次 Run 结束，点击“开始新赛事”回到角色选择。
+## 主界面 → 角色选择 → 基地 → 比赛准备 → 比赛 → 结算 → 基地 → …
+## 基地含“队伍”与“赛程表”面板：训练队员、查看其他队伍并开赛；止步或夺冠后在赛程表开始新赛事回到角色选择。
 ##
-## 只负责界面切换，以及比赛场景的挂载与回收；比分、结束判定等比赛内规则由 match 负责。
-## 界面挂在 Main.UILayer，比赛根节点挂在 Main.World。
+## 只负责界面切换，以及比赛场景的挂载与回收；比分、结束判定等比赛内规则由 match 负责；
+## 奖金结算与训练规则由 run 负责。界面挂在 Main.UILayer，比赛根节点挂在 Main.World。
 
 enum FlowPhase { SCREEN, PREPARE, STARTING, PLAYING, PAUSING, PAUSED, RESUMING }
 
@@ -14,11 +14,14 @@ const MAIN_MENU_SCENE: PackedScene = preload("res://scenes/flow/main_menu.tscn")
 const CHARACTER_SELECT_SCENE: PackedScene = preload("res://scenes/flow/character_select.tscn")
 const MATCH_PREPARE_SCENE: PackedScene = preload("res://scenes/flow/match_prepare.tscn")
 const MATCH_RESULT_SCENE: PackedScene = preload("res://scenes/flow/match_result.tscn")
-const TOURNAMENT_BRACKET_SCENE: PackedScene = preload("res://scenes/flow/tournament_bracket.tscn")
+const BASE_SCENE: PackedScene = preload("res://scenes/meta/base.tscn")
 const PITCH_SCENE: PackedScene = preload("res://scenes/match/pitch.tscn")
 
 ## 角色模板表；选角与 Run 生成共用同一份只读数据。
 const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
+
+## 技能表；基地学习技能时用于校验技能与显示说明。
+const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
 
 ## 地图预设表；每场准备前按 Run 种子随机选一张。
 const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
@@ -98,27 +101,35 @@ func _show_character_select() -> void:
 	_show_screen(CHARACTER_SELECT_SCENE, _on_character_select_confirmed, "confirmed")
 
 
-## 显示当前届赛事对阵表；未结束时进入当前轮准备，结束后按钮开始新赛事。
-func _show_tournament_bracket() -> void:
+## 显示基地界面；由基地请求开始当前轮比赛，或赛事结束后开始新赛事。
+func _show_base() -> void:
 	if _run == null or _run.tournament == null:
-		push_error("无法显示对阵表：Run 或赛事尚未创建。")
+		push_error("无法显示基地：Run 或赛事尚未创建。")
 		return
-	_show_screen(TOURNAMENT_BRACKET_SCENE, _on_tournament_bracket_advanced)
-	_screen.call("show_tournament", _run.tournament)
+	_clear_screen()
+	_screen = BASE_SCENE.instantiate()
+	_main.mount_ui(_screen)
+	_screen.connect("start_match_requested", _on_base_start_match_requested)
+	_screen.connect("new_tournament_requested", _on_base_new_tournament_requested)
+	_phase = FlowPhase.SCREEN
+	_screen.call("show_run", _run, CHARACTER_TABLE, SKILL_TABLE)
 
 
-func _on_tournament_bracket_advanced() -> void:
-	if _run == null or _run.tournament == null:
-		return
-	if _run.tournament.is_finished:
-		_clear_pitch()
-		_run = null
-		_current_map = null
-		_current_enemy_team = null
-		_current_round_index = -1
-		_show_character_select()
+func _on_base_start_match_requested() -> void:
+	if _run == null or _run.tournament == null or _run.tournament.is_finished:
 		return
 	_show_match_prepare()
+
+
+func _on_base_new_tournament_requested() -> void:
+	if _run == null or _run.tournament == null or not _run.tournament.is_finished:
+		return
+	_clear_pitch()
+	_run = null
+	_current_map = null
+	_current_enemy_team = null
+	_current_round_index = -1
+	_show_character_select()
 
 
 func _show_match_prepare() -> void:
@@ -147,8 +158,8 @@ func _show_match_prepare() -> void:
 		_screen.connect("start_transition_finished", _on_start_ui_transition_finished)
 		_screen.connect("pause_transition_finished", _on_pause_ui_transition_finished)
 		_screen.connect("resume_transition_finished", _on_resume_ui_transition_finished)
-		var enemy_text := _describe_tournament_opponent()
-		_screen.call("show_run", _run, _current_map, _current_enemy_team, enemy_text, _pitch)
+		var stage_text := _current_stage_name()
+		_screen.call("show_run", _run, _current_map, _current_enemy_team, stage_text, _pitch)
 	_phase = FlowPhase.PREPARE
 
 
@@ -173,24 +184,11 @@ func _roll_next_match_map() -> MapPreset:
 	return candidates[index]
 
 
-## 准备界面显示的对手摘要：当前轮次、种子序号、队伍名 + 按槽位顺序的成员角色名。
-func _describe_tournament_opponent() -> String:
+## 准备界面顶栏显示的当前比赛阶段名。
+func _current_stage_name() -> String:
 	if _run == null or _run.tournament == null:
 		return "—"
-	var opponent := _run.tournament.get_player_opponent()
-	if opponent == null or opponent.team == null:
-		return "—"
-
-	var names := PackedStringArray()
-	for character_id in opponent.team.character_ids:
-		var template := CHARACTER_TABLE.get_by_id(character_id)
-		names.append(template.name if template != null else String(character_id))
-	return "%s · %d号种子 %s（%s）" % [
-		_run.tournament.get_current_round_name(),
-		opponent.seed,
-		opponent.display_name,
-		"、".join(names),
-	]
+	return _run.tournament.get_current_round_name()
 
 
 func _show_match_result(
@@ -199,7 +197,7 @@ func _show_match_result(
 	match_score: Vector2i,
 	tournament_text: String
 ) -> void:
-	_show_screen(MATCH_RESULT_SCENE, _show_tournament_bracket)
+	_show_screen(MATCH_RESULT_SCENE, _show_base)
 	_screen.call(
 		"show_summary", experience_entries, player_stats, match_score.x, match_score.y, tournament_text
 	)
@@ -354,6 +352,16 @@ func _on_match_finished() -> void:
 		tournament_text = _run.record_tournament_result(
 			match_score.x, match_score.y, _current_round_index
 		)
+		if not tournament_text.is_empty():
+			tournament_text += "\n本场奖金 +%d（当前奖金 %d）" % [
+				_run.last_prize_awarded, _run.coins
+			]
+			tournament_text += "\n本场结束经验 +%d" % _run.last_experience_awarded
+			# 结束经验已并入队员资料：重新读取摘要以带上最终经验进度，并标记结束经验供结算界面合计。
+			if _pitch != null and is_instance_valid(_pitch):
+				experience_entries = _pitch.get_match_experience_summary()
+			for entry in experience_entries:
+				entry["end_experience"] = _run.last_experience_awarded
 	_clear_pitch()
 	_phase = FlowPhase.SCREEN
 	_show_match_result(experience_entries, player_stats, match_score, tournament_text)
@@ -363,7 +371,7 @@ func _on_main_menu_advanced() -> void:
 	_show_character_select()
 
 
-## 选角确认：按种子创建 Run，生成玩家本人与四名随机队友，创建 16 队赛事并显示对阵表。
+## 选角确认：按种子创建 Run，生成玩家本人与四名随机队友，创建 16 队赛事并进入基地赛程表。
 func _on_character_select_confirmed(character_id: StringName, seed_text: String) -> void:
 	var run := RunState.new()
 	if not run.start_new_run(_resolve_seed(seed_text), character_id, CHARACTER_TABLE):
@@ -377,7 +385,7 @@ func _on_character_select_confirmed(character_id: StringName, seed_text: String)
 		return
 
 	_run = run
-	_show_tournament_bracket()
+	_show_base()
 
 
 ## 种子文本转整数：留空时用全局随机生成；数字直接使用；其他文本按哈希固定映射。

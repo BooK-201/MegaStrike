@@ -16,6 +16,35 @@ const POSITION_COUNT: int = 3
 ## 上场位置名称；顺序与球场我方重生点槽位（门将、前锋上、前锋下）一致。
 const POSITION_NAMES: Array[String] = ["门将", "前锋（上）", "前锋（下）"]
 
+## 开局奖金（D-173）。
+const STARTING_COINS: int = 0
+
+## 每场结算的基础奖金：胜利、失败；以及我方每个进球追加的奖金（D-173）。
+const MATCH_WIN_PRIZE: int = 1200
+const MATCH_LOSS_PRIZE: int = 500
+const MATCH_GOAL_PRIZE_BONUS: int = 120
+
+## 每场结算时发给全体队员的比赛结束经验：胜利、失败（D-179）。
+const MATCH_WIN_EXPERIENCE: int = 500
+const MATCH_LOSS_EXPERIENCE: int = 250
+
+## 训练升级花费：基础值与随当前等级递增的步长（D-174）。
+const LEVEL_UP_BASE_COST: int = 120
+const LEVEL_UP_COST_STEP: int = 60
+
+## 训练升级带来的永久数值成长：移动速度、攻击力与稳定即最大生命值（D-174、D-179）。
+const LEVEL_UP_MOVE_SPEED_GAIN: float = 4.0
+const LEVEL_UP_ATTACK_POWER_GAIN: float = 3.0
+const LEVEL_UP_MAX_HEALTH_GAIN: float = 10.0
+
+## 学习新技能（加入技能库）的固定花费（D-174）。
+const LEARN_SKILL_COST: int = 200
+
+## 强化技能花费：基础值与随当前强化等级递增的步长；强化等级上限（D-175）。
+const SKILL_UPGRADE_BASE_COST: int = 100
+const SKILL_UPGRADE_COST_STEP: int = 80
+const MAX_SKILL_ENHANCEMENT_LEVEL: int = 5
+
 ## 本轮随机种子。
 var run_seed: int = 0
 
@@ -30,6 +59,15 @@ var roster: Array[UnitProfile] = []
 ## 同一 profile 最多占用一个位置。
 ## 比赛结束后不重置，因此下一次准备阶段自动沿用上一场的选择。
 var lineup: Array[StringName] = [&"", &"", &""]
+
+## 当前可用奖金；只由比赛结算与锻炼接口改变，不允许为负。
+var coins: int = STARTING_COINS
+
+## 最近一次比赛结算发放的奖金；仅供结算界面展示，不参与计算。
+var last_prize_awarded: int = 0
+
+## 最近一次比赛结算发给每名队员的结束经验；仅供结算界面展示，不参与计算（D-179）。
+var last_experience_awarded: int = 0
 
 ## 种子随机流；只允许种子驱动的队友生成使用。
 var _seed_rng := RandomNumberGenerator.new()
@@ -89,6 +127,9 @@ func start_new_run(
 
 	roster = new_roster
 	lineup = [player_profile.id, &"", &""]
+	coins = STARTING_COINS
+	last_prize_awarded = 0
+	last_experience_awarded = 0
 	run_seed = seed_value
 	_seed_rng.seed = run_seed
 	_map_rng.seed = hash("%d:map" % seed_value)
@@ -105,18 +146,33 @@ func start_tournament(team_table: TeamTable, player_label: String = "你") -> bo
 	if not new_tournament.start(team_table, player_label):
 		return false
 	tournament = new_tournament
+	last_prize_awarded = 0
+	last_experience_awarded = 0
 	return true
 
 
 ## 记录玩家在 round_index 轮的赛事结果：x 为我方得分，y 为对手得分；先校验再交给赛事推进。
-## 返回结算文案；比分非法、轮次不匹配或本场已经结算时不改状态并返回空字符串。
+## 返回结算文案；比分非法、轮次不匹配或本场已经结算时不改状态、不发奖励并返回空字符串。
+## 结算成功时按胜负与我方进球数一次性发放奖金（D-173），并给全体队员发放结束经验（D-179）；同一场不会重复发放。
 func record_tournament_result(own_score: int, enemy_score: int, round_index: int) -> String:
 	if tournament == null or tournament.is_finished:
 		return ""
 	if own_score < 0 or enemy_score < 0 or own_score == enemy_score:
 		push_error("RunState：赛事比分为平局或负数，无法用于淘汰赛结算。")
 		return ""
-	return tournament.record_player_result(own_score > enemy_score, round_index)
+	var player_won := own_score > enemy_score
+	var result_text := tournament.record_player_result(player_won, round_index)
+	if result_text.is_empty():
+		return ""
+	last_prize_awarded = (
+		(MATCH_WIN_PRIZE if player_won else MATCH_LOSS_PRIZE) + own_score * MATCH_GOAL_PRIZE_BONUS
+	)
+	coins += last_prize_awarded
+	last_experience_awarded = MATCH_WIN_EXPERIENCE if player_won else MATCH_LOSS_EXPERIENCE
+	for profile in roster:
+		if profile != null:
+			profile.gain_experience(last_experience_awarded)
+	return result_text
 
 
 ## 抽取下一场地图索引；每次调用推进独立地图随机流。
@@ -181,6 +237,180 @@ func swap_lineup_slots(slot_a: int, slot_b: int) -> bool:
 	var swapped := lineup[slot_a]
 	lineup[slot_a] = lineup[slot_b]
 	lineup[slot_b] = swapped
+	return true
+
+
+## 训练升级的当前花费；找不到队员时返回 -1。
+func get_level_up_cost(profile_id: StringName) -> int:
+	var profile := get_profile_by_id(profile_id)
+	if profile == null:
+		return -1
+	return LEVEL_UP_BASE_COST + LEVEL_UP_COST_STEP * maxi(profile.level - UnitProfile.INITIAL_LEVEL, 0)
+
+
+## 强化某栏位技能的当前花费；队员、栏位、技能无效或已达上限时返回 -1。
+func get_skill_upgrade_cost(profile_id: StringName, slot: int) -> int:
+	var profile := get_profile_by_id(profile_id)
+	if profile == null or slot < 0 or slot >= profile.skill_ids.size():
+		return -1
+	if slot >= profile.skill_enhancement_levels.size():
+		return -1
+	if profile.skill_ids[slot] == &"" or profile.skill_enhancement_levels[slot] >= MAX_SKILL_ENHANCEMENT_LEVEL:
+		return -1
+	return SKILL_UPGRADE_BASE_COST + SKILL_UPGRADE_COST_STEP * profile.skill_enhancement_levels[slot]
+
+
+## 训练升级校验：需要经验达到当前升级阈值且奖金足够（D-179）；可执行时返回空字符串。
+func get_level_up_block_reason(profile_id: StringName) -> String:
+	var profile := get_profile_by_id(profile_id)
+	if profile == null:
+		return "找不到该队员。"
+	var needed := profile.get_experience_to_next_level()
+	if profile.experience < needed:
+		return "经验不足：需要 %d，当前 %d。" % [needed, profile.experience]
+	var cost := get_level_up_cost(profile_id)
+	if coins < cost:
+		return "奖金不足：需要 %d，当前 %d。" % [cost, coins]
+	return ""
+
+
+## 学习新技能校验：把技能加入技能库（D-179）；可执行时返回空字符串。
+func get_learn_skill_block_reason(
+	profile_id: StringName, skill_id: StringName, skill_table: SkillTable
+) -> String:
+	var profile := get_profile_by_id(profile_id)
+	if profile == null:
+		return "找不到该队员。"
+	if skill_table == null or skill_id == &"" or skill_table.get_by_id(skill_id) == null:
+		return "技能不存在。"
+	if profile.learned_skill_ids.has(skill_id):
+		return "已经学会该技能。"
+	if coins < LEARN_SKILL_COST:
+		return "奖金不足：需要 %d，当前 %d。" % [LEARN_SKILL_COST, coins]
+	return ""
+
+
+## 装备技能校验：技能必须已学会，目标栏位必须存在；可执行时返回空字符串（D-179）。
+func get_equip_skill_block_reason(profile_id: StringName, skill_id: StringName, slot: int) -> String:
+	var profile := get_profile_by_id(profile_id)
+	if profile == null:
+		return "找不到该队员。"
+	if slot < 0 or slot >= profile.skill_ids.size():
+		return "技能栏位不存在。"
+	if skill_id == &"" or not profile.learned_skill_ids.has(skill_id):
+		return "尚未学会该技能。"
+	if profile.skill_ids[slot] == skill_id:
+		return "该技能已装备在此栏位。"
+	return ""
+
+
+## 卸下技能校验：栏位必须存在且已装备技能；可执行时返回空字符串（D-179）。
+func get_unequip_skill_block_reason(profile_id: StringName, slot: int) -> String:
+	var profile := get_profile_by_id(profile_id)
+	if profile == null:
+		return "找不到该队员。"
+	if slot < 0 or slot >= profile.skill_ids.size():
+		return "技能栏位不存在。"
+	if profile.skill_ids[slot] == &"":
+		return "该栏位没有技能。"
+	return ""
+
+
+## 强化技能校验；栏位必须有技能且未达强化上限。可执行时返回空字符串。
+func get_skill_upgrade_block_reason(profile_id: StringName, slot: int) -> String:
+	var profile := get_profile_by_id(profile_id)
+	if profile == null:
+		return "找不到该队员。"
+	if slot < 0 or slot >= profile.skill_ids.size():
+		return "技能栏位不存在。"
+	if profile.skill_ids[slot] == &"":
+		return "该栏位没有技能。"
+	if slot < profile.skill_enhancement_levels.size() and (
+		profile.skill_enhancement_levels[slot] >= MAX_SKILL_ENHANCEMENT_LEVEL
+	):
+		return "该技能已达强化上限。"
+	var cost := get_skill_upgrade_cost(profile_id, slot)
+	if coins < cost:
+		return "奖金不足：需要 %d，当前 %d。" % [cost, coins]
+	return ""
+
+
+## 花费经验与奖金让队员训练升级：扣除当前升级阈值经验（溢出保留），等级 +1，
+## 并永久提升移动速度、攻击力与稳定即最大生命值（D-174、D-179）；失败时不改状态。
+func train_level_up(profile_id: StringName) -> bool:
+	if not get_level_up_block_reason(profile_id).is_empty():
+		return false
+	var profile := get_profile_by_id(profile_id)
+	var cost := get_level_up_cost(profile_id)
+	profile.experience -= profile.get_experience_to_next_level()
+	profile.level += 1
+	profile.move_speed += LEVEL_UP_MOVE_SPEED_GAIN
+	profile.attack_power += LEVEL_UP_ATTACK_POWER_GAIN
+	profile.max_health += LEVEL_UP_MAX_HEALTH_GAIN
+	coins -= cost
+	return true
+
+
+## 花费奖金让队员学习新技能：加入技能库，不自动装备（D-174、D-179）；失败时不改状态。
+func train_learn_skill(
+	profile_id: StringName, skill_id: StringName, skill_table: SkillTable
+) -> bool:
+	if not get_learn_skill_block_reason(profile_id, skill_id, skill_table).is_empty():
+		return false
+	var profile := get_profile_by_id(profile_id)
+	profile.learned_skill_ids.append(skill_id)
+	coins -= LEARN_SKILL_COST
+	return true
+
+
+## 把已学会的技能装备到指定栏位：若该技能已装备在另一栏则交换两栏技能与强化等级；
+## 否则写入目标栏并清零该栏强化等级（D-179）；失败时不改状态。
+func train_equip_skill(profile_id: StringName, skill_id: StringName, slot: int) -> bool:
+	if not get_equip_skill_block_reason(profile_id, skill_id, slot).is_empty():
+		return false
+	var profile := get_profile_by_id(profile_id)
+	var other_slot := -1
+	for index in range(profile.skill_ids.size()):
+		if profile.skill_ids[index] == skill_id:
+			other_slot = index
+			break
+	if other_slot >= 0:
+		var swapped_skill := profile.skill_ids[slot]
+		profile.skill_ids[slot] = skill_id
+		profile.skill_ids[other_slot] = swapped_skill
+		if (
+			slot < profile.skill_enhancement_levels.size()
+			and other_slot < profile.skill_enhancement_levels.size()
+		):
+			var swapped_level := profile.skill_enhancement_levels[slot]
+			profile.skill_enhancement_levels[slot] = profile.skill_enhancement_levels[other_slot]
+			profile.skill_enhancement_levels[other_slot] = swapped_level
+		return true
+	profile.skill_ids[slot] = skill_id
+	if slot < profile.skill_enhancement_levels.size():
+		profile.skill_enhancement_levels[slot] = 0
+	return true
+
+
+## 把指定栏位的技能卸回技能库：清空该栏并清零该栏强化等级（D-179）；失败时不改状态。
+func train_unequip_skill(profile_id: StringName, slot: int) -> bool:
+	if not get_unequip_skill_block_reason(profile_id, slot).is_empty():
+		return false
+	var profile := get_profile_by_id(profile_id)
+	profile.skill_ids[slot] = &""
+	if slot < profile.skill_enhancement_levels.size():
+		profile.skill_enhancement_levels[slot] = 0
+	return true
+
+
+## 花费奖金强化队员指定栏位的技能：强化等级 +1（D-175）；失败时不改状态。
+func train_upgrade_skill(profile_id: StringName, slot: int) -> bool:
+	if not get_skill_upgrade_block_reason(profile_id, slot).is_empty():
+		return false
+	var profile := get_profile_by_id(profile_id)
+	var cost := get_skill_upgrade_cost(profile_id, slot)
+	profile.skill_enhancement_levels[slot] += 1
+	coins -= cost
 	return true
 
 
