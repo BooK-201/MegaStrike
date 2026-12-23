@@ -19,9 +19,15 @@ const SPEED_OPTIONS: Array[float] = [1.0, 0.5, 0.25, 2.0]
 const UI_LAYER := 10
 ## 右侧观察面板宽度；球场画面只占用其余区域。
 const SIDEBAR_WIDTH := 252.0
-## 右侧数据面板的两种模式。
+## 右侧数据面板的三种模式。
 const DATA_MODE_ALL := 0
 const DATA_MODE_SINGLE := 1
+const DATA_MODE_PERF := 2
+## 性能页低频刷新，避免文本构造本身成为主要开销。
+const PERF_REFRESH_INTERVAL_MS := 250
+## 自动性能采样的活动 AI 帧数与播放速度；只用于作者命令行采样。
+const AUTO_PERF_TICKS := 1800
+const AUTO_PERF_SPEED := 2.0
 
 ## 球场所在的世界节点；子节点按暂停状态一起停止。
 var _world: Node2D
@@ -77,6 +83,17 @@ var _data_mode := DATA_MODE_ALL
 var _single_index := 0
 ## 单人下拉当前条目签名；变化时重建条目。
 var _single_selector_signature := ""
+## 是否在本局启用性能采样；进入性能页或自动采样后保持开启，便于 A/B 观察面板开销。
+var _perf_sampling_enabled := false
+var _perf_detail_enabled := false
+var _last_perf_refresh_ms := 0
+var _last_process_us := 0
+## 命令行自动采样状态；不参与手动观察流程。
+var _auto_perf := false
+var _auto_perf_finished := false
+var _auto_perf_scenario := "baseline"
+var _auto_perf_ui := "perf"
+var _auto_perf_ticks := AUTO_PERF_TICKS
 var _header_label: Label
 var _pause_button: Button
 var _step_button: Button
@@ -86,7 +103,11 @@ var _config_button: Button
 var _hide_ui_button: Button
 var _all_mode_button: Button
 var _single_mode_button: Button
+var _perf_mode_button: Button
 var _single_selector: OptionButton
+var _perf_tool_row: HBoxContainer
+var _copy_report_button: Button
+var _perf_detail_button: Button
 var _data_label: Label
 var _config_overlay: Control
 var _config_title: Label
@@ -108,13 +129,16 @@ func _ready() -> void:
 	_load_characters()
 	_load_maps()
 	_init_default_config()
+	_parse_auto_perf_args()
 	_world = Node2D.new()
 	_world.name = "World"
 	_world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(_world)
 	_build_ui()
-	# 开局先停在配置浮层，点“开始”后才创建第一张球场。
+	# 开局先停在配置浮层，点“开始”后才创建第一张球场；自动采样参数会直接开局。
 	_open_config(true)
+	if _auto_perf:
+		_start_auto_perf()
 
 
 ## 让观察界面与球场 HUD 随窗口一起缩放；只改本场景打开期间的窗口设置，离开时还原。
@@ -146,7 +170,33 @@ func _restore_content_scale() -> void:
 
 
 func _process(_delta: float) -> void:
+	var now_us := Time.get_ticks_usec()
+	var frame_interval_us := now_us - _last_process_us if _last_process_us > 0 else 0
+	_last_process_us = now_us
+	var sampler := _get_perf_sampler()
+	if (
+		sampler != null and _started and not _match_ended
+		and not get_tree().paused and not _config_open and frame_interval_us > 0
+	):
+		sampler.record_frame(frame_interval_us)
+
+	if _auto_perf and not _auto_perf_finished and _started and sampler != null:
+		if sampler.get_tick_count() >= _auto_perf_ticks:
+			_finish_auto_perf()
+			return
+
+	if _ui_hidden or _config_open or not _started:
+		return
+	if _data_mode == DATA_MODE_PERF:
+		var now_ms := Time.get_ticks_msec()
+		if now_ms - _last_perf_refresh_ms < PERF_REFRESH_INTERVAL_MS:
+			return
+		_last_perf_refresh_ms = now_ms
+
+	var panel_started_us := Time.get_ticks_usec() if sampler != null else 0
 	_refresh_panels()
+	if sampler != null:
+		sampler.record_external("observation_panel", Time.get_ticks_usec() - panel_started_us)
 
 
 ## 离开场景树时解除暂停并还原窗口缩放设置，避免影响随后运行的场景。
@@ -302,6 +352,10 @@ func _build_ui() -> void:
 	_single_mode_button.toggle_mode = true
 	_single_mode_button.button_group = mode_group
 	mode_row.add_child(_single_mode_button)
+	_perf_mode_button = _make_button("性能", _on_perf_mode_pressed)
+	_perf_mode_button.toggle_mode = true
+	_perf_mode_button.button_group = mode_group
+	mode_row.add_child(_perf_mode_button)
 
 	_single_selector = OptionButton.new()
 	_single_selector.focus_mode = Control.FOCUS_NONE
@@ -309,6 +363,16 @@ func _build_ui() -> void:
 	_single_selector.visible = false
 	_single_selector.item_selected.connect(_on_single_selected)
 	sidebar_box.add_child(_single_selector)
+
+	_perf_tool_row = HBoxContainer.new()
+	_perf_tool_row.visible = false
+	sidebar_box.add_child(_perf_tool_row)
+	_copy_report_button = _make_button("复制报告", _on_copy_report_pressed)
+	_copy_report_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_perf_tool_row.add_child(_copy_report_button)
+	_perf_detail_button = _make_button("技能细分: 关", _on_perf_detail_pressed)
+	_perf_detail_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_perf_tool_row.add_child(_perf_detail_button)
 
 	var data_scroll := ScrollContainer.new()
 	data_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -504,6 +568,14 @@ func _create_pitch() -> void:
 
 	_pitch.ai_control_player = true
 	_pitch.debug_cheats_enabled = false
+	if _perf_sampling_enabled:
+		_pitch.set_ai_perf_sampling_enabled(true, _perf_detail_enabled)
+		var sampler := _pitch.get_ai_perf_sampler()
+		if sampler != null:
+			sampler.scenario = "%s|ui=%s|detail=%s" % [
+				_auto_perf_scenario if _auto_perf else "manual",
+				_auto_perf_ui if _auto_perf else str(_data_mode),
+				str(_perf_detail_enabled)]
 	_pitch.configure_observation_own_team(own_team)
 	_pitch.configure_map(map_preset)
 	_pitch.configure_opponent_team(opponent_team)
@@ -589,10 +661,26 @@ func _refresh_controls() -> void:
 	_speed_button.text = "速度 %sx" % str(_current_speed())
 
 
-## 刷新右侧数据面板；暂停期间也会持续读取最近状态。
+## 刷新右侧数据面板；性能页低频刷新，全员/单人模式保留原有实时观察。
 func _refresh_panels() -> void:
-	if _data_label == null:
+	if _data_label == null or _ui_hidden:
 		return
+	if _perf_tool_row != null:
+		_perf_tool_row.visible = false
+	if _data_mode == DATA_MODE_PERF:
+		if _single_selector != null:
+			_single_selector.visible = false
+		if _pitch == null or not is_instance_valid(_pitch) or not _started:
+			_data_label.text = "请先选择对局配置并开始。"
+			return
+		var sampler := _get_perf_sampler()
+		if sampler == null:
+			_data_label.text = "性能采样未开启。"
+			return
+		_perf_tool_row.visible = true
+		_data_label.text = sampler.get_panel_text()
+		return
+
 	if _pitch == null or not is_instance_valid(_pitch) or not _started:
 		_data_label.text = "请先选择对局配置并开始。"
 		if _single_selector != null:
@@ -623,12 +711,14 @@ func _sync_single_selector(entries: Array[Dictionary]) -> void:
 	for entry in entries:
 		signature += "%s|%d|%d;" % [String(entry["name"]), int(entry["team"]), int(entry["role"])]
 	_single_index = clampi(_single_index, 0, entries.size() - 1)
-	if signature != _single_selector_signature:
+	var signature_changed := signature != _single_selector_signature
+	if signature_changed:
 		_single_selector_signature = signature
 		_single_selector.clear()
 		for entry in entries:
 			_single_selector.add_item(_entry_label(entry))
-	_single_selector.select(_single_index)
+	if signature_changed or _single_selector.selected != _single_index:
+		_single_selector.select(_single_index)
 
 
 ## 单位标题：队伍、职责与名称。
@@ -935,6 +1025,57 @@ func _on_single_selected(index: int) -> void:
 	_refresh_panels()
 
 
+## 性能页：首次进入时创建采样器；之后切到全员/单人也继续采样，用于比较观察面板开销。
+func _on_perf_mode_pressed() -> void:
+	_data_mode = DATA_MODE_PERF
+	_perf_sampling_enabled = true
+	if _pitch != null and is_instance_valid(_pitch):
+		_pitch.set_ai_perf_sampling_enabled(true, _perf_detail_enabled)
+		var sampler := _pitch.get_ai_perf_sampler()
+		if sampler != null:
+			sampler.scenario = "manual|ui=perf|detail=%s" % str(_perf_detail_enabled)
+	_last_perf_refresh_ms = 0
+	_update_perf_detail_button()
+	_refresh_panels()
+
+
+func _on_perf_detail_pressed() -> void:
+	_perf_detail_enabled = not _perf_detail_enabled
+	if _pitch != null and is_instance_valid(_pitch):
+		_pitch.set_ai_perf_sampling_enabled(true, _perf_detail_enabled)
+	_update_perf_detail_button()
+	_last_perf_refresh_ms = 0
+	_refresh_panels()
+
+
+func _on_copy_report_pressed() -> void:
+	var sampler := _get_perf_sampler()
+	if sampler == null:
+		return
+	DisplayServer.clipboard_set(sampler.get_report_text())
+	_copy_report_button.text = "已复制"
+
+
+func _update_perf_detail_button() -> void:
+	if _perf_detail_button != null:
+		_perf_detail_button.text = "技能细分: 开" if _perf_detail_enabled else "技能细分: 关"
+
+
+func _get_perf_sampler() -> AiPerfSampler:
+	if _pitch == null or not is_instance_valid(_pitch):
+		return null
+	return _pitch.get_ai_perf_sampler()
+
+
+func _sync_mode_buttons() -> void:
+	if _all_mode_button != null:
+		_all_mode_button.button_pressed = _data_mode == DATA_MODE_ALL
+	if _single_mode_button != null:
+		_single_mode_button.button_pressed = _data_mode == DATA_MODE_SINGLE
+	if _perf_mode_button != null:
+		_perf_mode_button.button_pressed = _data_mode == DATA_MODE_PERF
+
+
 func _on_hide_ui_pressed() -> void:
 	if _stepping or _config_open or not _started:
 		return
@@ -954,6 +1095,9 @@ func _set_ui_hidden(hidden: bool) -> void:
 		_show_ui_button.visible = hidden
 	_apply_observation_view_area()
 	_refresh_controls()
+	if not hidden:
+		_last_perf_refresh_ms = 0
+		_refresh_panels()
 
 
 func _on_pause_pressed() -> void:
@@ -992,7 +1136,95 @@ func _on_restart_pressed() -> void:
 	_create_pitch()
 
 
+## 解析仅用于作者测试的命令行参数；必须放在 Godot 用户参数 `--` 之后。
+## 例：-- --ai-perf-auto --ai-perf-scenario=heavy --ai-perf-detail
+func _parse_auto_perf_args() -> void:
+	var args := OS.get_cmdline_user_args()
+	if not args.has("--ai-perf-auto"):
+		return
+	_auto_perf = true
+	_perf_sampling_enabled = true
+	_perf_detail_enabled = args.has("--ai-perf-detail")
+	for arg in args:
+		if arg.begins_with("--ai-perf-scenario="):
+			_auto_perf_scenario = arg.trim_prefix("--ai-perf-scenario=")
+		elif arg.begins_with("--ai-perf-ui="):
+			_auto_perf_ui = arg.trim_prefix("--ai-perf-ui=")
+		elif arg.begins_with("--ai-perf-ticks="):
+			_auto_perf_ticks = maxi(int(arg.trim_prefix("--ai-perf-ticks=")), 1)
+	_apply_auto_perf_scenario()
+	if _auto_perf_ui == "all":
+		_data_mode = DATA_MODE_ALL
+	else:
+		_data_mode = DATA_MODE_PERF
+
+
+## 自动场景只复用已有地图和角色：baseline/walls/barriers 与任意地图 id 使用同一支预设队伍，heavy 双方使用杜布。
+func _apply_auto_perf_scenario() -> void:
+	var map_id := &"standard"
+	var heavy := _auto_perf_scenario == "heavy"
+	if _auto_perf_scenario == "walls":
+		map_id = &"central_walls"
+	elif _auto_perf_scenario == "barriers":
+		map_id = &"barrier_lanes"
+	elif _auto_perf_scenario == "heavy":
+		map_id = &"standard"
+	elif _auto_perf_scenario != "baseline":
+		var requested_map_id := StringName(_auto_perf_scenario)
+		if _find_map_index(requested_map_id) >= 0:
+			map_id = requested_map_id
+		else:
+			push_warning("AI 性能采样：未知场景或地图 %s，回退 baseline。" % _auto_perf_scenario)
+			_auto_perf_scenario = "baseline"
+	if _find_map_index(map_id) >= 0:
+		_map_id = map_id
+
+	if heavy:
+		_own_ids.assign([&"dubu", &"dubu", &"dubu"])
+		_opponent_ids.assign([&"dubu", &"dubu", &"dubu"])
+	else:
+		var allround_ids: Array[StringName] = []
+		var preset_index := _find_preset_index_by_path(DEFAULT_OPPONENT_TEAM_PATH)
+		if preset_index >= 0:
+			allround_ids.assign(_preset_teams[preset_index].character_ids)
+		if allround_ids.is_empty():
+			allround_ids.assign(_opponent_ids)
+		_own_ids.assign(allround_ids)
+		_opponent_ids.assign(allround_ids)
+	_own_preset_index = _find_matching_preset_index(_own_ids)
+	_opponent_preset_index = _find_matching_preset_index(_opponent_ids)
+
+
+func _start_auto_perf() -> void:
+	_speed_index = maxi(SPEED_OPTIONS.find(AUTO_PERF_SPEED), 0)
+	_sync_mode_buttons()
+	_update_perf_detail_button()
+	_close_config(true)
+	if _pitch == null or not is_instance_valid(_pitch):
+		push_error("AI 性能采样：球场创建失败。")
+		get_tree().quit(1)
+		return
+	if _auto_perf_ui == "hidden":
+		_set_ui_hidden(true)
+
+
+func _finish_auto_perf() -> void:
+	if _auto_perf_finished:
+		return
+	_auto_perf_finished = true
+	var report := "AI 性能采样没有产生数据。"
+	var sampler := _get_perf_sampler()
+	if sampler != null:
+		report = sampler.get_report_text()
+	print("[AI_PERF_REPORT_BEGIN]")
+	print(report)
+	print("[AI_PERF_REPORT_END]")
+	get_tree().quit()
+
+
 func _on_match_finished() -> void:
 	_match_ended = true
 	_refresh_header()
 	_refresh_controls()
+	if _auto_perf:
+		_finish_auto_perf()

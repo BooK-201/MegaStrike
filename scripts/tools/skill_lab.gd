@@ -10,6 +10,7 @@ const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_ta
 const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
 const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
 const TEAM_TABLE: TeamTable = preload("res://scenes/match/team_table.tres")
+const BALL_SCENE: PackedScene = preload("res://scenes/match/ball.tscn")
 
 ## 试验场固定使用无内部障碍的标准球场。
 const LAB_MAP_ID: StringName = &"standard"
@@ -37,16 +38,19 @@ const CHARACTER_TABLE_PATH := "res://scenes/match/character_table.tres"
 ## 队伍表与队伍资源目录；“保存到队伍表”会写回队伍表，并写回本次修改过的队伍文件。
 const TEAM_TABLE_PATH := "res://scenes/match/team_table.tres"
 const TEAMS_DIR := "res://scenes/match/teams"
+## 球场景路径；“保存到球场景”按钮会直接写回这里。
+const BALL_SCENE_PATH := "res://scenes/match/ball.tscn"
 ## 预设队伍的槽位数：门将位、前锋 1、前锋 2。
 const TEAM_SLOT_COUNT := 3
 const TEAM_SLOT_LABELS: Array[String] = ["门将位", "前锋 1", "前锋 2"]
-## 修改/信息面板的标签页下标：角色、队伍、数值、词条、简介、状态/记录。
+## 修改/信息面板的标签页下标：角色、队伍、数值、球、词条、简介、状态/记录。
 const TAB_CHARACTER := 0
 const TAB_TEAM := 1
 const TAB_TUNING := 2
-const TAB_TAGS := 3
-const TAB_DESCRIPTION := 4
-const TAB_INFO := 5
+const TAB_BALL := 3
+const TAB_TAGS := 4
+const TAB_DESCRIPTION := 5
+const TAB_INFO := 6
 ## 角色设计页的可编辑数值字段：属性名、显示标签、分组、范围与步长。
 const CHARACTER_NUMBER_FIELDS := [
 	{"property": "ai_aggression", "label": "好斗", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
@@ -59,6 +63,19 @@ const CHARACTER_NUMBER_FIELDS := [
 	{"property": "attack_power", "label": "攻击力", "group": "基础属性", "min": 0.0, "max": 1000.0, "step": 0.01},
 	{"property": "body_scale", "label": "体型倍率", "group": "基础属性", "min": 0.05, "max": 5.0, "step": 0.01},
 	{"property": "strike_cooldown", "label": "击打冷却", "group": "基础属性", "min": 0.0, "max": 10.0, "step": 0.01},
+]
+## “球”页可编辑的球节点参数：属性名、显示标签、类型、分组与输入范围/步长。
+const BALL_TUNE_FIELDS := [
+	{"property": "radius", "label": "球半径", "group": "球体", "type": TYPE_FLOAT, "min": 1.0, "max": 64.0, "step": 0.5},
+	{"property": "deceleration", "label": "固定减速度", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 5000.0, "step": 1.0},
+	{"property": "high_speed_threshold", "label": "高速阈值", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 5000.0, "step": 5.0},
+	{"property": "high_speed_deceleration_rate", "label": "高速减速系数", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 50.0, "step": 0.1},
+	{"property": "bounce_wall_speed_bonus", "label": "弹力墙加速", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 2000.0, "step": 5.0},
+	{"property": "trail_enabled", "label": "运动拖尾", "group": "拖尾与外观", "type": TYPE_BOOL},
+	{"property": "trail_duration", "label": "拖尾时长", "group": "拖尾与外观", "type": TYPE_FLOAT, "min": 0.0, "max": 5.0, "step": 0.01},
+	{"property": "trail_width_scale", "label": "拖尾宽度比例", "group": "拖尾与外观", "type": TYPE_FLOAT, "min": 0.0, "max": 5.0, "step": 0.05},
+	{"property": "trail_color", "label": "拖尾颜色", "group": "拖尾与外观", "type": TYPE_COLOR},
+	{"property": "overtime_color", "label": "加时赛颜色", "group": "拖尾与外观", "type": TYPE_COLOR},
 ]
 
 ## 球场所在的世界节点；子节点按暂停状态一起停止。
@@ -87,6 +104,8 @@ var _selected_skills: Array[Skill] = [null, null]
 ## 是否生成敌方 / 队友靶子。
 var _enemy_enabled := true
 var _teammate_enabled := true
+## 敌方失衡开关：开启时敌方靶子保持 0 血失衡，不自然退出也不回血。
+var _enemy_imbalanced := false
 ## 当前时间倍率在 SPEED_OPTIONS 中的下标。
 var _speed_index := 0
 ## 可调数值：全部技能与可编辑属性定义。
@@ -96,6 +115,10 @@ var _prop_defs := {}
 var _tune_slot := 0
 ## 是否有尚未写回技能表的数值修改。
 var _tuning_dirty := false
+## 球参数当前值（属性名 → 值）：“球”页即时应用到试验场，“保存到球场景”时写回球场景。
+var _ball_values := {}
+## 是否有尚未写回球场景的球参数修改。
+var _ball_dirty := false
 ## 是否有尚未写回角色表的角色修改（属性、描述、名称、特质或默认技能）。
 var _character_dirty := false
 ## 是否有尚未写回队伍表的队伍修改；_dirty_teams 记录具体需要写回文件的队伍。
@@ -144,6 +167,7 @@ var _infinite_cd_button: CheckBox
 var _caster_option: OptionButton
 var _skill_selectors: Array[OptionButton] = []
 var _enemy_check: CheckBox
+var _enemy_imbalance_check: CheckBox
 var _teammate_check: CheckBox
 var _status_label: Label
 var _log_scroll: ScrollContainer
@@ -152,6 +176,8 @@ var _tune_slot_option: OptionButton
 var _tune_current_label: Label
 var _tune_fields_box: VBoxContainer
 var _tune_status_label: Label
+## 球参数页：可调字段容器。
+var _ball_fields_box: VBoxContainer
 ## 技能词条编辑区：当前技能的词条行与标题；每行一个可改文本框和删除按钮。
 var _tag_rows_box: VBoxContainer
 var _tag_inputs: Array[LineEdit] = []
@@ -248,6 +274,7 @@ func _process(delta: float) -> void:
 	if not _resetting:
 		_observe_skill_transitions()
 		_apply_infinite_cooldown()
+		_apply_enemy_imbalance()
 		_observe_unit_changes()
 	_refresh_status()
 	if _log_dirty and _log_scroll != null:
@@ -276,6 +303,7 @@ func _load_tables() -> void:
 	_prop_defs.clear()
 	for skill in _tune_skills:
 		_prop_defs[String(skill.id)] = _editable_properties(skill)
+	_load_ball_values()
 
 
 func _init_selection() -> void:
@@ -336,6 +364,7 @@ func _build_ui() -> void:
 	_build_edit_panel(column)
 	_refresh_controls()
 	_refresh_tune_fields()
+	_refresh_ball_fields()
 	_refresh_character_fields()
 	_refresh_team_fields()
 	_on_lower_tab_changed(_lower_tabs.current_tab)
@@ -396,6 +425,11 @@ func _build_control_panel(column: VBoxContainer) -> void:
 	quick_row.add_child(_enemy_check)
 	_teammate_check = _make_checkbox("队友靶子", _teammate_enabled, _on_teammate_toggled)
 	quick_row.add_child(_teammate_check)
+
+	var imbalance_row := HBoxContainer.new()
+	box.add_child(imbalance_row)
+	_enemy_imbalance_check = _make_checkbox("敌方失衡", _enemy_imbalanced, _on_enemy_imbalance_toggled)
+	imbalance_row.add_child(_enemy_imbalance_check)
 
 	# 施放者选择：换角色后用该角色的默认技能重建场地。
 	var caster_row := HBoxContainer.new()
@@ -491,6 +525,14 @@ func _build_edit_panel(column: VBoxContainer) -> void:
 	_lower_tabs.add_child(tuning_tab)
 	_build_tuning_ui(tuning_tab)
 
+	var ball_tab := VBoxContainer.new()
+	ball_tab.name = "BallTab"
+	ball_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ball_tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ball_tab.add_theme_constant_override("separation", 4)
+	_lower_tabs.add_child(ball_tab)
+	_build_ball_ui(ball_tab)
+
 	var tags_tab := VBoxContainer.new()
 	tags_tab.name = "TagsTab"
 	tags_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -516,6 +558,7 @@ func _build_edit_panel(column: VBoxContainer) -> void:
 	_lower_tabs.set_tab_title(TAB_CHARACTER, "角色")
 	_lower_tabs.set_tab_title(TAB_TEAM, "队伍")
 	_lower_tabs.set_tab_title(TAB_TUNING, "数值")
+	_lower_tabs.set_tab_title(TAB_BALL, "球")
 	_lower_tabs.set_tab_title(TAB_TAGS, "词条")
 	_lower_tabs.set_tab_title(TAB_DESCRIPTION, "简介")
 	_lower_tabs.set_tab_title(TAB_INFO, "状态/记录")
@@ -1099,6 +1142,166 @@ func _build_tuning_ui(parent: VBoxContainer) -> void:
 	scroll.add_child(_tune_fields_box)
 
 
+## 球页：滚动列出球的半径、球速与拖尾外观参数，底部单独放“保存到球场景”按钮。
+func _build_ball_ui(parent: VBoxContainer) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(scroll)
+	_ball_fields_box = VBoxContainer.new()
+	_ball_fields_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ball_fields_box.add_theme_constant_override("separation", 3)
+	scroll.add_child(_ball_fields_box)
+	var save_button := Button.new()
+	save_button.text = "保存到球场景"
+	save_button.focus_mode = Control.FOCUS_NONE
+	save_button.add_theme_font_size_override("font_size", 10)
+	save_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save_button.pressed.connect(_on_save_ball_pressed)
+	parent.add_child(save_button)
+
+
+## 从球场景实例读取全部可调字段的初始值；不修改场景文件。
+func _load_ball_values() -> void:
+	_ball_values.clear()
+	var probe := BALL_SCENE.instantiate()
+	if probe == null:
+		return
+	for info in BALL_TUNE_FIELDS:
+		var prop_name := String(info["property"])
+		_ball_values[prop_name] = probe.get(prop_name)
+	probe.free()
+
+
+## 把当前球参数应用到试验场的球；场地重建后也调用，保证未保存的调整继续生效。
+func _apply_ball_values() -> void:
+	if _pitch == null or not is_instance_valid(_pitch) or _pitch.ball == null:
+		return
+	for prop_name in _ball_values.keys():
+		_pitch.ball.set(prop_name, _ball_values[prop_name])
+
+
+## 重建球参数页字段，并按分组标题列出。
+func _refresh_ball_fields() -> void:
+	if _ball_fields_box == null:
+		return
+	for child in _ball_fields_box.get_children():
+		_ball_fields_box.remove_child(child)
+		child.queue_free()
+	_syncing_ui = true
+	var shown_groups := {}
+	for info in BALL_TUNE_FIELDS:
+		var group_title := String(info.get("group", ""))
+		if not group_title.is_empty() and not shown_groups.has(group_title):
+			shown_groups[group_title] = true
+			var group_label := Label.new()
+			group_label.text = group_title
+			group_label.add_theme_font_size_override("font_size", 11)
+			_ball_fields_box.add_child(group_label)
+		_add_ball_field_row(info)
+	_syncing_ui = false
+	_refresh_tuning_status()
+
+
+func _add_ball_field_row(info: Dictionary) -> void:
+	var prop_name := String(info["property"])
+	var prop_type := int(info["type"])
+	var current: Variant = _ball_values.get(prop_name)
+	var row := HBoxContainer.new()
+	_ball_fields_box.add_child(row)
+	var label := Label.new()
+	label.text = String(info["label"])
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_font_size_override("font_size", 10)
+	row.add_child(label)
+	if prop_type == TYPE_BOOL:
+		var checkbox := CheckBox.new()
+		checkbox.focus_mode = Control.FOCUS_NONE
+		checkbox.button_pressed = bool(current)
+		checkbox.toggled.connect(_on_ball_bool_changed.bind(prop_name))
+		row.add_child(checkbox)
+		return
+	if prop_type == TYPE_COLOR:
+		var picker := ColorPickerButton.new()
+		picker.focus_mode = Control.FOCUS_NONE
+		picker.custom_minimum_size = Vector2(72.0, 0.0)
+		picker.color = current if current is Color else Color.WHITE
+		picker.color_changed.connect(_on_ball_color_changed.bind(prop_name))
+		row.add_child(picker)
+		return
+	var spin := SpinBox.new()
+	spin.min_value = float(info.get("min", 0.0))
+	spin.max_value = float(info.get("max", 1000000.0))
+	spin.allow_greater = true
+	spin.step = float(info.get("step", 0.01))
+	spin.update_on_text_changed = true
+	spin.custom_minimum_size = Vector2(120.0, 0.0)
+	spin.size_flags_horizontal = Control.SIZE_SHRINK_END
+	spin.add_theme_font_size_override("font_size", 10)
+	spin.value = float(current) if current is float or current is int else 0.0
+	spin.value_changed.connect(_on_ball_value_changed.bind(prop_name))
+	row.add_child(spin)
+
+
+func _on_ball_value_changed(value: float, prop_name: String) -> void:
+	if _syncing_ui:
+		return
+	_set_ball_value(prop_name, value)
+
+
+func _on_ball_bool_changed(pressed: bool, prop_name: String) -> void:
+	if _syncing_ui:
+		return
+	_set_ball_value(prop_name, pressed)
+
+
+func _on_ball_color_changed(color: Color, prop_name: String) -> void:
+	if _syncing_ui:
+		return
+	_set_ball_value(prop_name, color)
+
+
+## 写入一项球参数：更新内存值、立即应用到试验场的球，并标记球场景未保存。
+func _set_ball_value(prop_name: String, new_value: Variant) -> void:
+	_ball_values[prop_name] = new_value
+	if _pitch != null and is_instance_valid(_pitch) and _pitch.ball != null:
+		_pitch.ball.set(prop_name, new_value)
+	_ball_dirty = true
+	_tune_notice = "已应用：球.%s = %s（立即生效）" % [prop_name, str(new_value)]
+	_refresh_tuning_status()
+
+
+## 保存入口：把当前球参数写回球场景，正式比赛与新场地使用这些数值；不弹确认。
+func _on_save_ball_pressed() -> void:
+	var error := _save_ball_scene()
+	if error != OK:
+		_tune_notice = "保存失败：球场景文件未能写入（错误码 %d）" % error
+		_refresh_tuning_status()
+		return
+	_ball_dirty = false
+	_tune_notice = "已保存到球场景：%s（正式比赛使用这些球参数）" % BALL_SCENE_PATH
+	_refresh_tuning_status()
+	_append_event("已保存球场景：%s" % BALL_SCENE_PATH)
+
+
+## 用新的球场景实例套用当前球参数后打包写回 ball.tscn；试验场中球的运行时位置与速度不写入场景。
+func _save_ball_scene() -> Error:
+	var probe := BALL_SCENE.instantiate()
+	if probe == null:
+		return ERR_CANT_CREATE
+	for info in BALL_TUNE_FIELDS:
+		var prop_name := String(info["property"])
+		if _ball_values.has(prop_name):
+			probe.set(prop_name, _ball_values[prop_name])
+	var packed := PackedScene.new()
+	var pack_error := packed.pack(probe)
+	probe.free()
+	if pack_error != OK:
+		return pack_error
+	return ResourceSaver.save(packed, BALL_SCENE_PATH)
+
+
 ## 词条页：滚动列出当前调整栏位技能的可编辑词条行，底部单独放“添加词条”按钮。
 func _build_tag_ui(parent: VBoxContainer) -> void:
 	var scroll := ScrollContainer.new()
@@ -1401,10 +1604,11 @@ func _on_description_text_changed() -> void:
 func _refresh_tuning_status() -> void:
 	if _tune_status_label == null:
 		return
-	var text := "角色表：%s · 队伍表：%s · 技能表：%s" % [
+	var text := "角色表：%s · 队伍表：%s · 技能表：%s · 球场景：%s" % [
 		"● 有未保存的修改" if _character_dirty else "已保存",
 		"● 有未保存的修改" if _team_dirty else "已保存",
-		"● 有未保存的修改" if _tuning_dirty else "已保存"]
+		"● 有未保存的修改" if _tuning_dirty else "已保存",
+		"● 有未保存的修改" if _ball_dirty else "已保存"]
 	if not _tune_notice.is_empty():
 		text += "\n%s" % _tune_notice
 	_tune_status_label.text = text
@@ -2137,6 +2341,7 @@ func _create_pitch() -> void:
 	_pitch.set_observation_hud_visible(false)
 	_pitch.set_observation_time_scale(_current_speed())
 	_pitch.set_observation_view_area(_lab_view_area())
+	_apply_ball_values()
 
 	var caster := _pitch.player
 	if caster != null:
@@ -2144,6 +2349,7 @@ func _create_pitch() -> void:
 			caster.replace_skill_slot(slot, _selected_skills[slot])
 
 	_place_default_layout()
+	_apply_enemy_imbalance()
 	_connect_pitch_events()
 	_snapshot_all_states()
 	_append_event("新场地：%s · 右键 %s · Shift %s" % [
@@ -2249,10 +2455,11 @@ func _read_unit_status(unit: Unit) -> Dictionary:
 		"freeze_time": unit.get_freeze_time_left(),
 		"burn": unit.is_burning(),
 		"stun": unit.is_stunned(),
+		"imbalanced": unit.is_imbalanced(),
 	}
 
 
-## 记录靶子与施放者的状态变化：冰冻开始/延长/结束、灼伤、眩晕。
+## 记录靶子与施放者的状态变化：冰冻开始/延长/结束、灼伤、眩晕、失衡开始/结束。
 func _observe_unit_changes() -> void:
 	for unit in _pitch.get_skill_lab_units():
 		var current := _read_unit_status(unit)
@@ -2276,6 +2483,10 @@ func _observe_unit_changes() -> void:
 				_append_event("眩晕：%s" % unit.display_name)
 			elif not bool(current["stun"]) and bool(prev.get("stun", false)):
 				_append_event("眩晕结束：%s" % unit.display_name)
+			if bool(current["imbalanced"]) and not bool(prev.get("imbalanced", false)):
+				_append_event("失衡：%s" % unit.display_name)
+			elif not bool(current["imbalanced"]) and bool(prev.get("imbalanced", false)):
+				_append_event("失衡结束：%s" % unit.display_name)
 		_unit_prev[unit] = current
 
 
@@ -2469,9 +2680,13 @@ func _on_reset_pressed() -> void:
 	_drag_target = null
 	_resetting = true
 	_pitch.reset_skill_lab()
+	_apply_enemy_imbalance()
 	_resetting = false
 	_snapshot_all_states()
-	_append_event("── 已重置：站位、生命、冷却、热量、状态与临时效果恢复 ──")
+	var reset_text := "── 已重置：站位、生命、冷却、热量、状态与临时效果恢复 ──"
+	if _enemy_imbalanced:
+		reset_text += "（敌方失衡开关保持开启）"
+	_append_event(reset_text)
 	_refresh_status()
 
 
@@ -2493,6 +2708,25 @@ func _apply_infinite_cooldown() -> void:
 		if slot < _slot_prev.size() and not _slot_prev[slot].is_empty():
 			# 记为零，避免下一帧把“无限冷却清零”误记成一次冷却结束。
 			_slot_prev[slot]["cooldown"] = 0.0
+
+
+## 当前试验场中的敌方靶子；未启用敌方靶子时返回 null。
+func _skill_lab_enemy_unit() -> Unit:
+	if _pitch == null or not is_instance_valid(_pitch):
+		return null
+	for unit in _pitch.get_skill_lab_units():
+		if unit != null and unit != _pitch.player and unit.team == Unit.TEAM_ENEMY:
+			return unit
+	return null
+
+
+## 敌方失衡开关开启时每帧确保敌方靶子处于 0 血失衡，不因恢复延迟自然退出或回血。
+func _apply_enemy_imbalance() -> void:
+	if not _enemy_imbalanced:
+		return
+	var enemy := _skill_lab_enemy_unit()
+	if enemy != null:
+		enemy.set_debug_imbalanced(true)
 
 
 func _on_infinite_cd_toggled(pressed: bool) -> void:
@@ -2571,6 +2805,28 @@ func _on_enemy_toggled(pressed: bool) -> void:
 		return
 	_enemy_enabled = pressed
 	_create_pitch()
+
+
+## 敌方失衡开关：开启时把敌方靶子置为 0 血失衡并持续保持；关闭时恢复满血并退出失衡。
+func _on_enemy_imbalance_toggled(pressed: bool) -> void:
+	if _syncing_ui:
+		return
+	_enemy_imbalanced = pressed
+	var enemy := _skill_lab_enemy_unit()
+	if enemy == null:
+		_append_event("敌方失衡：%s（未启用敌方靶子）" % ("开" if pressed else "关"))
+		_refresh_status()
+		return
+	_resetting = true
+	enemy.set_debug_imbalanced(pressed)
+	_resetting = false
+	_unit_prev[enemy] = _read_unit_status(enemy)
+	_health_prev[enemy] = enemy.get_health()
+	if pressed:
+		_append_event("敌方失衡：开（%s 生命归零并保持失衡）" % enemy.display_name)
+	else:
+		_append_event("敌方失衡：关（%s 恢复满血并退出失衡）" % enemy.display_name)
+	_refresh_status()
 
 
 func _on_teammate_toggled(pressed: bool) -> void:

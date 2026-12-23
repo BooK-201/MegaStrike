@@ -27,12 +27,12 @@
 | 模块 | 现状摘要 | 明细文档 |
 | --- | --- | --- |
 | core | 框架外壳已实现：`World`/`UILayer` 挂载点、外壳显隐与退出 | [docs/core.md](docs/core.md) 第 0 节 |
-| flow | 流程骨架与首版赛事已实现：主界面 → 角色选择 → 淘汰赛对阵表 → 比赛准备 → 比赛 → 结算 | [docs/flow.md](docs/flow.md) 第 0 节 |
+| flow | 流程骨架与首版赛事已实现：主界面 → 角色选择 → 淘汰赛对阵表 → 比赛准备 → 比赛 → 结算；准备即挂载常驻真实球场并连续转场，正式比赛正常阶段支持只读 Esc 暂停/继续（D-172） | [docs/flow.md](docs/flow.md) 第 0 节 |
 | run（部分） | Run 数据与赛事已实现：随机种子、队伍、上场位置、经验、16 队淘汰赛对阵与晋级/夺冠结果、独立地图随机流；金币/战术/战绩/招募/训练/完整奖励结算未实现 | [docs/run.md](docs/run.md) 第 0 节 |
-| match（部分） | 球场、球、球员、玩家、二十九个带词条标签的技能、球门、HUD、开球倒计时与进球演出、AI 与技能决策、地图地形、角色/队伍表、作者工具已实现；开球后按比赛时间累计的加时赛已接通（球与拖尾变红、攻击出球初速加成，D-160），先到 3 分已接通，完整比赛状态机与金币/战绩结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
+| match（部分） | 球场、球、球员、玩家、二十九个带词条标签的技能、球门、HUD、开球倒计时与进球演出、AI 与技能决策、地图地形、角色/队伍表、作者工具已实现；开球后按比赛时间累计的加时赛已接通（球与拖尾变红、攻击出球初速加成，D-160），先到 3 分已接通；正式流程共用常驻球场并支持场景树冻结的只读暂停（D-172），完整比赛状态机与金币/战绩结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
 
 - 主场景：`res://scenes/flow/game_flow.tscn`；由 `flow` 在运行时实例化 `scenes/core/main.tscn` 作为框架外壳。
-- 输入映射：玩家移动 `player_move_up/down/left/right`（WASD 与方向键）、击打 `player_strike`（鼠标左键）、第一技能 `player_skill_1`（鼠标右键）与第二技能 `player_skill_2`（Shift）、瞄准时取消 `player_skill_cancel`（C，只取消非蓄力技能的瞄准，不取消超新星与冰锥的蓄力）；两个技能均为按住显示预览、松开释放；核心外壳只用内置 `ui_cancel`（Esc）退出，外壳隐藏后 Esc 归玩法，当前流程未实现返回或退出。
+- 输入映射：玩家移动 `player_move_up/down/left/right`（WASD 与方向键）、击打 `player_strike`（鼠标左键）、第一技能 `player_skill_1`（鼠标右键）与第二技能 `player_skill_2`（Shift）、瞄准时取消 `player_skill_cancel`（C，只取消非蓄力技能的瞄准，不取消超新星与冰锥的蓄力）；两个技能均为按住显示预览、松开释放；核心外壳只用内置 `ui_cancel`（Esc）退出，外壳隐藏后 Esc 归玩法，正式比赛正常进行阶段用 Esc 暂停/继续（D-172），当前流程未实现返回或退出。
 - 渲染呈现：`rendering/rendering_device/vsync/swapchain_image_count` 使用双缓冲，降低窗口拖动时的呈现延迟；未关闭 V-Sync。
 - Autoload：无。
 - 第三方插件：无。
@@ -72,7 +72,7 @@ E:\Godot\MegaStrike\
 │   │   ├── unit.gd, unit_visual.gd, player.gd, team_hud.gd, team_member_row.gd
 │   │   ├── rocket_charge_runtime.gd, jump_runtime.gd, fly_kick_runtime.gd, dash_runtime.gd, rolling_attack_runtime.gd
 │   │   ├── speed_boost_runtime.gd, skill_action_runtime.gd, skill_loadout_runtime.gd
-│   │   ├── ai_controller.gd, ai_intent.gd, team_ai.gd, world_view.gd
+│   │   ├── ai_controller.gd, ai_intent.gd, team_ai.gd, world_view.gd, ai_perf_sampler.gd
 │   │   ├── ai\ ai_skill_evaluator.gd, ai_move_policy.gd, ai_kick_policy.gd, 其余二十八个 ai_*_evaluator.gd
 │   │   ├── map_preset.gd, map_table.gd, team_preset.gd, team_table.gd, map_terrain.gd, terrain_map.gd
 │   │   ├── character_table.gd, character_template.gd

@@ -232,6 +232,9 @@ var _last_move_direction := Vector2.ZERO
 
 ## 按固定优先级排列的技能评估器；每次创建控制器时各实例化一次。
 var _skill_evaluators: Array[AiSkillEvaluator] = []
+## 与评估器数组同索引的采样键；只在性能细分开启时使用，避免每帧拼接字符串。
+var _perf_eval_keys: Array[String] = []
+var _perf_charge_keys: Array[String] = []
 var _missile_evaluator: AiSkillEvaluator
 var _rocket_charge_evaluator: AiSkillEvaluator
 var _spring_jump_evaluator: AiSkillEvaluator
@@ -246,6 +249,9 @@ func _init() -> void:
 		var evaluator := script.new() as AiSkillEvaluator
 		evaluator.bind(self)
 		_skill_evaluators.append(evaluator)
+		var evaluator_name := (script as Script).resource_path.get_file().trim_suffix(".gd")
+		_perf_eval_keys.append("eval|" + evaluator_name)
+		_perf_charge_keys.append("charge|" + evaluator_name)
 		if script == MISSILE_EVALUATOR_SCRIPT:
 			_missile_evaluator = evaluator
 		elif script == ROCKET_CHARGE_EVALUATOR_SCRIPT:
@@ -333,6 +339,8 @@ func update(world: WorldView, delta: float) -> void:
 	if self_state == null:
 		debug_state = "无快照"
 		return
+	var perf := world.perf
+	var started_us := 0
 
 	var step := maxf(delta, 0.0)
 	_intent_hold_left = maxf(_intent_hold_left - step, 0.0)
@@ -341,22 +349,34 @@ func update(world: WorldView, delta: float) -> void:
 		_retaliation_time_left = RETALIATION_TIME
 	_last_health = self_state.health
 
+	started_us = Time.get_ticks_usec() if perf != null else 0
 	_refresh_skill_debug(self_state)
+	if perf != null:
+		perf.record("skill_debug", Time.get_ticks_usec() - started_us)
 	target_position = self_state.position
 
 	# 按住蓄力由对应评估器逐帧接管（逐步转向、蓄满即松开）；不进入反应延迟与统一择优。
+	started_us = Time.get_ticks_usec() if perf != null else 0
 	var hold_controlled := _update_charging_skills(world, self_state)
+	if perf != null:
+		perf.record("charging", Time.get_ticks_usec() - started_us)
 
 	# 弹簧连跳空中：每帧按最新局面重新决定下一跳的落点，落地时运行时读取这份目标。
 	if unit.is_chained_jump_active():
+		started_us = Time.get_ticks_usec() if perf != null else 0
 		_update_chained_jump_decision(world, self_state, step)
+		if perf != null:
+			perf.record("chained_jump", Time.get_ticks_usec() - started_us)
 		return
 
 	# 冲撞中优先判断能否撞到人：能撞到就继续冲撞，不主动停下打球。
 	# 火箭冲撞不影响近战技能释放：能撞到人时只额外评估近战词条技能，让它们与冲撞并行；
 	# 不能撞到人时仍可停止击球或尝试其他技能；减速期间继续评估蓄力释放与其他技能。
 	if self_state.rocket_charge_active:
+		started_us = Time.get_ticks_usec() if perf != null else 0
 		var prioritize_hit := _rocket_charge_evaluator.update_active(world, self_state)
+		if perf != null:
+			perf.record("rocket_active", Time.get_ticks_usec() - started_us)
 		_last_move_direction = Vector2.ZERO
 		if not hold_controlled:
 			_try_use_skills(world, self_state, prioritize_hit)
@@ -371,8 +391,14 @@ func update(world: WorldView, delta: float) -> void:
 			_report_skill_decision(world, "飞弹", false, "", 0.0, 0.0, "reaction", "反应中")
 		return
 
+	started_us = Time.get_ticks_usec() if perf != null else 0
 	_move_policy.update(world, self_state, delta)
+	if perf != null:
+		perf.record("move", Time.get_ticks_usec() - started_us)
+	started_us = Time.get_ticks_usec() if perf != null else 0
 	_kick_policy.strike_if_possible(world, self_state, delta, _can_strike_ball(world, self_state))
+	if perf != null:
+		perf.record("kick", Time.get_ticks_usec() - started_us)
 	if hold_controlled:
 		# 走位与普通击球策略仍可运行，但显示保留蓄力评估器的文本，且本帧不再统一择优技能。
 		debug_state = debug_skill_action
@@ -498,8 +524,14 @@ func _offer_skill(
 ## 逐帧处理正在进行的按住蓄力：由对应评估器接管瞄准与松开。
 ## 返回 true 表示本帧已有蓄力被接管，调用方本次不再评估其他技能候选。
 func _update_charging_skills(world: WorldView, self_state: WorldView.UnitSnapshot) -> bool:
-	for evaluator in _skill_evaluators:
-		if evaluator.handle_charge(world, self_state):
+	var perf := world.perf
+	var detailed := perf != null and perf.detailed_evaluators
+	for index in range(_skill_evaluators.size()):
+		var started_us := Time.get_ticks_usec() if detailed else 0
+		var handled := _skill_evaluators[index].handle_charge(world, self_state)
+		if detailed:
+			perf.record(_perf_charge_keys[index], Time.get_ticks_usec() - started_us)
+		if handled:
 			return true
 	return false
 
@@ -549,17 +581,36 @@ func _request_charge_release(
 func _try_use_skills(
 	world: WorldView, self_state: WorldView.UnitSnapshot, melee_only: bool = false
 ) -> void:
+	var perf := world.perf
+	var started_us := Time.get_ticks_usec() if perf != null else 0
+	_evaluate_skills(world, self_state, melee_only)
+	if perf != null:
+		perf.record("skills", Time.get_ticks_usec() - started_us)
+
+
+func _evaluate_skills(
+	world: WorldView, self_state: WorldView.UnitSnapshot, melee_only: bool = false
+) -> void:
 	_skill_offers.clear()
-	for evaluator in _skill_evaluators:
+	var perf := world.perf
+	var detailed := perf != null and perf.detailed_evaluators
+	for index in range(_skill_evaluators.size()):
+		var evaluator := _skill_evaluators[index]
 		if melee_only and not evaluator.has_melee_skill(self_state):
 			continue
+		var started_us := Time.get_ticks_usec() if detailed else 0
 		evaluator.evaluate(world, self_state)
+		if detailed:
+			perf.record(_perf_eval_keys[index], Time.get_ticks_usec() - started_us)
 
 	var candidates: Array[Dictionary] = []
 	for offer_index in range(_skill_offers.size()):
 		var offer: Dictionary = _skill_offers[offer_index]
 		# 共享球路风险在 floor 比较之前生效：硬风险直接排除，软风险先扣分再比门槛。
+		var risk_started_us := Time.get_ticks_usec() if perf != null else 0
 		_apply_own_goal_risk(world, offer)
+		if perf != null:
+			perf.record("own_goal_risk", Time.get_ticks_usec() - risk_started_us)
 		if bool(offer.get("own_goal_hard", false)):
 			continue
 		var raw := float(offer["value"])
@@ -1096,7 +1147,11 @@ func _report_skill_decision(
 	else:
 		key = "skip|%s" % reason_code
 		_skill_decision_texts[skill_name] = "%s 未发(%s)" % [skill_name, reason_text]
+	var perf := world.perf
+	var started_us := Time.get_ticks_usec() if perf != null else 0
 	_refresh_skill_decision_text()
+	if perf != null:
+		perf.record("decision_text", Time.get_ticks_usec() - started_us)
 
 	if not fired and String(_last_skill_decision_keys.get(skill_name, "")) == key:
 		return

@@ -7,6 +7,8 @@ extends Node
 ## 只负责界面切换，以及比赛场景的挂载与回收；比分、结束判定等比赛内规则由 match 负责。
 ## 界面挂在 Main.UILayer，比赛根节点挂在 Main.World。
 
+enum FlowPhase { SCREEN, PREPARE, STARTING, PLAYING, PAUSING, PAUSED, RESUMING }
+
 const MAIN_SCENE: PackedScene = preload("res://scenes/core/main.tscn")
 const MAIN_MENU_SCENE: PackedScene = preload("res://scenes/flow/main_menu.tscn")
 const CHARACTER_SELECT_SCENE: PackedScene = preload("res://scenes/flow/character_select.tscn")
@@ -52,12 +54,40 @@ var _saved_content_scale_size := Vector2i.ZERO
 var _saved_content_scale_factor := 1.0
 var _match_content_scale_applied := false
 
+## 当前流程阶段；用于锁定转场与只允许正常比赛阶段响应 Esc 暂停。
+var _phase: FlowPhase = FlowPhase.SCREEN
+## 转场双方完成标记；分别等到 UI、相机与首次开球都完成后再推进阶段。
+var _start_ui_done := false
+var _start_pitch_done := false
+var _pause_ui_done := false
+var _pause_camera_done := false
+var _resume_ui_done := false
+var _resume_camera_done := false
+
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_main = MAIN_SCENE.instantiate()
 	add_child(_main)
 	_main.set_shell_visible(false)
 	_show_main_menu()
+
+
+func _exit_tree() -> void:
+	if get_tree() != null:
+		get_tree().paused = false
+
+
+## 正式比赛正常进行阶段按 Esc 暂停，暂停只读界面按 Esc 继续；其他阶段不响应。
+func _input(event: InputEvent) -> void:
+	if not event.is_action_pressed("ui_cancel"):
+		return
+	if _phase == FlowPhase.PLAYING:
+		if _begin_pause():
+			get_viewport().set_input_as_handled()
+	elif _phase == FlowPhase.PAUSED:
+		if _begin_resume():
+			get_viewport().set_input_as_handled()
 
 
 func _show_main_menu() -> void:
@@ -81,6 +111,7 @@ func _on_tournament_bracket_advanced() -> void:
 	if _run == null or _run.tournament == null:
 		return
 	if _run.tournament.is_finished:
+		_clear_pitch()
 		_run = null
 		_current_map = null
 		_current_enemy_team = null
@@ -96,10 +127,29 @@ func _show_match_prepare() -> void:
 		return
 	_current_map = _roll_next_match_map()
 	_current_enemy_team = _run.tournament.get_player_opponent_team()
-	_show_screen(MATCH_PREPARE_SCENE, _start_match)
-	if _run != null:
+	_clear_screen()
+	_clear_pitch()
+	# 进入真实球场预览时就启用比赛内容缩放，避免点击开始时整幅画面突然改变尺寸。
+	_apply_match_content_scale()
+	_current_round_index = -1
+	_pitch = PITCH_SCENE.instantiate()
+	_pitch.configure_run(_run)
+	_pitch.configure_map(_current_map)
+	_pitch.configure_opponent_team(_current_enemy_team)
+	_pitch.configure_match_preview(true)
+	_pitch.process_mode = Node.PROCESS_MODE_PAUSABLE
+	_main.mount_world(_pitch)
+	_pitch.connect("match_finished", _on_match_finished)
+	_pitch.connect("match_started", _on_pitch_match_started)
+
+	_show_screen(MATCH_PREPARE_SCENE, _on_prepare_advanced)
+	if _screen != null:
+		_screen.connect("start_transition_finished", _on_start_ui_transition_finished)
+		_screen.connect("pause_transition_finished", _on_pause_ui_transition_finished)
+		_screen.connect("resume_transition_finished", _on_resume_ui_transition_finished)
 		var enemy_text := _describe_tournament_opponent()
-		_screen.call("show_run", _run, _current_map, _current_enemy_team, enemy_text)
+		_screen.call("show_run", _run, _current_map, _current_enemy_team, enemy_text, _pitch)
+	_phase = FlowPhase.PREPARE
 
 
 ## 用 Run 的独立地图随机流从指定地图池抽取下一场地图；未指定池时退回全部地图。
@@ -161,21 +211,133 @@ func _show_screen(scene: PackedScene, handler: Callable, signal_name: StringName
 	_screen = scene.instantiate()
 	_main.mount_ui(_screen)
 	_screen.connect(signal_name, handler)
+	_phase = FlowPhase.SCREEN
 
 
-## 开新一场：先清掉上一场，再实例化全新球场，比分从零开始。
+## 点击准备界面的开始/继续按钮：按当前阶段分派，转场期间直接忽略。
+func _on_prepare_advanced() -> void:
+	if _phase == FlowPhase.PREPARE:
+		_start_match()
+	elif _phase == FlowPhase.PAUSED:
+		_begin_resume()
+
+
+## 开赛：锁定阵容并让常驻球场开始唯一一次开场倒计时与推近；不重建或释放球场。
 func _start_match() -> void:
-	_clear_screen()
-	_clear_pitch()
-	_apply_match_content_scale()
+	if _phase != FlowPhase.PREPARE:
+		return
+	if _run == null or _run.tournament == null:
+		return
+	if _pitch == null or not is_instance_valid(_pitch) or _screen == null:
+		return
+	if not _pitch.start_match_from_preview():
+		push_error("无法开始比赛：球场未处于预览模式或已经开赛。")
+		return
+	_phase = FlowPhase.STARTING
+	_start_ui_done = false
+	_start_pitch_done = false
 	_current_round_index = _run.tournament.current_round
-	_pitch = PITCH_SCENE.instantiate()
-	# 挂载前把本轮 Run 与当前场地图交给球场，让重生点与地形按配置生成。
-	_pitch.configure_run(_run)
-	_pitch.configure_map(_current_map)
-	_pitch.configure_opponent_team(_current_enemy_team)
-	_main.mount_world(_pitch)
-	_pitch.connect("match_finished", _on_match_finished)
+	_screen.call("play_match_start_transition")
+
+
+func _on_start_ui_transition_finished() -> void:
+	if _phase != FlowPhase.STARTING:
+		return
+	_start_ui_done = true
+	_finish_start_transition_if_ready()
+
+
+func _on_pitch_match_started() -> void:
+	if _phase != FlowPhase.STARTING:
+		return
+	_start_pitch_done = true
+	_finish_start_transition_if_ready()
+
+
+func _finish_start_transition_if_ready() -> void:
+	if _start_ui_done and _start_pitch_done:
+		_phase = FlowPhase.PLAYING
+
+
+## 正常比赛阶段按 Esc：先冻结完整模拟，再让相机拉远、赛前 UI 以只读暂停模式滑入。
+func _begin_pause() -> bool:
+	if _phase != FlowPhase.PLAYING:
+		return false
+	if _pitch == null or not is_instance_valid(_pitch) or _screen == null:
+		return false
+	if get_tree() == null or get_tree().paused:
+		return false
+	if not _pitch.begin_pause_state():
+		return false
+	_phase = FlowPhase.PAUSING
+	_pause_ui_done = false
+	_pause_camera_done = false
+	get_tree().paused = true
+	_screen.call("enter_pause_mode")
+	_pitch.play_pause_camera_transition(_on_pause_camera_transition_finished)
+	return true
+
+
+func _on_pause_ui_transition_finished() -> void:
+	if _phase != FlowPhase.PAUSING:
+		return
+	_pause_ui_done = true
+	_finish_pause_transition_if_ready()
+
+
+func _on_pause_camera_transition_finished() -> void:
+	if _phase != FlowPhase.PAUSING:
+		return
+	_pause_camera_done = true
+	_finish_pause_transition_if_ready()
+
+
+func _finish_pause_transition_if_ready() -> void:
+	if not (_pause_ui_done and _pause_camera_done):
+		return
+	_phase = FlowPhase.PAUSED
+	if _screen != null:
+		_screen.call("finish_pause_transition")
+
+
+## 暂停中点击“继续比赛”或再次按 Esc：侧栏滑出、相机回到正常取景，转场完成后直接解除暂停。
+func _begin_resume() -> bool:
+	if _phase != FlowPhase.PAUSED:
+		return false
+	if _pitch == null or not is_instance_valid(_pitch) or _screen == null:
+		return false
+	if get_tree() == null or not get_tree().paused:
+		return false
+	_phase = FlowPhase.RESUMING
+	_resume_ui_done = false
+	_resume_camera_done = false
+	_screen.call("play_resume_transition")
+	_pitch.resume_from_pause(_on_resume_camera_transition_finished)
+	return true
+
+
+func _on_resume_ui_transition_finished() -> void:
+	if _phase != FlowPhase.RESUMING:
+		return
+	_resume_ui_done = true
+	_finish_resume_transition_if_ready()
+
+
+func _on_resume_camera_transition_finished() -> void:
+	if _phase != FlowPhase.RESUMING:
+		return
+	_resume_camera_done = true
+	_finish_resume_transition_if_ready()
+
+
+func _finish_resume_transition_if_ready() -> void:
+	if not (_resume_ui_done and _resume_camera_done):
+		return
+	if _pitch != null and is_instance_valid(_pitch):
+		_pitch.finish_resume_from_pause()
+	if get_tree() != null:
+		get_tree().paused = false
+	_phase = FlowPhase.PLAYING
 
 
 func _on_match_finished() -> void:
@@ -193,6 +355,7 @@ func _on_match_finished() -> void:
 			match_score.x, match_score.y, _current_round_index
 		)
 	_clear_pitch()
+	_phase = FlowPhase.SCREEN
 	_show_match_result(experience_entries, player_stats, match_score, tournament_text)
 
 
@@ -239,6 +402,8 @@ func _clear_screen() -> void:
 
 
 func _clear_pitch() -> void:
+	if get_tree() != null and get_tree().paused:
+		get_tree().paused = false
 	if _pitch != null and is_instance_valid(_pitch):
 		_pitch.queue_free()
 	_pitch = null

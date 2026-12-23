@@ -87,6 +87,9 @@ class TurretSnapshot extends RefCounted:
 var ball_position := Vector2.ZERO
 var ball_velocity := Vector2.ZERO
 var ball_deceleration := 0.0
+## 球的高速减速阈值与额外减速系数；由 Pitch 从 Ball 同步，仅用于 AI 球路预测。
+var ball_high_speed_threshold := 0.0
+var ball_high_speed_deceleration_rate := 0.0
 var ball_radius := 0.0
 ## 球当前是否被召唤物包裹控制；此时任何技能都停不住、也撞不到它。
 var ball_attack_protected := false
@@ -106,6 +109,9 @@ var wall_space: PhysicsDirectSpaceState2D
 
 ## 当前地图的只读地形查询层；没有地形时相关查询退化为空场地。
 var terrain: TerrainMap
+
+## 作者性能采样器；正式比赛为 null，不参与决策。
+var perf: AiPerfSampler
 
 ## 球路稳定度 0..1：近期没有明显变向/反弹时接近 1，刚变向或刚被踢后恢复。
 var ball_path_stability := 1.0
@@ -128,6 +134,9 @@ var _touch_cache := {}
 
 ## 同一帧内共享的球路预测状态缓存：键为步长与球速缩放比例；WorldView 每帧重建，不跨帧保留。
 var _ball_path_cache := {}
+
+## 技能评估器的同帧只读结果缓存；键必须包含技能、队伍及所有会影响结果的参数。
+var evaluator_cache := {}
 
 
 ## 查找某个单位在本帧快照中的状态；不在快照中时返回 null。
@@ -253,9 +262,7 @@ func assess_own_goal_risk(
 	elif goal_ward:
 		goal_alignment = 0.5
 
-	var reach := INF
-	if ball_deceleration > 0.001:
-		reach = contact.out_speed * contact.out_speed / (2.0 * ball_deceleration) + ball_radius
+	var reach := ball_stopping_distance(contact.out_speed) + ball_radius
 	var speed_reaches := reach >= distance_to_line
 
 	var line_clear := true
@@ -377,6 +384,14 @@ func find_intercept_position(unit_position: Vector2, move_speed: float, reach: f
 ## 近似：忽略加速、绕行地形与击打前摇，只按最大移速直线接近；行动锁剩余时长不可见，
 ## 眩晕或空中且球不在攻击范围内视为不可触球（跳跃空中本身不锁普通击打）。
 func estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) -> Dictionary:
+	var started_us := Time.get_ticks_usec() if perf != null and perf.is_in_tick() else 0
+	var result := _estimate_normal_touch(state, velocity_scale)
+	if started_us > 0:
+		perf.record("touch_estimate", Time.get_ticks_usec() - started_us)
+	return result
+
+
+func _estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) -> Dictionary:
 	var cache_key := "%d|%.3f" % [
 		state.unit.get_instance_id() if state.unit != null else 0, velocity_scale]
 	if _touch_cache.has(cache_key):
@@ -451,9 +466,116 @@ func predict_ball_position(time: float, velocity_scale: float = 1.0) -> Vector2:
 	return result
 
 
+## 当前球速对应的减速度：不超过高速阈值时只有固定减速，超过后额外增加“超出量 × 高速减速系数”。
+func ball_deceleration_at_speed(speed: float) -> float:
+	var base := maxf(ball_deceleration, 0.0)
+	var threshold := maxf(ball_high_speed_threshold, 0.0)
+	if speed <= threshold:
+		return base
+	return base + (speed - threshold) * maxf(ball_high_speed_deceleration_rate, 0.0)
+
+
+## 按与 Ball 相同的规则推进一段 step 后的球速。
+func decay_ball_speed(speed: float, step: float) -> float:
+	var current := maxf(speed, 0.0)
+	if current <= 0.0 or step <= 0.0:
+		return current
+	return maxf(current - ball_deceleration_at_speed(current) * step, 0.0)
+
+
+## 球从 initial_speed 减速到静止所经过的距离；不会停下时返回 INF。
+func ball_stopping_distance(initial_speed: float) -> float:
+	var speed := maxf(initial_speed, 0.0)
+	if speed <= 0.0:
+		return 0.0
+	var decel := maxf(ball_deceleration, 0.0)
+	var threshold := maxf(ball_high_speed_threshold, 0.0)
+	var rate := maxf(ball_high_speed_deceleration_rate, 0.0)
+	if decel <= 0.000001:
+		if speed > threshold and rate > 0.0 and threshold <= 0.0:
+			return speed / rate
+		return INF
+	if speed <= threshold or rate <= 0.0:
+		return speed * speed / (2.0 * decel)
+	var excess := speed - threshold
+	var phase1_time := log(1.0 + rate * excess / decel) / rate
+	var phase1_distance := threshold * phase1_time + excess / rate - decel * phase1_time / rate
+	return phase1_distance + threshold * threshold / (2.0 * decel)
+
+
+## 球以 initial_speed 出发经过 time 秒后沿原方向走过的路程（连续近似）。
+func ball_travel_distance(initial_speed: float, time: float) -> float:
+	var speed := maxf(initial_speed, 0.0)
+	if speed <= 0.0 or time <= 0.0:
+		return 0.0
+	var decel := maxf(ball_deceleration, 0.0)
+	var threshold := maxf(ball_high_speed_threshold, 0.0)
+	var rate := maxf(ball_high_speed_deceleration_rate, 0.0)
+	if speed > threshold and rate > 0.0:
+		var excess := speed - threshold
+		if decel <= 0.000001:
+			return threshold * time + excess * (1.0 - exp(-rate * time)) / rate
+		var phase1_time := log(1.0 + rate * excess / decel) / rate
+		if time <= phase1_time:
+			return (
+				threshold * time
+				+ (excess + decel / rate) * (1.0 - exp(-rate * time)) / rate
+				- decel * time / rate)
+		var phase1_distance := (
+			threshold * phase1_time + excess / rate - decel * phase1_time / rate)
+		var coast_time := minf(time - phase1_time, threshold / decel)
+		return phase1_distance + threshold * coast_time - 0.5 * decel * coast_time * coast_time
+	if decel <= 0.000001:
+		return speed * time
+	var stop_time := speed / decel
+	var effective_time := minf(time, stop_time)
+	return speed * effective_time - 0.5 * decel * effective_time * effective_time
+
+
+## 球以 initial_speed 沿原方向走过 distance 所需的时间；停下前走不到时返回 -1。
+func ball_time_to_travel(initial_speed: float, distance: float) -> float:
+	if distance <= 0.0:
+		return 0.0
+	var speed := maxf(initial_speed, 0.0)
+	if speed <= 0.0:
+		return -1.0
+	var decel := maxf(ball_deceleration, 0.0)
+	var threshold := maxf(ball_high_speed_threshold, 0.0)
+	var rate := maxf(ball_high_speed_deceleration_rate, 0.0)
+	var high_speed := speed > threshold and rate > 0.0
+	if high_speed or decel > 0.000001:
+		var stop_distance := ball_stopping_distance(speed)
+		if stop_distance < INF:
+			if distance > stop_distance + 0.0001:
+				return -1.0
+			distance = minf(distance, stop_distance)
+	if not high_speed:
+		if decel <= 0.000001:
+			return distance / speed
+		var stop_time := speed / decel
+		var discriminant := speed * speed - 2.0 * decel * distance
+		if discriminant <= 0.0:
+			return stop_time
+		return (speed - sqrt(discriminant)) / decel
+	# 高速阶段没有简单闭式解；路程随时间单调递增，用二分求用时。
+	var upper := 1.0
+	while ball_travel_distance(speed, upper) < distance:
+		upper *= 2.0
+		if upper > 1000000.0:
+			return -1.0
+	var low := 0.0
+	for _iteration in range(40):
+		var mid := (low + upper) * 0.5
+		if ball_travel_distance(speed, mid) >= distance:
+			upper = mid
+		else:
+			low = mid
+	return upper
+
+
 ## 推进一段球路模拟并返回新的位置与速度；供单位拦截预测与飞弹球路预测共用。
 func _advance_ball(position: Vector2, velocity: Vector2, step: float, bounds: Rect2) -> Dictionary:
-	var speed := maxf(velocity.length() - ball_deceleration * step, 0.0)
+	var speed := decay_ball_speed(velocity.length(), step)
 	if speed <= 0.0:
 		velocity = Vector2.ZERO
 	else:

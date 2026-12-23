@@ -68,19 +68,31 @@ var terrain_map: TerrainMap
 @export var max_health: float = BASE_MAX_HEALTH
 
 ## 未失衡时，受击后经过多长时间没有再次扣血才开始缓慢恢复。
-@export var health_regen_delay: float = 3.0
+@export var health_regen_delay: float = 5.0
 
 ## 未失衡时的缓慢恢复速率，单位：生命值/秒。
-@export var health_regen_per_second: float = 5.0
+@export var health_regen_per_second: float = 2.0
 
-## 失衡状态下受击时的击退速度倍率；击退时长不变，因此击退距离同比例增加。
-@export var imbalance_knockback_multiplier: float = 2.0
+## 满血时受击击退时长的倍率。
+@export var full_health_knockback_multiplier: float = 1.0
+
+## 空血（生命值为 0）时受击击退时长的倍率。
+@export var empty_health_knockback_multiplier: float = 2.0
+
+## 失衡状态下受击时的击退时长倍率；覆盖按当前生命值换算出的倍率。
+@export var imbalance_knockback_multiplier: float = 4.0
 
 ## 失衡状态下经过多长时间没有再次受击才退出失衡。
-@export var imbalance_recovery_delay: float = 5.0
+@export var imbalance_recovery_delay: float = 8.0
 
 ## 退出失衡后的快速恢复速率，单位：生命值/秒。
-@export var imbalance_recovery_per_second: float = 25.0
+@export var imbalance_recovery_per_second: float = 8.0
+
+## 生命值为 0 时被击退撞到墙体或球门后施加的硬直（眩晕）时长；0 表示不触发。
+@export var knockback_wall_stun_duration: float = 0.8
+
+## 眩晕、硬直或被火箭冲撞顶住等强控状态下，外观向灰色偏移的比例；0 表示不变灰，1 表示完全灰化。
+@export_range(0.0, 1.0, 0.05) var hard_control_gray_strength: float = 0.6
 
 ## 头顶血条颜色；默认蓝色，玩家场景与敌方生成处会覆盖。
 @export var health_bar_color: Color = Color(0.2, 0.7, 1, 1):
@@ -182,6 +194,9 @@ var _base_body_radius := 0.0
 
 ## 角色正常状态下的外观颜色；攻击闪白结束后渐变回该颜色。
 var _body_color := Color(0.2, 0.7, 1, 1)
+
+## 当前外观是否已按强控状态灰显；用于只在状态切换时更新外观颜色。
+var _visual_grayed := false
 
 ## 攻击闪白的渐变补间；再次攻击或重置状态时会重新开始。
 var _flash_tween: Tween
@@ -346,6 +361,7 @@ func _physics_process(delta: float) -> void:
 	_tick_speed_boosts(delta)
 	_tick_knockback_state(delta)
 	_tick_stun_state(delta)
+	_sync_hard_control_visual()
 	_tick_skill_charge(delta)
 	_tick_status_effects(delta)
 	_tick_health_recovery(delta)
@@ -359,6 +375,7 @@ func _physics_process(delta: float) -> void:
 	if is_stunned():
 		velocity = _knockback_velocity if _knockback_remaining > 0.0 else Vector2.ZERO
 		move_and_slide()
+		_check_knockback_wall_impact()
 		return
 	if _fly_kick.is_active():
 		_update_fly_kick(delta)
@@ -375,6 +392,7 @@ func _physics_process(delta: float) -> void:
 	if _knockback_remaining > 0.0:
 		velocity = _knockback_velocity
 		move_and_slide()
+		_check_knockback_wall_impact()
 		return
 	if _skill_action.has_action_lock():
 		velocity = Vector2.ZERO
@@ -569,6 +587,27 @@ func _tick_stun_state(delta: float) -> void:
 	if _stun_remaining > 0.0:
 		_stun_remaining = maxf(_stun_remaining - delta, 0.0)
 
+
+## 清空当前击退状态；不改变其他行动状态。
+func _clear_knockback_state() -> void:
+	_knockback_start_velocity = Vector2.ZERO
+	_knockback_velocity = Vector2.ZERO
+	_knockback_duration = 0.0
+	_knockback_remaining = 0.0
+
+
+## 生命值为 0 时被击退撞到墙体或球门：停止击退并施加硬直（眩晕）。
+func _check_knockback_wall_impact() -> void:
+	if _knockback_remaining <= 0.0 or health > 0.0:
+		return
+	if get_slide_collision_count() <= 0:
+		return
+	var stun_duration := maxf(knockback_wall_stun_duration, 0.0)
+	if stun_duration <= 0.0:
+		return
+	_clear_knockback_state()
+	apply_stun(stun_duration)
+
 ## 推进跳跃位移；期间碰撞掩码为 0，可直接越过墙体，到点后精确落到已校验的落点。
 func _update_jump(delta: float) -> void:
 	_jump.update(delta)
@@ -647,6 +686,12 @@ func begin_skill_hold(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
 ## 松开蓄力技能：按已蓄力时间交给技能结算，并结束本次行动锁。
 func release_skill_hold(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
 	return _skill_action.release_hold(slot, direction)
+
+
+## 取消当前按住蓄力的技能与对应预览；不释放技能、不开始冷却，也不改动生命、冷却或其他状态。
+func cancel_held_skill_charge() -> void:
+	if _skill_action.has_charge():
+		_skill_action.cancel()
 
 ## 指定栏位当前是否正在蓄力。
 func is_skill_charging(slot: int) -> bool:
@@ -737,6 +782,11 @@ func is_strike_locked() -> bool:
 func is_stunned() -> bool:
 	return _stun_remaining > 0.0
 
+
+## 当前是否处于眩晕、硬直或被火箭冲撞顶住等强控状态；外观在这些状态下灰显。
+func is_hard_controlled() -> bool:
+	return is_stunned() or is_rocket_carried()
+
 ## 当前是否处于不会受到攻击的跳跃空中阶段。
 func is_invulnerable() -> bool:
 	return _jump.is_active()
@@ -820,7 +870,7 @@ func take_light_hit(
 
 ## 重攻击与“目标没有生命值时的轻攻击”共用的击退流程：火箭冲撞的前摇、冲撞与惯性阶段
 ## 以及被顶住的目标都不会被击退打断；其余情况打断当前行动并进入击退。
-## 失衡时（包括本次把生命值打到 0）按失衡倍率提高击退初速度。
+## 击退初速度保持技能原值，击退时长按当前生命值倍率延长（失衡时取失衡倍率）。
 func _apply_hit_knockback(direction: Vector2, knockback_speed: float, knockback_duration: float) -> void:
 	if (
 		is_rocket_charge_windup_active()
@@ -837,28 +887,23 @@ func _apply_hit_knockback(direction: Vector2, knockback_speed: float, knockback_
 	move_direction = Vector2.ZERO
 
 	# 使生命值归零的那次攻击已经在调用前结算过，因此这里能同时覆盖“进入失衡的那一下”。
-	var effective_knockback_speed := knockback_speed
-	if _imbalanced:
-		effective_knockback_speed *= maxf(imbalance_knockback_multiplier, 1.0)
-
+	var effective_knockback_duration := knockback_duration * get_hit_knockback_multiplier()
 	if (
 		not direction.is_zero_approx()
-		and effective_knockback_speed > 0.0
-		and knockback_duration > 0.0
+		and knockback_speed > 0.0
+		and effective_knockback_duration > 0.0
 	):
-		_knockback_start_velocity = direction.normalized() * effective_knockback_speed
+		_knockback_start_velocity = direction.normalized() * knockback_speed
 		_knockback_velocity = _knockback_start_velocity
-		_knockback_duration = knockback_duration
-		_knockback_remaining = knockback_duration
+		_knockback_duration = effective_knockback_duration
+		_knockback_remaining = effective_knockback_duration
 	else:
-		_knockback_start_velocity = Vector2.ZERO
-		_knockback_velocity = Vector2.ZERO
-		_knockback_duration = 0.0
-		_knockback_remaining = 0.0
+		_clear_knockback_state()
 
 
 ## 施加一次不扣血的击退：初速度取 direction * speed，在 duration 内线性衰减到零。
-## 用于火箭冲撞提前停止时把顶住的目标沿冲撞方向甩出；不造成伤害，也不属于重攻击或轻攻击。
+## 用于火箭冲撞提前停止时把顶住的目标沿冲撞方向甩出；不造成伤害，也不属于重攻击或轻攻击，
+## 不套用生命值或失衡带来的击退时长倍率。
 func apply_knockback(direction: Vector2, speed: float, duration: float) -> bool:
 	if is_invulnerable() or debug_invulnerable:
 		return false
@@ -885,6 +930,7 @@ func apply_stun(duration: float) -> void:
 	move_direction = Vector2.ZERO
 	velocity = Vector2.ZERO
 	_cancel_skill_action()
+	_sync_hard_control_visual()
 
 
 ## 施加冰冻：只维护同一个冰冻效果；再次施加不新增效果，只把 duration 累加到剩余时间上，
@@ -1236,7 +1282,7 @@ func _damage_enemy_turrets_in_range() -> void:
 			continue
 		(turret as Node).call("take_damage", turret_strike_damage)
 
-## 攻击时外观闪白，并在击打冷却时长内渐变恢复为正常颜色。
+## 攻击时外观闪白，并在击打冷却时长内渐变恢复为当前底色（强控状态下为灰色）。
 func _play_strike_flash() -> void:
 	if visual == null:
 		return
@@ -1244,20 +1290,52 @@ func _play_strike_flash() -> void:
 		_flash_tween.kill()
 
 	visual.color = Color.WHITE
+	var base_color := _get_visual_base_color()
 	if strike_cooldown <= 0.0:
-		visual.color = _body_color
+		visual.color = base_color
 		return
 
 	_flash_tween = create_tween()
-	_flash_tween.tween_property(visual, "color", _body_color, strike_cooldown)
+	_flash_tween.tween_property(visual, "color", base_color, strike_cooldown)
 
-## 停止攻击闪白并立即恢复为正常颜色；由重置状态与重新着色调用。
+## 停止攻击闪白并立即恢复为当前底色；由重置状态与重新着色调用。
 func _stop_strike_flash() -> void:
 	if _flash_tween != null and _flash_tween.is_valid():
 		_flash_tween.kill()
 	_flash_tween = null
 	if visual != null:
-		visual.color = _body_color
+		visual.color = _get_visual_base_color()
+
+## 当前外观底色：强控状态下由队伍本色向灰色偏移，否则为队伍本色。
+func _get_visual_base_color() -> Color:
+	if not is_hard_controlled():
+		return _body_color
+	var gray := _body_color.get_luminance()
+	var gray_color := Color(gray, gray, gray, _body_color.a)
+	return _body_color.lerp(gray_color, clampf(hard_control_gray_strength, 0.0, 1.0))
+
+## 强控状态切换时同步外观灰显；攻击闪白补间进行中则按剩余时间继续过渡到新底色。
+func _sync_hard_control_visual() -> void:
+	var grayed := is_hard_controlled()
+	if grayed == _visual_grayed:
+		return
+	_visual_grayed = grayed
+	_refresh_visual_color()
+
+## 按当前底色刷新外观；若闪白补间仍在进行，重新接续剩余时间。
+func _refresh_visual_color() -> void:
+	if visual == null:
+		return
+	var target := _get_visual_base_color()
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+		_flash_tween = null
+		var remaining := maxf(_strike_cooldown_left, 0.0)
+		if remaining > 0.0:
+			_flash_tween = create_tween()
+			_flash_tween.tween_property(visual, "color", target, remaining)
+			return
+	visual.color = target
 
 ## 当前普通状态下的外观主色；同队召唤物据此同步队伍配色。
 func get_body_color() -> Color:
@@ -1304,6 +1382,18 @@ func get_health() -> float:
 ## 当前是否处于生命值归零后的失衡状态。
 func is_imbalanced() -> bool:
 	return _imbalanced
+
+## 当前生命值对应的受击击退时长倍率：满血到空血按生命比例插值；失衡时取失衡倍率。
+func get_hit_knockback_multiplier() -> float:
+	if _imbalanced:
+		return maxf(imbalance_knockback_multiplier, 0.0)
+	var health_ratio := 0.0
+	if max_health > 0.0:
+		health_ratio = clampf(health / max_health, 0.0, 1.0)
+	return lerpf(
+		maxf(empty_health_knockback_multiplier, 0.0),
+		maxf(full_health_knockback_multiplier, 0.0),
+		health_ratio)
 
 ## 推进生命自动恢复：未失衡时延迟后缓慢恢复；失衡时先等待解除，再快速恢复。
 func _tick_health_recovery(delta: float) -> void:
@@ -1373,6 +1463,17 @@ func reset_health() -> void:
 	health_changed.emit(health, max_health)
 	queue_redraw()
 
+## 调试用：强制进入失衡（生命值归零、清除快速恢复并重置受击计时）或恢复满血并退出失衡；只给作者工具调用。
+func set_debug_imbalanced(enabled: bool) -> void:
+	if enabled:
+		if _imbalanced and health <= 0.0 and not _fast_recovering:
+			return
+		_register_hit()
+		_imbalanced = true
+		set_health(0.0)
+	else:
+		reset_health()
+
 ## 清空移动、速度、击打冷却与临时行动状态；由球场控制器在重新开球时调用。
 ## 技能冷却不在此处重置，开球或进球不会清掉它；正在生效的加速会结束并按规则开始冷却。
 func reset_state() -> void:
@@ -1380,10 +1481,7 @@ func reset_state() -> void:
 	velocity = Vector2.ZERO
 	_strike_cooldown_left = 0.0
 	_cancel_skill_action()
-	_knockback_start_velocity = Vector2.ZERO
-	_knockback_velocity = Vector2.ZERO
-	_knockback_duration = 0.0
-	_knockback_remaining = 0.0
+	_clear_knockback_state()
 	_stun_remaining = 0.0
 	_finish_jump()
 	_chained_jump_ai_offset = Vector2.ZERO
@@ -1397,6 +1495,7 @@ func reset_state() -> void:
 	_skill_loadout.clear_active()
 	clear_status_effects()
 	_stop_strike_flash()
+	_sync_hard_control_visual()
 
 ## 按体型倍率同步碰撞体与外观尺寸；基础半径取场景里配置的碰撞半径。
 func _sync_body_scale() -> void:

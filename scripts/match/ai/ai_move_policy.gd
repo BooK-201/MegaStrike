@@ -160,16 +160,8 @@ func _ball_time_to_goal_line(world: WorldView, goal_x: float, velocity_scale: fl
 	var speed := velocity.length()
 	if speed <= 0.001:
 		return -1.0
-	var deceleration := maxf(world.ball_deceleration, 0.0)
-	var accel := deceleration * toward_goal_speed / speed
-	var time := 0.0
-	if accel <= 0.0001:
-		time = distance / toward_goal_speed
-	else:
-		var discriminant := toward_goal_speed * toward_goal_speed - 2.0 * accel * distance
-		if discriminant < 0.0:
-			return -1.0
-		time = (toward_goal_speed - sqrt(discriminant)) / accel
+	var path_distance := distance * speed / toward_goal_speed
+	var time := world.ball_time_to_travel(speed, path_distance)
 	if time < 0.0 or time > world.prediction_horizon:
 		return -1.0
 	return time
@@ -181,12 +173,12 @@ func _predict_goal_line_shot_y(world: WorldView, goal_x: float) -> float:
 	var velocity := world.ball_velocity
 	var speed := velocity.length()
 	var time := _ball_time_to_goal_line(world, goal_x)
-	if time < 0.0 or speed <= 0.001:
+	if time < 0.0 or speed <= 0.001 or absf(velocity.x) <= 0.000001:
 		return NAN
 
-	var deceleration := maxf(world.ball_deceleration, 0.0)
-	var accel_y := -deceleration * velocity.y / speed
-	var y_at_goal := world.ball_position.y + velocity.y * time + 0.5 * accel_y * time * time
+	# 球沿当前方向直线飞行，减速只改变用时，不改变到达门线时的横向比例。
+	var y_at_goal := (
+		world.ball_position.y + velocity.y * (goal_x - world.ball_position.x) / velocity.x)
 	if absf(y_at_goal - world.goal_center_y) > world.goal_half_height:
 		return NAN
 

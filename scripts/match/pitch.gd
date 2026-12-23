@@ -40,6 +40,9 @@ extends Node2D
 ## 每场开场倒计时期间镜头缩放的起始值；结束值固定为正常取景。
 @export var intro_zoom_start: float = 0.8
 
+## 正式流程暂停时镜头拉远到赛前概览取景、继续时回到正常取景的过渡时长，单位：秒。
+@export var pause_camera_transition_duration: float = 0.35
+
 ## 敌方生成使用的角色模板表；预设队伍的角色 id 由它解析；为空时不生成敌方单位。
 @export var enemy_table: CharacterTable
 
@@ -153,6 +156,8 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 
 ## 任一方先到 score_to_win 分时发出；由外部流程切换到结算。
 signal match_finished
+## 正式流程首次开球倒计时结束、比赛真正开始时发出一次。
+signal match_started
 
 const PLAYER_SCENE: PackedScene = preload("res://scenes/match/player.tscn")
 const UNIT_SCENE: PackedScene = preload("res://scenes/match/unit.tscn")
@@ -254,10 +259,9 @@ var _overtime_active := false
 ## 加时赛 HUD 当前缓存的展示文本；只在变化时刷新。
 var _overtime_hud_text_cache := ""
 var _is_finished := false
-var _kickoff_tween: Tween
+## 球场唯一的镜头/转场补间所有权；预览转场、开场推近、进球推近与回镜共用此引用。
+var _camera_tween: Tween
 var _countdown_tween: Tween
-var _intro_zoom_tween: Tween
-var _camera_return_tween: Tween
 var _shake_tween: Tween
 var _is_slow_motion := false
 ## 进球慢动作当前倍率；正常阶段为 1.0，与观察倍率相乘得到全局时间倍率。
@@ -270,6 +274,18 @@ var _observation_view_framed := false
 ## 正常取景的镜头基准；正式流程为原点与 1 倍，观察场按可用区域重算。
 var _base_camera_position := Vector2.ZERO
 var _base_camera_zoom := Vector2.ONE
+## 正式 flow 预览模式：进入准备时即挂载真实球场，冻结并等待阵容锁定后再开赛。
+var _flow_preview_mode := false
+var _match_started := false
+var _lineup_locked := false
+var _is_paused := false
+var _match_started_emitted := false
+## 进球推近/回镜序列是否正在进行；观察场调整取景时不打断该序列的复位与开球回调。
+var _goal_sequence_active := false
+## 正式 flow 的赛前预览取景区域（视口坐标）与对应相机基准。
+var _preview_view_area := Rect2()
+var _preview_camera_position := Vector2.ZERO
+var _preview_camera_zoom := Vector2.ONE
 
 ## 所有 AI 单位的控制器；玩家与门将以外的单位按重生点槽位挂接职责。
 var _ai_controllers: Array[AiController] = []
@@ -286,6 +302,8 @@ var _cheat_zero_cooldown := false
 var _cheat_stun_enemies := false
 ## AI 活动累计时间，供瞄准误差做确定性摆动。
 var _ai_clock := 0.0
+## 作者观察场可选的 AI 性能采样器；为 null 时正式比赛不产生采样开销。
+var _ai_perf: AiPerfSampler
 ## 上一物理帧的球方向；用于识别反弹/被踢导致的突然变向。
 var _ball_last_direction := Vector2.ZERO
 ## 球路不稳定状态的剩余时间；归零时稳定度恢复为 1。
@@ -313,7 +331,8 @@ func _ready() -> void:
 	ball = ball_spawn.spawn_ball()
 	ball.attacked.connect(_on_ball_attacked)
 	_spawn_units()
-	_capture_match_experience_start()
+	if not _flow_preview_mode:
+		_capture_match_experience_start()
 	_setup_ai_teams()
 	_setup_cheat_panel()
 	if not _skill_lab_enabled:
@@ -330,7 +349,9 @@ func _ready() -> void:
 	_update_scoreboard()
 	team_list.show_members(_own_units)
 	_update_overtime_timer_hud()
-	if _skill_lab_enabled:
+	if _flow_preview_mode:
+		_prepare_preview_state()
+	elif _skill_lab_enabled:
 		# 技能试验场不跑开球倒计时、计分与镜头入场；单位与球直接可操作。
 		_skill_lab_ball_home = ball.global_position
 		_is_resetting = false
@@ -350,6 +371,8 @@ func _exit_tree() -> void:
 ## 每物理帧驱动 AI：仅在正常比赛阶段构建世界视图、更新双方队伍并施加意图；
 ## 倒计时、进球演出、结算与 AI 关闭时清空 AI 意图。
 func _physics_process(delta: float) -> void:
+	if _flow_preview_mode and not _match_started:
+		return
 	if _cheat_stun_enemies:
 		_apply_cheat_enemy_stun()
 	_advance_overtime(delta)
@@ -363,18 +386,33 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_ai_clock += delta
-	var view := _build_world_view()
+	var perf: AiPerfSampler = _ai_perf if _ai_perf != null and _ai_perf.enabled else null
+	if perf != null:
+		perf.begin_tick(_ai_clock, _units.size(), ball.velocity.length())
+	var started_us := Time.get_ticks_usec() if perf != null else 0
+	var view := _build_world_view(perf)
+	if perf != null:
+		perf.record("world_build", Time.get_ticks_usec() - started_us)
 	if _own_team_ai != null:
 		_own_team_ai.update(view, delta)
 	if _enemy_team_ai != null:
 		_enemy_team_ai.update(view, delta)
+	started_us = Time.get_ticks_usec() if perf != null else 0
 	_apply_ai_intents()
+	if perf != null:
+		perf.record("intents", Time.get_ticks_usec() - started_us)
+	started_us = Time.get_ticks_usec() if perf != null else 0
 	_collect_ai_skill_events()
+	if perf != null:
+		perf.record("events", Time.get_ticks_usec() - started_us)
+		if _terrain_map != null:
+			_terrain_map.flush_perf()
+		perf.finish_tick()
 
 
-## AI 只在正常对局阶段产生意图；冻结/回位/倒计时/慢动作/结束时暂停。
+## AI 只在正常对局阶段产生意图；冻结/回位/倒计时/慢动作/暂停/结束时暂停。
 func _can_ai_act() -> bool:
-	return ai_enabled and not _is_resetting and not _is_finished and not _is_slow_motion
+	return ai_enabled and not _is_resetting and not _is_finished and not _is_slow_motion and not _is_paused
 
 
 ## 清空 AI 意图并让 AI 单位停下；玩家不受影响。
@@ -449,11 +487,14 @@ func _setup_ai_teams() -> void:
 
 
 ## 构建本帧只读世界快照；AI 不直接读取节点内部状态。
-func _build_world_view() -> WorldView:
+func _build_world_view(perf: AiPerfSampler = null) -> WorldView:
 	var view := WorldView.new()
+	view.perf = perf
 	view.ball_position = ball.global_position
 	view.ball_velocity = ball.velocity
 	view.ball_deceleration = ball.deceleration
+	view.ball_high_speed_threshold = ball.high_speed_threshold
+	view.ball_high_speed_deceleration_rate = ball.high_speed_deceleration_rate
 	view.ball_radius = ball.get_radius()
 	view.ball_attack_protected = ball.is_attack_protected()
 	view.ball_bounce_wall_speed_bonus = ball.bounce_wall_speed_bonus
@@ -469,6 +510,8 @@ func _build_world_view() -> WorldView:
 	view.prediction_step = maxf(ai_prediction_step, 0.001)
 	view.elapsed_time = _ai_clock
 	view.terrain = _terrain_map
+	if _terrain_map != null:
+		_terrain_map.perf = view.perf
 	var world_2d := get_world_2d()
 	view.wall_space = world_2d.direct_space_state if world_2d != null else null
 
@@ -803,6 +846,22 @@ func _debug_skill_name(skill: Skill) -> String:
 	return skill.name if not skill.name.is_empty() else String(skill.id)
 
 
+## 作者观察用：开启或暂停 AI 性能采样；正式流程不调用。
+func set_ai_perf_sampling_enabled(enabled: bool, detailed: bool = false) -> void:
+	if enabled and _ai_perf == null:
+		_ai_perf = AiPerfSampler.new()
+	if _ai_perf != null:
+		_ai_perf.enabled = enabled
+		_ai_perf.detailed_evaluators = detailed
+	if not enabled and _terrain_map != null:
+		_terrain_map.perf = null
+
+
+## 作者观察用：读取当前采样器；未开启过时为 null。
+func get_ai_perf_sampler() -> AiPerfSampler:
+	return _ai_perf
+
+
 ## 作者观察用：设置整体时间倍率，与进球慢动作相乘；1.0 为正常速度。
 func set_observation_time_scale(scale: float) -> void:
 	_observation_time_scale = maxf(scale, 0.0)
@@ -811,6 +870,11 @@ func set_observation_time_scale(scale: float) -> void:
 
 ## 作者观察用：显示或隐藏球场自带 HUD（计分板、成员列表与倒计时）；不改变规则与输入。
 func set_observation_hud_visible(visible: bool) -> void:
+	_set_match_hud_visible(visible)
+
+
+## 显示或隐藏球场自带 HUD 层（计分板、成员列表、倒计时与加时计时）。
+func _set_match_hud_visible(visible: bool) -> void:
 	var ui_layer := get_node_or_null("UILayer") as CanvasLayer
 	if ui_layer != null:
 		ui_layer.visible = visible
@@ -838,28 +902,404 @@ func set_observation_view_area(area: Rect2) -> void:
 
 ## 按当前场地范围与指定视口区域重算正常取景基准，并立即应用（进球慢动作期间保留动画）。
 func _refresh_observation_camera_framing() -> void:
-	var viewport_size := get_viewport_rect().size
-	if viewport_size.x <= 0.0 or viewport_size.y <= 0.0:
+	var framing := _camera_framing_for_area(_observation_view_area)
+	if framing.is_empty():
 		return
-	var world_bounds := field_bounds.grow(MapPreset.CELL_SIZE * 2.0)
-	var fit_scale := minf(
-		_observation_view_area.size.x / maxf(world_bounds.size.x, 1.0),
-		_observation_view_area.size.y / maxf(world_bounds.size.y, 1.0)) * 0.96
-	fit_scale = clampf(fit_scale, 0.05, 4.0)
-	_base_camera_zoom = Vector2.ONE * fit_scale
-	_base_camera_position = world_bounds.get_center() - (
-		_observation_view_area.get_center() - viewport_size * 0.5) / fit_scale
+	_base_camera_zoom = framing["zoom"]
+	_base_camera_position = framing["position"]
 	_apply_observation_camera_framing()
 
 
-## 把基准镜头应用到相机；慢动作或开场缩放动画期间不覆盖当前动画。
+## 把世界包围盒等比收进指定视口区域，返回相机位置与缩放；区域或视口无效时返回空字典。
+func _camera_framing_for_area(area: Rect2) -> Dictionary:
+	var viewport_size := get_viewport_rect().size
+	if viewport_size.x <= 0.0 or viewport_size.y <= 0.0:
+		return {}
+	if area.size.x <= 0.0 or area.size.y <= 0.0:
+		return {}
+	var world_bounds := field_bounds.grow(MapPreset.CELL_SIZE * 2.0)
+	var fit_scale := minf(
+		area.size.x / maxf(world_bounds.size.x, 1.0),
+		area.size.y / maxf(world_bounds.size.y, 1.0)) * 0.96
+	fit_scale = clampf(fit_scale, 0.05, 4.0)
+	return {
+		"zoom": Vector2.ONE * fit_scale,
+		"position": world_bounds.get_center() - (area.get_center() - viewport_size * 0.5) / fit_scale,
+	}
+
+
+## 把基准镜头应用到相机；慢动作期间不覆盖当前动画，其余情况统一接管镜头补间。
 func _apply_observation_camera_framing() -> void:
 	if _is_slow_motion:
 		return
-	if _intro_zoom_tween != null and _intro_zoom_tween.is_valid():
-		_intro_zoom_tween.kill()
+	if not _goal_sequence_active:
+		_kill_camera_tween()
 	camera.zoom = _base_camera_zoom
 	camera.position = _base_camera_position
+
+
+## 结束当前镜头/转场补间并释放引用；新的镜头动画开始前统一调用，避免互相覆盖。
+func _kill_camera_tween() -> void:
+	if _camera_tween != null and _camera_tween.is_valid():
+		_camera_tween.kill()
+	_camera_tween = null
+
+
+## 建立球场唯一的镜头/转场补间；仅在暂停转场等需要时允许在场景树暂停期间继续运行。
+func _create_camera_tween(process_while_paused: bool = false, ignore_time_scale: bool = false) -> Tween:
+	_kill_camera_tween()
+	_camera_tween = create_tween()
+	if process_while_paused:
+		_camera_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	if ignore_time_scale:
+		_camera_tween.set_ignore_time_scale(true)
+	return _camera_tween
+
+
+## 从当前相机状态平滑过渡到目标位置与缩放；不预先跳转，回调只在补间完整结束时触发。
+func _start_camera_transition(
+	target_position: Vector2,
+	target_zoom: Vector2,
+	duration: float,
+	trans: Tween.TransitionType,
+	ease_type: Tween.EaseType,
+	process_while_paused: bool = false,
+	ignore_time_scale: bool = false,
+	on_finished: Callable = Callable()
+) -> Tween:
+	var tween := _create_camera_tween(process_while_paused, ignore_time_scale)
+	tween.set_parallel(true)
+	var safe_duration := maxf(duration, 0.0)
+	tween.tween_property(camera, "position", target_position, safe_duration).set_trans(trans).set_ease(ease_type)
+	tween.tween_property(camera, "zoom", target_zoom, safe_duration).set_trans(trans).set_ease(ease_type)
+	if on_finished.is_valid():
+		tween.chain().tween_callback(on_finished)
+	return tween
+
+
+## 正式流程预览模式开关：由 flow 在挂载前调用，进入准备时冻结真实球场而不启动开场倒计时。
+func configure_match_preview(enabled: bool = true) -> void:
+	_flow_preview_mode = enabled
+
+
+## 正式流程预览阶段：冻结全部实体、隐藏比赛 HUD、停止球场自身物理驱动，等待阵容锁定。
+func _prepare_preview_state() -> void:
+	_is_resetting = true
+	_is_paused = false
+	_match_started = false
+	_lineup_locked = false
+	_match_started_emitted = false
+	if camera != null:
+		# 正式流程暂停转场期间仍由相机自身更新画布变换；比赛实体仍随场景树暂停冻结。
+		camera.process_mode = Node.PROCESS_MODE_ALWAYS
+	_freeze_entities()
+	_set_match_hud_visible(false)
+	set_physics_process(false)
+
+
+## 正式流程开场推近与倒计时共用的时长。
+func get_intro_transition_duration() -> float:
+	return float(COUNTDOWN_START) * maxf(countdown_step, 0.0)
+
+
+## 由准备覆盖层传入中央可见区域（视口坐标）；预览阶段立即取景，开赛后只更新暂停概览目标。
+func set_preview_view_area(area: Rect2) -> void:
+	if not _flow_preview_mode:
+		return
+	_preview_view_area = area
+	_refresh_preview_camera_framing()
+	if not _match_started and not _is_finished:
+		_apply_preview_camera()
+
+
+## 按预览区域重算赛前概览相机；区域无效时退回正常取景基准。
+func _refresh_preview_camera_framing() -> void:
+	var framing := _camera_framing_for_area(_preview_view_area)
+	if framing.is_empty():
+		_preview_camera_position = _base_camera_position
+		_preview_camera_zoom = _base_camera_zoom
+		return
+	_preview_camera_position = framing["position"]
+	_preview_camera_zoom = framing["zoom"]
+
+
+## 预览阶段直接应用概览取景；不在正式比赛或暂停转场期间覆盖当前动画。
+func _apply_preview_camera() -> void:
+	_kill_camera_tween()
+	camera.position = _preview_camera_position
+	camera.zoom = _preview_camera_zoom
+	camera.offset = Vector2.ZERO
+
+
+## 把球场世界坐标投影到视口坐标；供准备交互层对齐真实重生点、单位与点击区。
+func world_to_viewport(world_position: Vector2) -> Vector2:
+	var viewport := get_viewport()
+	if viewport == null:
+		return world_position
+	return viewport.get_canvas_transform() * world_position
+
+
+## 准备阶段重生点标记的世界半径；交互层按当前相机投影换算为屏幕尺寸。
+func get_spawn_marker_world_radius() -> float:
+	return MapPreset.CELL_SIZE * 0.32
+
+
+## 返回双方 3 个真实重生点的世界坐标与槽位，顺序为我方 3 个、敌方 3 个。
+func get_spawn_marker_data() -> Array[Dictionary]:
+	var markers: Array[Dictionary] = []
+	if own_goal_spawn == null or enemy_goal_spawn == null:
+		return markers
+	var own_spawns: Array[Marker2D] = [own_goal_spawn, own_forward_top_spawn, own_forward_bottom_spawn]
+	var enemy_spawns: Array[Marker2D] = [enemy_goal_spawn, enemy_forward_top_spawn, enemy_forward_bottom_spawn]
+	var radius := get_spawn_marker_world_radius()
+	for slot in range(own_spawns.size()):
+		markers.append({
+			"is_own": true,
+			"slot": slot,
+			"world_position": own_spawns[slot].global_position,
+			"world_radius": radius,
+		})
+	for slot in range(enemy_spawns.size()):
+		markers.append({
+			"is_own": false,
+			"slot": slot,
+			"world_position": enemy_spawns[slot].global_position,
+			"world_radius": radius,
+		})
+	return markers
+
+
+## 返回当前场上真实单位的实时位置与槽位；暂停只读模式下用于点击队员查看详情。
+func get_live_unit_marker_data() -> Array[Dictionary]:
+	var markers: Array[Dictionary] = []
+	for unit in _units:
+		if unit == null or not is_instance_valid(unit):
+			continue
+		var spawn := _unit_spawns.get(unit) as Marker2D
+		if spawn == null:
+			continue
+		var is_own := _own_units.has(unit)
+		var slot := _spawn_slot_index(spawn, is_own)
+		if slot < 0:
+			continue
+		markers.append({
+			"is_own": is_own,
+			"slot": slot,
+			"world_position": unit.global_position,
+			"world_radius": maxf(unit.get_body_radius(), 1.0),
+		})
+	return markers
+
+
+func _spawn_slot_index(spawn: Marker2D, is_own: bool) -> int:
+	var spawns: Array[Marker2D]
+	if is_own:
+		spawns = [own_goal_spawn, own_forward_top_spawn, own_forward_bottom_spawn]
+	else:
+		spawns = [enemy_goal_spawn, enemy_forward_top_spawn, enemy_forward_bottom_spawn]
+	return spawns.find(spawn)
+
+
+## 准备阶段阵容修改成功后刷新我方预览单位：只重建我方单位，不触碰地形、相机、球与敌方。
+func sync_preview_lineup() -> bool:
+	if not _flow_preview_mode or _lineup_locked or _match_started:
+		return false
+	if _run == null or _skill_lab_enabled:
+		return false
+	var own_spawns: Array[Marker2D] = [own_goal_spawn, own_forward_top_spawn, own_forward_bottom_spawn]
+	_clear_own_units()
+	_spawn_lineup_units(own_spawns)
+	_setup_ai_teams()
+	_restore_preview_iteration_order()
+	_freeze_preview_units()
+	team_list.show_members(_own_units)
+	return true
+
+
+## 重建我方单位后恢复“我方在前、敌方在后”的遍历顺序，保持 AI 与控制器的原有顺序语义。
+func _restore_preview_iteration_order() -> void:
+	var enemies: Array[Unit] = []
+	for unit in _units:
+		if unit != null and not _own_units.has(unit):
+			enemies.append(unit)
+	_units.clear()
+	_units.append_array(_own_units)
+	_units.append_array(enemies)
+
+	var own_controllers: Array[AiController] = []
+	var enemy_controllers: Array[AiController] = []
+	for controller in _ai_controllers:
+		if controller.team == AiController.Team.OWN:
+			own_controllers.append(controller)
+		else:
+			enemy_controllers.append(controller)
+	_ai_controllers.clear()
+	_ai_controllers.append_array(own_controllers)
+	_ai_controllers.append_array(enemy_controllers)
+
+
+func _clear_own_units() -> void:
+	var old_own: Array[Unit] = []
+	old_own.assign(_own_units)
+	for unit in old_own:
+		if unit == null or not is_instance_valid(unit):
+			continue
+		_units.erase(unit)
+		_unit_spawns.erase(unit)
+		_unit_profiles.erase(unit)
+		_match_stats.erase(unit)
+		for index in range(_ai_controllers.size() - 1, -1, -1):
+			if _ai_controllers[index].unit == unit:
+				_ai_controllers.remove_at(index)
+		if unit == player:
+			player = null
+		if unit.get_parent() == self:
+			remove_child(unit)
+		unit.queue_free()
+	_own_units.clear()
+	player = null
+
+
+func _freeze_preview_units() -> void:
+	if ball != null and is_instance_valid(ball):
+		ball.velocity = Vector2.ZERO
+		ball.set_physics_process(false)
+	for unit in _own_units:
+		if unit == null or not is_instance_valid(unit):
+			continue
+		unit.reset_state()
+		unit.set_physics_process(false)
+
+
+## 锁定阵容并真正开赛：重置本场统计与经验起始快照，冻结站位后只启动一次开场倒计时与推近。
+func start_match_from_preview() -> bool:
+	if not _flow_preview_mode or _match_started or _lineup_locked:
+		return false
+	if _run == null or _skill_lab_enabled:
+		return false
+	_lineup_locked = true
+	_match_started = true
+	_prepare_formal_match_state()
+	_is_resetting = true
+	_freeze_entities()
+	_snap_entities_to_spawns()
+	_capture_match_experience_start()
+	_reset_match_stats()
+	_set_match_hud_visible(true)
+	set_physics_process(true)
+	_start_countdown()
+	_start_camera_transition(
+		_base_camera_position,
+		_base_camera_zoom,
+		get_intro_transition_duration(),
+		Tween.TRANS_SINE,
+		Tween.EASE_IN_OUT)
+	return true
+
+
+func _prepare_formal_match_state() -> void:
+	_left_score = 0
+	_right_score = 0
+	_is_finished = false
+	_is_slow_motion = false
+	_slow_motion_time_scale = 1.0
+	_is_paused = false
+	_apply_time_scale()
+	_update_scoreboard()
+	_reset_overtime()
+
+
+func _snap_entities_to_spawns() -> void:
+	if ball != null and is_instance_valid(ball):
+		ball.global_position = ball_spawn.global_position
+		ball.velocity = Vector2.ZERO
+		ball.clear_trail()
+		ball.set_physics_process(false)
+	for unit in _units:
+		if unit == null or not is_instance_valid(unit):
+			continue
+		var spawn := _unit_spawns.get(unit) as Marker2D
+		if spawn != null:
+			unit.global_position = spawn.global_position
+		unit.reset_state()
+		unit.set_physics_process(false)
+
+
+func _reset_match_stats() -> void:
+	_match_stats.clear()
+	for unit in _units:
+		if unit == null or not is_instance_valid(unit):
+			continue
+		_match_stats[unit] = {
+			"damage_to_players": 0.0,
+			"ball_hits": 0,
+			"goal_damage": 0,
+		}
+
+
+## 正式比赛正常进行阶段才允许暂停；开场转场、倒计时、进球演出与结束后均返回 false。
+func can_pause() -> bool:
+	return (
+		_flow_preview_mode
+		and _match_started
+		and not _is_resetting
+		and not _is_finished
+		and not _is_slow_motion
+		and not _is_paused
+		and not _skill_lab_enabled
+	)
+
+
+## 暂停前清理玩家按住输入并隐藏比赛 HUD；不重置任何比赛状态，物理冻结由场景树暂停负责。
+func begin_pause_state() -> bool:
+	if not can_pause():
+		return false
+	if player != null and is_instance_valid(player):
+		player.cancel_pause_input()
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+	_shake_tween = null
+	camera.offset = Vector2.ZERO
+	_set_match_hud_visible(false)
+	_is_paused = true
+	return true
+
+
+## 暂停转场：相机从当前取景平滑拉远到赛前概览；补间在场景树暂停期间继续运行。
+func play_pause_camera_transition(on_finished: Callable = Callable()) -> void:
+	if not _is_paused:
+		return
+	_refresh_preview_camera_framing()
+	_start_camera_transition(
+		_preview_camera_position,
+		_preview_camera_zoom,
+		pause_camera_transition_duration,
+		Tween.TRANS_SINE,
+		Tween.EASE_IN_OUT,
+		true,
+		true,
+		on_finished)
+
+
+## 继续转场：比赛 HUD 恢复，相机从赛前概览平滑回到正常取景；不播放倒计时。
+func resume_from_pause(on_finished: Callable = Callable()) -> void:
+	if not _is_paused:
+		return
+	_set_match_hud_visible(true)
+	_start_camera_transition(
+		_base_camera_position,
+		_base_camera_zoom,
+		pause_camera_transition_duration,
+		Tween.TRANS_SINE,
+		Tween.EASE_IN_OUT,
+		true,
+		true,
+		on_finished)
+
+
+## 转场完成后解除暂停标记；由 flow 在场景树取消暂停时调用。
+func finish_resume_from_pause() -> void:
+	_is_paused = false
 
 
 ## 按“观察倍率 × 进球慢动作倍率”更新全局时间倍率。
@@ -869,6 +1309,7 @@ func _apply_time_scale() -> void:
 
 ## 作者观察用：返回全部 AI 的只读观测数据快照；观察场按这些字段显示全员与单人数据。
 func get_ai_observation_entries() -> Array[Dictionary]:
+	var started_us := Time.get_ticks_usec() if _ai_perf != null and _ai_perf.enabled else 0
 	var entries: Array[Dictionary] = []
 	for controller in _ai_controllers:
 		var unit := controller.unit
@@ -933,6 +1374,8 @@ func get_ai_observation_entries() -> Array[Dictionary]:
 			},
 			"skills": skills,
 		})
+	if started_us > 0:
+		_ai_perf.record_external("observation_entries", Time.get_ticks_usec() - started_us)
 	return entries
 
 
@@ -997,15 +1440,12 @@ func _start_initial_kickoff() -> void:
 	_play_intro_zoom()
 
 
-## 仅每场开场播放一次：倒计时期间镜头从 intro_zoom_start 平滑过渡到正常取景。
+## 仅直接打开球场、AI 观察场等非正式预览流程使用：倒计时期间镜头从 intro_zoom_start 平滑过渡到正常取景。
 func _play_intro_zoom() -> void:
-	if _intro_zoom_tween != null and _intro_zoom_tween.is_valid():
-		_intro_zoom_tween.kill()
-
 	camera.position = _base_camera_position
 	camera.zoom = _base_camera_zoom * intro_zoom_start
-	_intro_zoom_tween = create_tween()
-	_intro_zoom_tween.tween_property(camera, "zoom", _base_camera_zoom, COUNTDOWN_START * countdown_step).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	var tween := _create_camera_tween()
+	tween.tween_property(camera, "zoom", _base_camera_zoom, COUNTDOWN_START * countdown_step).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
 ## 冻结球与所有单位：停止物理处理并清空运动状态，开球回位与倒计时期间使用。
@@ -1721,7 +2161,7 @@ func _tint(unit: Unit, color: Color) -> void:
 
 
 func _on_goal_depleted(goal: Goal) -> void:
-	if _is_resetting or _is_finished:
+	if _is_resetting or _is_finished or _is_paused:
 		return
 
 	if goal == left_goal:
@@ -1746,7 +2186,7 @@ func _on_goal_depleted(goal: Goal) -> void:
 ## 球门命中时同步结算：球撞门给最后攻击球的我方单位 +10 经验（D-070），
 ## 并给攻击对方球门的球员记录 1 点破门数据（D-114）。
 func _on_goal_hit_scoring(by_ball: bool, attacker: Unit, goal: Goal) -> void:
-	if _is_finished:
+	if _is_finished or _is_paused:
 		return
 	var credited := attacker
 	if by_ball:
@@ -1768,14 +2208,14 @@ func _on_goal_hit_scoring(by_ball: bool, attacker: Unit, goal: Goal) -> void:
 
 ## 球门每次被球或火箭冲撞带人击中（包括未击破的命中）：播放镜头震动。
 func _on_goal_hit(_by_ball: bool, _attacker: Unit) -> void:
-	if _is_finished:
+	if _is_finished or _is_paused:
 		return
 	_play_camera_shake()
 
 
 ## 火箭冲撞顶着目标撞墙或自己撞墙时播放镜头震动；带不带目标都会触发。
 func _on_rocket_charge_wall_hit(_striker: Unit, _carried_target: bool) -> void:
-	if _is_finished:
+	if _is_finished or _is_paused:
 		return
 	_play_camera_shake()
 
@@ -1799,29 +2239,23 @@ func _apply_shake_offset(progress: float) -> void:
 ## 进球（未达到结束比分）：不冻结场内物体，球与所有单位继续按缩放后的时间运动，同时把镜头推向球门。
 func _start_goal_reaction(goal: Goal) -> void:
 	_is_resetting = true
+	_goal_sequence_active = true
 	_reset_overtime()
 	_hide_countdown()
 
-	if _kickoff_tween != null and _kickoff_tween.is_valid():
-		_kickoff_tween.kill()
 	if _countdown_tween != null and _countdown_tween.is_valid():
 		_countdown_tween.kill()
-	if _intro_zoom_tween != null and _intro_zoom_tween.is_valid():
-		_intro_zoom_tween.kill()
-	if _camera_return_tween != null and _camera_return_tween.is_valid():
-		_camera_return_tween.kill()
 
 	_is_slow_motion = true
 	_slow_motion_time_scale = goal_slow_motion_scale_start
 	_apply_time_scale()
 
-	_kickoff_tween = create_tween()
-	_kickoff_tween.set_parallel(true)
-	_kickoff_tween.set_ignore_time_scale(true)
-	_kickoff_tween.tween_property(camera, "position", goal.position, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	_kickoff_tween.tween_property(camera, "zoom", _base_camera_zoom * goal_camera_zoom, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	_kickoff_tween.tween_method(_apply_slow_motion_scale, goal_slow_motion_scale_start, goal_slow_motion_scale_end, goal_slow_motion_duration)
-	_kickoff_tween.chain().tween_callback(_finish_goal_reaction)
+	var tween := _create_camera_tween(false, true)
+	tween.set_parallel(true)
+	tween.tween_property(camera, "position", goal.position, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_property(camera, "zoom", _base_camera_zoom * goal_camera_zoom, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_method(_apply_slow_motion_scale, goal_slow_motion_scale_start, goal_slow_motion_scale_end, goal_slow_motion_duration)
+	tween.chain().tween_callback(_finish_goal_reaction)
 
 
 ## 慢动作期间按真实时间推进地调整时间倍率；倍率越小，游戏时间越慢。
@@ -1845,22 +2279,23 @@ func _finish_goal_reaction() -> void:
 		unit.reset_health()
 	_choose_ball_spawn()
 
-	if _camera_return_tween != null and _camera_return_tween.is_valid():
-		_camera_return_tween.kill()
-	_camera_return_tween = create_tween()
-	_camera_return_tween.set_parallel(true)
-	_camera_return_tween.tween_property(camera, "position", _base_camera_position, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	_camera_return_tween.tween_property(camera, "zoom", _base_camera_zoom, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	_camera_return_tween.tween_property(ball, "global_position", ball_spawn.global_position, goal_camera_return_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	# 进球演出补间已在此回调中结束；清掉引用后再建立回镜补间，避免重复操作刚结束的补间。
+	_camera_tween = null
+	var tween := _create_camera_tween(false, false)
+	tween.set_parallel(true)
+	tween.tween_property(camera, "position", _base_camera_position, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(camera, "zoom", _base_camera_zoom, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(ball, "global_position", ball_spawn.global_position, goal_camera_return_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	for unit in _units:
 		var spawn: Marker2D = _unit_spawns[unit]
-		_camera_return_tween.tween_property(unit, "global_position", spawn.global_position, goal_camera_return_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	_camera_return_tween.chain().tween_callback(_start_countdown)
+		tween.tween_property(unit, "global_position", spawn.global_position, goal_camera_return_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.chain().tween_callback(_start_countdown)
 
 
 ## 任一方达到目标比分：冻结球与所有单位，停止开球流程，发出结束信号。
 func _finish_match() -> void:
 	_is_finished = true
+	_goal_sequence_active = false
 
 	if _is_slow_motion:
 		_slow_motion_time_scale = 1.0
@@ -1869,14 +2304,9 @@ func _finish_match() -> void:
 
 	_freeze_entities()
 
-	if _kickoff_tween != null and _kickoff_tween.is_valid():
-		_kickoff_tween.kill()
+	_kill_camera_tween()
 	if _countdown_tween != null and _countdown_tween.is_valid():
 		_countdown_tween.kill()
-	if _intro_zoom_tween != null and _intro_zoom_tween.is_valid():
-		_intro_zoom_tween.kill()
-	if _camera_return_tween != null and _camera_return_tween.is_valid():
-		_camera_return_tween.kill()
 	if _shake_tween != null and _shake_tween.is_valid():
 		_shake_tween.kill()
 	camera.position = _base_camera_position
@@ -1889,6 +2319,7 @@ func _finish_match() -> void:
 
 ## 球与角色都归位后开始倒计时：按 3 → 2 → 1 显示，结束后恢复比赛。
 func _start_countdown() -> void:
+	_goal_sequence_active = false
 	if _countdown_tween != null and _countdown_tween.is_valid():
 		_countdown_tween.kill()
 
@@ -1928,6 +2359,9 @@ func _finish_kickoff() -> void:
 	left_goal.reset_health()
 	right_goal.reset_health()
 	_is_resetting = false
+	if not _match_started_emitted:
+		_match_started_emitted = true
+		match_started.emit()
 
 
 func _update_scoreboard() -> void:
@@ -1936,7 +2370,7 @@ func _update_scoreboard() -> void:
 
 ## 每物理帧推进加时赛计时：只在正常比赛阶段累计；达到阈值后本次开球内只触发一次。
 func _advance_overtime(delta: float) -> void:
-	if _overtime_active or _is_resetting or _is_finished or _is_slow_motion or _skill_lab_enabled:
+	if _overtime_active or _is_resetting or _is_finished or _is_slow_motion or _is_paused or _skill_lab_enabled:
 		return
 	_overtime_elapsed += delta
 	if _overtime_elapsed >= overtime_threshold:

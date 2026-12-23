@@ -10,6 +10,14 @@ extends Control
 ## 位置选择直接写入 RunState.lineup，下一场准备阶段自动沿用上一场的选人。
 
 signal advanced
+signal start_transition_finished
+signal pause_transition_finished
+signal resume_transition_finished
+
+## 准备界面与暂停界面共用的面板滑出/滑入、标签淡出与底部栏过渡时长，单位：秒。
+@export var panel_transition_duration: float = 0.35
+
+enum ScreenMode { PREPARE, PAUSE, INACTIVE }
 
 const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
 const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
@@ -86,6 +94,21 @@ class SkillIcon extends ColorRect:
 const SKILL_ICON_SIZE := 40.0
 const MEMBER_SKILL_ICON_SIZE := 24.0
 
+@onready var background: ColorRect = $Background
+@onready var margin: MarginContainer = $Margin
+@onready var root_box: VBoxContainer = $Margin/Root
+@onready var title_label: Label = $Margin/Root/Title
+@onready var info_row: HBoxContainer = $Margin/Root/InfoRow
+@onready var columns: HBoxContainer = $Margin/Root/Columns
+@onready var left_panel: PanelContainer = $Margin/Root/Columns/LeftPanel
+@onready var center_panel: PanelContainer = $Margin/Root/Columns/CenterPanel
+@onready var center_margin: MarginContainer = $Margin/Root/Columns/CenterPanel/CenterMargin
+@onready var center_content: VBoxContainer = $Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent
+@onready var map_title: Label = $Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent/MapTitle
+@onready var map_legend: Label = $Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent/MapLegend
+@onready var right_panel: PanelContainer = $Margin/Root/Columns/RightPanel
+@onready var bottom_bar: HBoxContainer = $Margin/Root/BottomBar
+@onready var bottom_spacer: Control = $Margin/Root/BottomBar/BottomSpacer
 @onready var map_label: Label = %MapLabel
 @onready var enemy_label: Label = %EnemyLabel
 @onready var member_list: VBoxContainer = %MemberList
@@ -119,12 +142,31 @@ var _skill_icons: Array[SkillIcon] = []
 var _skill_name_labels: Array[Label] = []
 ## 当前鼠标悬停的图标下标；-1 表示没有悬停任何技能图标。
 var _hovered_skill_icon := -1
+## 当前覆盖层模式：准备、只读暂停或比赛中的非活动状态。
+var _screen_mode: ScreenMode = ScreenMode.INACTIVE
+## 绑定的真实球场；准备拖动成功时同步刷新其预览单位。
+var _pitch: Pitch
+## 转场期间锁定按钮、拖动与点击。
+var _interaction_locked := false
+## 覆盖层自己的转场补间；新转场开始前统一结束旧补间，避免叠加。
+var _ui_tween: Tween
+## 准备布局下左右面板的静止位置；滑出/滑入都以它为基准。
+var _left_rest_x := 0.0
+var _right_rest_x := 0.0
+var _has_rest_positions := false
+## 当前正在播放的转场类型；用于拒绝过期回调。
+var _active_transition := &""
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	modulate.a = 0.0
+	background.visible = false
+	_configure_overlay_mouse_filters()
 	button.pressed.connect(_on_button_pressed)
 	map_preview.spawn_pressed.connect(_on_spawn_pressed)
 	map_preview.member_dropped.connect(_on_member_dropped)
+	resized.connect(_on_root_resized)
 	for index in range(2):
 		var row := HBoxContainer.new()
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -144,21 +186,49 @@ func _ready() -> void:
 		_skill_name_labels.append(name_label)
 
 
-## 由流程层在挂载后调用，显示本轮摘要、当前场地图略缩图、对手队伍与上场选人。
+## 只让可交互的面板/按钮/球场交互层接收鼠标；透明覆盖层的装饰容器全部放行。
+func _configure_overlay_mouse_filters() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pass_through: Array[Control] = [
+		background, margin, root_box, title_label, info_row, columns,
+		center_panel, center_margin, center_content, map_title, map_legend,
+		bottom_bar, bottom_spacer,
+	]
+	for control in pass_through:
+		if control != null:
+			control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+## 由流程层在挂载后调用，显示本轮摘要、对手队伍、上场选人，并绑定中央的真实球场。
 func show_run(
 	run: RunState,
 	map_preset: MapPreset,
 	enemy_team: TeamPreset,
-	enemy_text: String = "—"
+	enemy_text: String = "—",
+	pitch: Pitch = null
 ) -> void:
 	_run = run
 	_enemy_team = enemy_team
+	_pitch = pitch
+	_screen_mode = ScreenMode.PREPARE
+	_interaction_locked = false
+	_active_transition = &""
+	_kill_ui_tween()
+	modulate.a = 1.0
 	map_label.text = "地图：%s" % (map_preset.display_name if map_preset != null else "—")
 	enemy_label.text = "对手：%s" % enemy_text
-	map_preview.show_map(map_preset)
+	map_preview.bind_pitch(_pitch)
+	map_preview.set_mode(MapPreview.Mode.PREPARE)
+	map_preview.set_interaction_locked(false)
 
 	_fill_member_list()
+	_set_rows_draggable(true)
 	_update_map_roster()
+	_apply_prepare_visual_state()
 
 	# 默认预览门将位已分配的队员，否则预览队伍第一人。
 	var initial_profile := run.get_lineup_profile(0)
@@ -172,6 +242,203 @@ func show_run(
 		_preview_enemy_slot = -1
 		_sync_member_buttons()
 		_show_preview()
+	call_deferred("_capture_panel_rest_positions")
+
+
+func _apply_prepare_visual_state() -> void:
+	background.visible = false
+	title_label.modulate.a = 1.0
+	info_row.modulate.a = 1.0
+	map_title.modulate.a = 1.0
+	map_legend.modulate.a = 1.0
+	bottom_bar.modulate.a = 1.0
+	left_panel.modulate.a = 1.0
+	right_panel.modulate.a = 1.0
+	left_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	right_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.text = "开始比赛"
+	button.disabled = false
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	bottom_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _on_root_resized() -> void:
+	if _screen_mode == ScreenMode.PREPARE and not _interaction_locked:
+		call_deferred("_capture_panel_rest_positions")
+
+
+func _capture_panel_rest_positions() -> void:
+	if _screen_mode != ScreenMode.PREPARE or _interaction_locked:
+		return
+	if not is_inside_tree() or left_panel == null or right_panel == null:
+		return
+	_left_rest_x = left_panel.position.x
+	_right_rest_x = right_panel.position.x
+	_has_rest_positions = true
+
+
+func _panel_slide_targets() -> Dictionary:
+	return {
+		"left": _left_rest_x - left_panel.size.x - 32.0,
+		"right": _right_rest_x + right_panel.size.x + 32.0,
+	}
+
+
+func _kill_ui_tween() -> void:
+	if _ui_tween != null and _ui_tween.is_valid():
+		_ui_tween.kill()
+	_ui_tween = null
+
+
+func _create_ui_tween() -> Tween:
+	_kill_ui_tween()
+	_ui_tween = create_tween()
+	_ui_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_ui_tween.set_ignore_time_scale(true)
+	return _ui_tween
+
+
+func _set_rows_draggable(enabled: bool) -> void:
+	if _run == null:
+		return
+	for profile in _run.roster:
+		if profile == null:
+			continue
+		var row: PrepareMemberRow = _member_buttons.get(profile.id)
+		if row != null:
+			row.draggable = enabled and not profile.is_user
+
+
+## 点击“开始比赛”：锁定交互，准备交互层与多余标签退出，左右面板向两侧滑出。
+func play_match_start_transition() -> void:
+	if _screen_mode != ScreenMode.PREPARE or _interaction_locked:
+		return
+	_capture_panel_rest_positions()
+	_interaction_locked = true
+	_active_transition = &"start"
+	_set_rows_draggable(false)
+	map_preview.set_interaction_locked(true)
+	map_preview.set_mode(MapPreview.Mode.DISABLED)
+	button.disabled = true
+	button.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_panel.modulate.a = 1.0
+	right_panel.modulate.a = 1.0
+	var targets := _panel_slide_targets()
+	var duration := maxf(panel_transition_duration, 0.0)
+	var tween := _create_ui_tween()
+	tween.set_parallel(true)
+	tween.tween_property(left_panel, "position:x", float(targets["left"]), duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(right_panel, "position:x", float(targets["right"]), duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	for node in [title_label, info_row, map_title, map_legend, bottom_bar]:
+		tween.tween_property(node, "modulate:a", 0.0, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.chain().tween_callback(_on_start_transition_tween_finished)
+
+
+func _on_start_transition_tween_finished() -> void:
+	if _active_transition != &"start":
+		return
+	_active_transition = &""
+	_screen_mode = ScreenMode.INACTIVE
+	left_panel.modulate.a = 0.0
+	right_panel.modulate.a = 0.0
+	start_transition_finished.emit()
+
+
+## 暂停：恢复左右赛前 UI 为只读浏览模式，不显示固定重生点名字与拖放标记。
+func enter_pause_mode() -> void:
+	if _pitch == null or not is_instance_valid(_pitch):
+		return
+	if _screen_mode != ScreenMode.INACTIVE and _screen_mode != ScreenMode.PAUSE:
+		return
+	_kill_ui_tween()
+	_screen_mode = ScreenMode.PAUSE
+	_interaction_locked = true
+	_active_transition = &"pause"
+	_set_rows_draggable(false)
+	button.text = "继续比赛"
+	button.disabled = true
+	button.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom_bar.modulate.a = 0.0
+	left_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_panel.modulate.a = 1.0
+	right_panel.modulate.a = 1.0
+	map_preview.set_mode(MapPreview.Mode.PAUSE_READONLY)
+	map_preview.set_interaction_locked(true)
+	if not _has_rest_positions:
+		_left_rest_x = left_panel.position.x
+		_right_rest_x = right_panel.position.x
+		_has_rest_positions = true
+	var targets := _panel_slide_targets()
+	left_panel.position.x = float(targets["left"])
+	right_panel.position.x = float(targets["right"])
+	var duration := maxf(panel_transition_duration, 0.0)
+	var tween := _create_ui_tween()
+	tween.set_parallel(true)
+	tween.tween_property(left_panel, "position:x", _left_rest_x, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(right_panel, "position:x", _right_rest_x, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(bottom_bar, "modulate:a", 1.0, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.chain().tween_callback(_on_pause_transition_tween_finished)
+
+
+func _on_pause_transition_tween_finished() -> void:
+	if _active_transition != &"pause":
+		return
+	_active_transition = &""
+	pause_transition_finished.emit()
+
+
+## 暂停转场全部完成（相机也已拉远）后解除只读交互锁；仍不可拖动改阵。
+func finish_pause_transition() -> void:
+	if _screen_mode != ScreenMode.PAUSE:
+		return
+	_interaction_locked = false
+	left_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	right_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.disabled = false
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	bottom_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_preview.set_interaction_locked(false)
+	_set_rows_draggable(false)
+
+
+## 点击“继续比赛”或再次按 Esc：暂停 UI 退出，左右面板向两侧滑出。
+func play_resume_transition() -> void:
+	if _screen_mode != ScreenMode.PAUSE or _active_transition != &"":
+		return
+	_interaction_locked = true
+	_active_transition = &"resume"
+	_set_rows_draggable(false)
+	button.disabled = true
+	button.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_preview.set_interaction_locked(true)
+	map_preview.set_mode(MapPreview.Mode.DISABLED)
+	var targets := _panel_slide_targets()
+	var duration := maxf(panel_transition_duration, 0.0)
+	var tween := _create_ui_tween()
+	tween.set_parallel(true)
+	tween.tween_property(left_panel, "position:x", float(targets["left"]), duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(right_panel, "position:x", float(targets["right"]), duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(bottom_bar, "modulate:a", 0.0, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.chain().tween_callback(_on_resume_transition_tween_finished)
+
+
+func _on_resume_transition_tween_finished() -> void:
+	if _active_transition != &"resume":
+		return
+	_active_transition = &""
+	_screen_mode = ScreenMode.INACTIVE
+	left_panel.modulate.a = 0.0
+	right_panel.modulate.a = 0.0
+	bottom_bar.modulate.a = 0.0
+	resume_transition_finished.emit()
 
 
 ## 左栏：建立“头像 + 名字 + 两个技能图标”的队员行，顺序与 run.roster 一致。
@@ -276,7 +543,7 @@ func _set_preview_own(profile_id: StringName) -> void:
 
 ## 地图重生点被点击：我方预览该位置队员（空位保留当前预览），敌方只切换预览。
 func _on_spawn_pressed(is_own: bool, slot: int) -> void:
-	if _run == null or slot < 0 or slot >= RunState.POSITION_COUNT:
+	if _run == null or _interaction_locked or slot < 0 or slot >= RunState.POSITION_COUNT:
 		return
 
 	if is_own:
@@ -301,7 +568,7 @@ func _on_spawn_pressed(is_own: bool, slot: int) -> void:
 
 ## 地图收到队友拖放：左侧名单拖入前锋位、场上队友拖到另一前锋位换位，拖到空白处下场。
 func _on_member_dropped(profile_id: StringName, _from_slot: int, target_slot: int) -> void:
-	if _run == null:
+	if _run == null or _screen_mode != ScreenMode.PREPARE or _interaction_locked:
 		return
 	var profile := _run.get_profile_by_id(profile_id)
 	if profile == null or profile.is_user:
@@ -322,6 +589,8 @@ func _on_member_dropped(profile_id: StringName, _from_slot: int, target_slot: in
 			changed = true
 	if not changed:
 		return
+	if _pitch != null and is_instance_valid(_pitch):
+		_pitch.sync_preview_lineup()
 	_update_map_roster()
 	_set_preview_own(profile_id)
 
@@ -495,4 +764,6 @@ func _enemy_template_for_slot(slot: int) -> CharacterTemplate:
 
 
 func _on_button_pressed() -> void:
+	if _interaction_locked:
+		return
 	advanced.emit()

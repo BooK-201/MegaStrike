@@ -1,7 +1,9 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/flow/match_prepare.gd" id="1_screen"]
 [ext_resource type="Script" path="res://scripts/flow/map_preview.gd" id="2_map_preview"]
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_center"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_exp_bg"]
 bg_color = Color(0.08, 0.1, 0.14, 0.9)
@@ -27,6 +29,7 @@ grow_vertical = 2
 script = ExtResource("1_screen")
 
 [node name="Background" type="ColorRect" parent="."]
+visible = false
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -114,6 +117,8 @@ theme_override_constants/separation = 6
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxEmpty_center")
 
 [node name="CenterMargin" type="MarginContainer" parent="Margin/Root/Columns/CenterPanel"]
 layout_mode = 2
@@ -129,7 +134,7 @@ theme_override_constants/separation = 10
 [node name="MapTitle" type="Label" parent="Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
-text = "地图略缩图（拖动队友到前锋位）"
+text = "球场预览（拖动队友到前锋位）"
 
 [node name="MapPreview" type="Control" parent="Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent"]
 unique_name_in_owner = true

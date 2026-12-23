@@ -127,6 +127,14 @@ func _clear_skill_aim() -> void:
 		_skill_preview.clear_preview()
 
 
+## 暂停时清理按住输入：清除技能瞄准/预览与未释放的蓄力，并停止移动意图；
+## 不释放技能、不开始冷却，也不改动生命、冷却或其他比赛状态。
+func cancel_pause_input() -> void:
+	_clear_skill_aim()
+	cancel_held_skill_charge()
+	move_direction = Vector2.ZERO
+
+
 ## 当前鼠标指向；鼠标与角色重合时退回最近朝向。
 func _current_aim_direction() -> Vector2:
 	var aim := get_global_mouse_position() - global_position

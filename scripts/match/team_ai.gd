@@ -32,11 +32,18 @@ func update(world: WorldView, delta: float) -> void:
 
 	var decision_delta := _pending_delta
 	_pending_delta = 0.0
+	var perf := world.perf
+	var started_us := Time.get_ticks_usec() if perf != null else 0
 	_select_claimant(world, decision_delta)
+	if perf != null:
+		perf.record("claim", Time.get_ticks_usec() - started_us)
 	for controller in controllers:
 		controller.is_primary_chaser = controller == _claimant
 		controller.team_primary_chaser = _claimant
+		started_us = Time.get_ticks_usec() if perf != null else 0
 		controller.update(world, decision_delta)
+		if perf != null:
+			perf.record("controller", Time.get_ticks_usec() - started_us)
 
 
 ## 重新开球时清空队伍级选择状态。

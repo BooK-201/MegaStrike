@@ -334,7 +334,11 @@ static func slope_triangle_points(cell_rect: Rect2, orientation: int) -> PackedV
 
 ## 点是否位于斜面墙三角形内（含边界）。
 static func point_in_slope_triangle(point: Vector2, cell_rect: Rect2, orientation: int) -> bool:
-	var points := slope_triangle_points(cell_rect, orientation)
+	return point_in_slope_triangle_points(point, slope_triangle_points(cell_rect, orientation))
+
+
+## 与 point_in_slope_triangle 相同，但复用调用方预编译的三个顶点。
+static func point_in_slope_triangle_points(point: Vector2, points: PackedVector2Array) -> bool:
 	if points.size() != 3:
 		return false
 	return _point_in_triangle(point, points[0], points[1], points[2])

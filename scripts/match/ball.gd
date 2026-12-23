@@ -2,7 +2,8 @@ class_name Ball
 extends CharacterBody2D
 
 ## 球场上的球。
-## 行为：按固定减速度减速；撞墙或球门沿法线完全反弹（不损失速度）。
+## 行为：球速不超过高速阈值时按固定减速度减速；超过阈值后超出部分额外减速，球速越快减速越快；
+## 撞墙或球门沿法线完全反弹（不损失速度）。
 ## 撞到球门时通知球门扣血。
 ## 对外接口：redirect() 供调试指令或其他物体重定向球；respawn() 回到重生点。
 
@@ -10,12 +11,26 @@ extends CharacterBody2D
 const MAX_COLLISIONS_PER_FRAME := 4
 ## 球所在分组；供运动屏障检测需要推动的球。
 const GROUP_NAME: StringName = &"balls"
+## 球场景与共享球图案的基准半径；radius 以它为基准缩放视觉节点。
+const BASE_RADIUS := 8.0
 
 ## 球被一次攻击重定向时发出；attacker 为攻击者，可能为空（调试或其他非攻击重定向）。
 signal attacked(attacker: Node)
 
-## 固定减速度，单位：像素/秒²。
+## 球半径；同时决定碰撞半径（get_radius()）与视觉大小，以 BASE_RADIUS 为基准缩放球图案。
+@export var radius: float = 8.0:
+	set(value):
+		radius = maxf(value, 0.0)
+		_apply_radius()
+
+## 固定减速度，单位：像素/秒²；球速不超过 high_speed_threshold 时只按它减速。
 @export var deceleration: float = 25.0
+
+## 高速阈值，单位：像素/秒；球速超过该值后，超出部分会额外增加减速度。
+@export var high_speed_threshold: float = 400.0
+
+## 高速额外减速系数，单位：1/秒；超过阈值的球速每多 1 像素/秒，额外增加该系数倍的减速度。
+@export var high_speed_deceleration_rate: float = 2.0
 
 ## 撞到弹力墙并完成反射后，在球速上增加的固定速度，单位：像素/秒。
 @export var bounce_wall_speed_bonus: float = 80.0
@@ -27,7 +42,12 @@ signal attacked(attacker: Node)
 @export var trail_duration: float = 0.18
 
 ## 拖尾颜色；Alpha 为靠近球一端的最大不透明度。
-@export var trail_color: Color = Color(1, 1, 1, 0.6)
+@export var trail_color: Color = Color(1, 1, 1, 0.6):
+	set(value):
+		trail_color = value
+		# 非加时赛期间修改时同步退出加时赛要恢复的底色。
+		if not _overtime_active:
+			_base_trail_color = value
 
 ## 拖尾靠近球一端的宽度相对球直径的比例。
 @export var trail_width_scale: float = 0.85
@@ -64,7 +84,21 @@ func _ready() -> void:
 	_saved_collision_layer = collision_layer
 	_base_body_color = body_visual.color
 	_base_trail_color = trail_color
+	_apply_radius()
 	add_to_group(GROUP_NAME)
+
+
+## 把 radius 同步到碰撞形状与视觉节点；碰撞形状复制一份，避免修改场景共享的子资源。
+func _apply_radius() -> void:
+	if body_shape == null:
+		return
+	var circle := body_shape.shape as CircleShape2D
+	if circle != null:
+		circle = circle.duplicate() as CircleShape2D
+		body_shape.shape = circle
+		circle.radius = radius
+	if body_visual != null:
+		body_visual.scale = Vector2.ONE * (radius / BASE_RADIUS)
 
 
 func _physics_process(delta: float) -> void:
@@ -82,14 +116,23 @@ func _physics_process(delta: float) -> void:
 		_record_trail_point()
 
 
-## 按固定减速度降低速度，速度降到 0 时停住。
+## 当前球速对应的减速度：不超过高速阈值时只有固定减速；超过阈值后，超出部分按高速系数额外减速。
+func get_deceleration_for_speed(speed: float) -> float:
+	var base := maxf(deceleration, 0.0)
+	var threshold := maxf(high_speed_threshold, 0.0)
+	if speed <= threshold:
+		return base
+	return base + (speed - threshold) * maxf(high_speed_deceleration_rate, 0.0)
+
+
+## 按当前球速对应的减速度降低速度，速度降到 0 时停住；高速球比低速球减速更快。
 func _slow_down(delta: float) -> void:
 	var speed := velocity.length()
 	if speed <= 0.0:
 		velocity = Vector2.ZERO
 		return
 
-	speed = maxf(speed - deceleration * delta, 0.0)
+	speed = maxf(speed - get_deceleration_for_speed(speed) * delta, 0.0)
 	if speed <= 0.0:
 		velocity = Vector2.ZERO
 	else:
