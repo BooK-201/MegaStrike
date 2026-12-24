@@ -147,3 +147,14 @@ func _draw() -> void:
 		draw_circle(Vector2(cos(dot_angle), sin(dot_angle)) * radius, 2.6, RING_COLORS[index])
 	draw_circle(Vector2.ZERO, radius, Color(1.0, 0.92, 0.76, 0.085))
 	draw_arc(Vector2.ZERO, radius * 0.62, 0.0, TAU, 32, Color(1.0, 0.95, 0.8, 0.45), 1.4, true)
+
+
+func get_perspective_visual_state() -> Dictionary:
+	return {
+		"kind": "boomerang",
+		"radius": maxf(ring_radius, 1.0),
+		"spin": _spin,
+		"colors": RING_COLORS,
+		"body_color": Color(1.0, 0.92, 0.76, 0.085),
+		"inner_color": Color(1.0, 0.95, 0.8, 0.45),
+	}

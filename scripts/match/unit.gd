@@ -255,32 +255,41 @@ func _init() -> void:
 	_trait.bind(self)
 
 func _ready() -> void:
+	PitchDraw.register(self)
 	add_to_group(GROUP_NAME)
 	_sync_body_scale()
 	_body_color = visual.color
 	_sync_attack_range()
 	reset_health()
 
-## 绘制攻击范围、技能占位反馈与头顶血条；攻击范围按实际半径画在角色周围。
+## 普通 2D 模式下依次绘制地面反馈与头顶状态；透视模式由覆盖层分别重放。
 func _draw() -> void:
+	_draw_ground_feedback()
+	_draw_status_bars()
+
+
+func _draw_ground_feedback() -> void:
 	_draw_attack_range()
 	_draw_speed_boost_indicator()
 	_draw_status_feedback()
 	_draw_jump_feedback()
 	_draw_fly_kick_feedback()
 	_draw_roll_attack_feedback()
+
+
+func _draw_status_bars() -> void:
 	_draw_overdrive_heat()
 
 	var bar_rect := Rect2(health_bar_offset - health_bar_size * 0.5, health_bar_size)
-	draw_rect(bar_rect.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
-	draw_rect(bar_rect, Color(0.15, 0.18, 0.22, 0.85))
+	PitchDraw.rect(self, bar_rect.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
+	PitchDraw.rect(self, bar_rect, Color(0.15, 0.18, 0.22, 0.85))
 
 	if max_health <= 0.0:
 		return
 
 	var ratio := clampf(health / max_health, 0.0, 1.0)
 	if ratio > 0.0:
-		draw_rect(Rect2(bar_rect.position, Vector2(bar_rect.size.x * ratio, bar_rect.size.y)), health_bar_color)
+		PitchDraw.rect(self, Rect2(bar_rect.position, Vector2(bar_rect.size.x * ratio, bar_rect.size.y)), health_bar_color)
 
 ## 在角色周围绘制攻击范围：半透明填充加一圈描边，半径与实际攻击范围一致。
 func _draw_attack_range() -> void:
@@ -290,42 +299,42 @@ func _draw_attack_range() -> void:
 
 	var fill_color := health_bar_color
 	fill_color.a *= 0.15
-	draw_circle(Vector2.ZERO, radius, fill_color)
+	PitchDraw.circle(self, Vector2.ZERO, radius, fill_color)
 
 	var outline_color := health_bar_color
 	outline_color.a = 0.7
-	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, outline_color, 1.0, true)
+	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 48, outline_color, 1.0, true)
 
 ## 加速生效期间在体型外画一圈占位环；仅表现，不参与判定。
 func _draw_speed_boost_indicator() -> void:
 	if not _speed_boost.is_active():
 		return
-	draw_arc(Vector2.ZERO, get_body_radius() + 5.0, 0.0, TAU, 32, SPEED_BOOST_RING_COLOR, 2.0, true)
+	PitchDraw.arc(self, Vector2.ZERO, get_body_radius() + 5.0, 0.0, TAU, 32, SPEED_BOOST_RING_COLOR, 2.0, true)
 
 ## 在体型外绘制当前冰冻状态或灼伤剩余时间；只作状态提示，不参与判定。
 func _draw_status_feedback() -> void:
 	var ring_radius := get_body_radius() + 8.5
 	if is_burning():
 		var ratio := clampf(_burn_time_left / maxf(_burn_total_duration, 0.001), 0.0, 1.0)
-		draw_arc(
+		PitchDraw.arc(self,
 			Vector2.ZERO, ring_radius, -PI * 0.5, -PI * 0.5 + TAU * ratio,
 			32, BURN_STATUS_COLOR, 2.5, true)
 		for index in range(3):
 			var angle := -PI * 0.5 + TAU * float(index) / 3.0
 			var point := Vector2(cos(angle), sin(angle)) * (ring_radius + 3.0)
-			draw_circle(point, 2.2, BURN_STATUS_COLOR)
+			PitchDraw.circle(self, point, 2.2, BURN_STATUS_COLOR)
 		return
 	if not is_frozen():
 		return
-	draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 32, Color(FREEZE_STATUS_COLOR, 0.45), 2.0, true)
-	draw_circle(Vector2(0.0, -(ring_radius + 3.0)), 2.6, FREEZE_STATUS_COLOR)
+	PitchDraw.arc(self, Vector2.ZERO, ring_radius, 0.0, TAU, 32, Color(FREEZE_STATUS_COLOR, 0.45), 2.0, true)
+	PitchDraw.circle(self, Vector2(0.0, -(ring_radius + 3.0)), 2.6, FREEZE_STATUS_COLOR)
 
 ## 跳跃空中画起点到当前位置的轨迹与落点圈；仅占位表现，不参与判定。
 func _draw_jump_feedback() -> void:
 	if not _jump.is_active():
 		return
-	draw_line(_jump.get_start_position() - global_position, Vector2.ZERO, JUMP_TRAIL_COLOR, 2.0, true)
-	draw_arc(_jump.get_target_position() - global_position, get_body_radius() + 3.0, 0.0, TAU, 24, JUMP_LANDING_RING_COLOR, 1.5, true)
+	PitchDraw.line(self, _jump.get_start_position() - global_position, Vector2.ZERO, JUMP_TRAIL_COLOR, 2.0, true)
+	PitchDraw.arc(self, _jump.get_target_position() - global_position, get_body_radius() + 3.0, 0.0, TAU, 24, JUMP_LANDING_RING_COLOR, 1.5, true)
 
 ## 飞踢冲刺期间画出起点到当前位置的轨迹与已覆盖的矩形命中区域；仅占位表现，不参与判定。
 func _draw_fly_kick_feedback() -> void:
@@ -333,14 +342,14 @@ func _draw_fly_kick_feedback() -> void:
 		return
 	var start_local := _fly_kick.get_start_position() - global_position
 	var kick_direction := _fly_kick.get_direction()
-	draw_line(start_local, Vector2.ZERO, FLY_KICK_TRAIL_COLOR, 2.0, true)
+	PitchDraw.line(self, start_local, Vector2.ZERO, FLY_KICK_TRAIL_COLOR, 2.0, true)
 	var travelled := maxf(-start_local.dot(kick_direction), 0.0)
 	if travelled <= 0.0:
 		return
 	var half_width := get_body_radius() + _fly_kick.get_hit_radius_padding()
-	draw_set_transform(start_local, kick_direction.angle(), Vector2.ONE)
-	draw_rect(Rect2(0.0, -half_width, travelled, half_width * 2.0), FLY_KICK_AREA_COLOR, false, 1.5, true)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	PitchDraw.set_transform(self, start_local, kick_direction.angle(), Vector2.ONE)
+	PitchDraw.rect(self, Rect2(0.0, -half_width, travelled, half_width * 2.0), FLY_KICK_AREA_COLOR, false, 1.5, true)
+	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 
 ## 装备过载类技能时在血条下方画一条热量条；未装备时不绘制。
 func _draw_overdrive_heat() -> void:
@@ -350,9 +359,9 @@ func _draw_overdrive_heat() -> void:
 	var rect := Rect2(
 		Vector2(health_bar_offset.x - health_bar_size.x * 0.5, health_bar_offset.y + health_bar_size.y * 0.5 + 4.0),
 		Vector2(health_bar_size.x, 3.0))
-	draw_rect(rect, OVERDRIVE_HEAT_BACK_COLOR)
+	PitchDraw.rect(self, rect, OVERDRIVE_HEAT_BACK_COLOR)
 	if ratio > 0.0:
-		draw_rect(Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), OVERDRIVE_HEAT_COLOR)
+		PitchDraw.rect(self, Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), OVERDRIVE_HEAT_COLOR)
 
 func _physics_process(delta: float) -> void:
 	_trait.tick(delta)
@@ -423,7 +432,7 @@ func _draw_roll_attack_feedback() -> void:
 	if not _roll_attack.is_active():
 		return
 	var radius := maxf(_roll_attack.get_attack_radius(), get_body_radius())
-	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 40, Color(0.95, 0.68, 0.34, 0.75), 2.0, true)
+	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 40, Color(0.95, 0.68, 0.34, 0.75), 2.0, true)
 
 ## 开始一段固定方向的滚动出击；启动前会清除跳跃、飞踢、冲撞与其他突进状态。
 func start_roll_attack(
@@ -1409,6 +1418,28 @@ func _refresh_visual_color() -> void:
 ## 当前普通状态下的外观主色；同队召唤物据此同步队伍配色。
 func get_body_color() -> Color:
 	return _body_color
+
+## 当前实际外观颜色（含闪白、强控灰显等）；3D 表现层只读同步用。
+func get_visual_color() -> Color:
+	if visual != null:
+		return visual.color
+	return _body_color
+
+## 当前是否处于跳跃滞空；只读供 3D 表现层计算模型抬升。
+func is_jump_active() -> bool:
+	return _jump != null and _jump.is_active()
+
+## 跳跃起点（世界坐标）；未跳跃时返回当前位置。
+func get_jump_start_position() -> Vector2:
+	if _jump != null and _jump.is_active():
+		return _jump.get_start_position()
+	return global_position
+
+## 跳跃落点（世界坐标）；未跳跃时返回当前位置。
+func get_jump_target_position() -> Vector2:
+	if _jump != null and _jump.is_active():
+		return _jump.get_target_position()
+	return global_position
 
 ## 设置角色正常外观颜色（用于敌我着色）；同时结束正在进行的闪白。
 func set_body_color(color: Color) -> void:

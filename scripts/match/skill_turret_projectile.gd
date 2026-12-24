@@ -87,3 +87,16 @@ func dismiss() -> void:
 func _draw() -> void:
 	draw_line(Vector2.ZERO, -direction * 8.0, TRAIL_COLOR, 2.0, true)
 	draw_circle(Vector2.ZERO, RADIUS, BODY_COLOR)
+
+
+## 透视表现只读状态；飞行位置与方向仍以 2D 物理实体为准。
+func get_perspective_visual_state() -> Dictionary:
+	return {
+		"kind": "orb",
+		"radius": RADIUS,
+		"body_color": BODY_COLOR,
+		"trail_color": TRAIL_COLOR,
+		"trail_length": 8.0,
+		"trail_width": 2.0,
+		"direction": direction,
+	}

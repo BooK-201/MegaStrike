@@ -124,3 +124,17 @@ func _draw() -> void:
 	draw_circle(Vector2.ZERO, body_radius, Color(BODY_COLOR, alpha))
 	draw_circle(Vector2.ZERO, body_radius * 0.48, Color(CORE_COLOR, alpha))
 	draw_arc(Vector2.ZERO, body_radius + 2.0, 0.0, TAU, 18, Color(BODY_COLOR, 0.55 * alpha), 1.5, true)
+
+
+func get_perspective_visual_state() -> Dictionary:
+	var alpha := 1.0
+	if _age >= maxf(max_duration, 0.0) and fade_duration > 0.0:
+		alpha = clampf(_fade_left / maxf(fade_duration, 0.001), 0.0, 1.0)
+	return {
+		"kind": "ignite",
+		"radius": maxf(radius, 1.0) * (0.55 + alpha * 0.45),
+		"body_color": Color(BODY_COLOR, alpha),
+		"highlight_color": Color(CORE_COLOR, alpha),
+		"outline_color": Color(BODY_COLOR, 0.55 * alpha),
+		"direction": direction,
+	}

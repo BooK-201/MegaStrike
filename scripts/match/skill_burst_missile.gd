@@ -114,3 +114,15 @@ func dismiss() -> void:
 func _draw() -> void:
 	draw_line(Vector2.ZERO, -direction * 12.0, TRAIL_COLOR, 2.0, true)
 	draw_circle(Vector2.ZERO, RADIUS, BODY_COLOR)
+
+
+func get_perspective_visual_state() -> Dictionary:
+	return {
+		"kind": "orb",
+		"radius": RADIUS,
+		"body_color": BODY_COLOR,
+		"trail_color": TRAIL_COLOR,
+		"trail_length": 12.0,
+		"trail_width": 2.0,
+		"direction": direction,
+	}

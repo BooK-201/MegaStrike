@@ -181,6 +181,11 @@ func _explode() -> void:
 
 
 func _draw() -> void:
+	_draw_body()
+	_draw_status_bars()
+
+
+func _draw_body() -> void:
 	if _removed:
 		return
 	var radius := maxf(_current_radius, 1.0)
@@ -194,11 +199,35 @@ func _draw() -> void:
 		PackedVector2Array([Vector2(-4.0, knot_y), Vector2(4.0, knot_y), Vector2(0.0, knot_y + 6.0)]),
 		OUTLINE_COLOR)
 	draw_line(Vector2(0.0, knot_y + 6.0), Vector2(3.0, knot_y + 13.0), OUTLINE_COLOR, 1.2, true)
+
+
+func _draw_status_bars() -> void:
+	if _removed:
+		return
+	var radius := maxf(_current_radius, 1.0)
 	# 与炮台 / 史莱姆一致的召唤物血条：显示剩余生命，随本体颜色变化；不受旋转影响。
 	var width := HEALTH_BAR_WIDTH
 	var bar := Rect2(Vector2(-width * 0.5, -radius - 13.0), Vector2(width, 4.0))
-	draw_rect(bar.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
-	draw_rect(bar, HEALTH_BAR_BACK_COLOR)
+	PitchDraw.rect(self, bar.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
+	PitchDraw.rect(self, bar, HEALTH_BAR_BACK_COLOR)
 	var ratio := clampf(health / maxf(max_health, 0.001), 0.0, 1.0)
 	if ratio > 0.0:
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)), body_color)
+		PitchDraw.rect(self, Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)), body_color)
+
+
+## 供透视表现层只读取样；半径与摆动不参与碰撞、移动或伤害。
+func get_turret_visual_state() -> Dictionary:
+	var radius := maxf(_current_radius, 1.0)
+	var pulse := 1.0 + sin(_wobble * 5.0) * 0.025
+	return {
+		"kind": "balloon",
+		"radius": radius * pulse,
+		"bar_center": Vector2(0.0, -radius - 11.0),
+		"bar_gap": 11.0,
+		"body_color": BALLOON_COLOR,
+		"inner_color": Color(BALLOON_LIGHT_COLOR, 0.8),
+		"outline_color": OUTLINE_COLOR,
+		"bar_color": body_color,
+		"aim_angle": 0.0,
+		"removed": _removed,
+	}

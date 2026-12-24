@@ -57,6 +57,7 @@ var _terrain = null
 
 func _ready() -> void:
 	super._ready()
+	PitchDraw.register(self)
 	var circle := body_shape.shape.duplicate() as CircleShape2D
 	if circle != null:
 		circle.radius = RADIUS
@@ -485,17 +486,39 @@ static func _path_hits_circle(start: Vector2, end: Vector2, center: Vector2, rad
 	return center.distance_to(start + segment * t) < radius - 0.0001
 
 
-func _draw() -> void:
+## 仅供表现层读取的本体视觉状态；半径放大与挤压不写回碰撞或攻击范围。
+func get_visual_state() -> Dictionary:
 	var radius := get_body_radius()
-	if _held_ball != null:
+	var holding := _held_ball != null
+	if holding:
 		radius *= HOLD_VISUAL_SCALE
 	var body := body_color
 	if _kick_flash_left > 0.0:
 		body = body_color.lerp(Color.WHITE, clampf(_kick_flash_left / KICK_FLASH_TIME, 0.0, 1.0))
-	var outline := body_color.darkened(0.62)
-	var squash := sin(_age * 10.0) * 0.05
+	return {
+		"radius": radius,
+		"body_color": body,
+		"bar_color": body_color,
+		"outline_color": body_color.darkened(0.62),
+		"squash": sin(_age * 10.0) * 0.05,
+		"holding": holding,
+		"bar_center": Vector2(0.0, -radius - 10.0),
+	}
+
+
+func _draw() -> void:
+	_draw_body()
+	_draw_status_bars()
+
+
+func _draw_body() -> void:
+	var state := get_visual_state()
+	var radius: float = state["radius"]
+	var body: Color = state["body_color"]
+	var outline: Color = state["outline_color"]
+	var squash: float = state["squash"]
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0 + squash, 1.0 - squash))
-	if _held_ball != null:
+	if state["holding"]:
 		# 包裹态在本体外画一圈半透明胶质，球本身被更高 z_index 的不透明本体盖住。
 		draw_circle(
 			Vector2.ZERO, radius + 2.5,
@@ -509,13 +532,20 @@ func _draw() -> void:
 	draw_circle(Vector2(radius * 0.25, 0.0), eye_radius, outline)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+
+func _draw_status_bars() -> void:
+	var state := get_visual_state()
+	var radius: float = state["radius"]
+	var bar_color: Color = state["bar_color"]
 	var half_width := radius * 1.5
 	var bar := Rect2(Vector2(-half_width, -radius - 12.0), Vector2(half_width * 2.0, 4.0))
-	draw_rect(bar.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
-	draw_rect(bar, SkillTurret.HEALTH_BAR_BACK_COLOR)
+	PitchDraw.rect(self, bar.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
+	PitchDraw.rect(self, bar, SkillTurret.HEALTH_BAR_BACK_COLOR)
 	var ratio := 0.0
 	if max_health > 0.0:
 		ratio = clampf(health / max_health, 0.0, 1.0)
 	if ratio > 0.0:
-		draw_rect(
-			Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)), body_color)
+		PitchDraw.rect(
+			self,
+			Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)),
+			bar_color)

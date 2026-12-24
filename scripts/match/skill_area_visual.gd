@@ -19,6 +19,7 @@ var _dismissed := false
 
 
 func _ready() -> void:
+	PitchDraw.register(self)
 	z_index = 1
 	add_to_group(EFFECT_GROUP_NAME)
 	queue_redraw()
@@ -49,5 +50,5 @@ func _draw() -> void:
 	fill.a = minf(color.a, 0.35) * fade
 	var outline := color
 	outline.a = minf(color.a, 0.85) * fade
-	draw_circle(Vector2.ZERO, maxf(radius, 0.0), fill)
-	draw_arc(Vector2.ZERO, maxf(radius, 0.0), 0.0, TAU, 40, outline, 1.5, true)
+	PitchDraw.circle(self, Vector2.ZERO, maxf(radius, 0.0), fill)
+	PitchDraw.arc(self, Vector2.ZERO, maxf(radius, 0.0), 0.0, TAU, 40, outline, 1.5, true)

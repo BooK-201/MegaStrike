@@ -11,10 +11,17 @@ extends Unit
 ## 是否读取键鼠输入；作者观察场把玩家单位也交给 AI 时关闭，避免两套控制互相覆盖。
 @export var input_enabled: bool = true
 
+## 攻击范围外的方向箭头尺寸；仅用于地面表现，不参与判定。
+const AIM_ARROW_GAP := 4.0
+const AIM_ARROW_LENGTH := 9.0
+const AIM_ARROW_HALF_WIDTH := 3.5
+
 ## 当前正在预览的技能栏位；-1 表示没有在按住技能键。
 var _aim_slot := -1
 ## 技能预览节点；作为玩家子节点跟随移动与瞄准。
 var _skill_preview: SkillPreview
+## 暂停时保留最后一次瞄准方向，避免透视覆盖层继续跟随鼠标。
+var _last_aim_arrow_direction := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -41,6 +48,35 @@ func _physics_process(delta: float) -> void:
 		_clear_skill_aim()
 
 	super._physics_process(delta)
+	# 普通 2D 模式也需要每帧重绘，让箭头跟随鼠标；透视覆盖层自行逐帧记录。
+	queue_redraw()
+
+
+## 在攻击范围圆圈外绘制扁平瞄准箭头；准备阶段隐藏，AI 接管或暂停时不更新方向。
+func _draw_ground_feedback() -> void:
+	super._draw_ground_feedback()
+	if not input_enabled:
+		return
+	var pitch := get_parent()
+	if pitch != null and pitch.has_method("is_preparing_match") and bool(pitch.call("is_preparing_match")):
+		return
+	if get_tree() == null or not get_tree().paused:
+		_last_aim_arrow_direction = _current_aim_direction()
+	var direction := _last_aim_arrow_direction
+	if direction.is_zero_approx():
+		return
+	direction = direction.normalized()
+	var side := Vector2(-direction.y, direction.x)
+	var base_distance := maxf(get_attack_radius(), get_body_radius()) + AIM_ARROW_GAP
+	var tip_distance := base_distance + AIM_ARROW_LENGTH
+	var points := PackedVector2Array([
+		direction * tip_distance,
+		direction * base_distance + side * AIM_ARROW_HALF_WIDTH,
+		direction * base_distance - side * AIM_ARROW_HALF_WIDTH,
+	])
+	var arrow_color := health_bar_color
+	arrow_color.a = 0.9
+	PitchDraw.colored_polygon(self, points, arrow_color)
 
 
 ## 按下技能键开始瞄准并显示预览，按住期间方向跟随鼠标，松开时释放。
@@ -135,9 +171,20 @@ func cancel_pause_input() -> void:
 	move_direction = Vector2.ZERO
 
 
+## 鼠标指向在逻辑平面上的坐标；透视路径射线未与地面相交时返回自身位置，使瞄准为零向量。
+func get_mouse_plane_position() -> Vector2:
+	var pitch := get_parent()
+	if pitch != null and pitch.has_method("get_mouse_plane_position"):
+		var plane_position: Variant = pitch.call("get_mouse_plane_position")
+		if plane_position is Vector2:
+			return plane_position as Vector2
+		return global_position
+	return get_global_mouse_position()
+
+
 ## 当前鼠标指向；鼠标与角色重合时退回最近朝向。
 func _current_aim_direction() -> Vector2:
-	var aim := get_global_mouse_position() - global_position
+	var aim := get_mouse_plane_position() - global_position
 	return aim if not aim.is_zero_approx() else facing
 
 
@@ -152,7 +199,7 @@ func get_chained_jump_hop_offset(hops_left: int, cast_range: float) -> Vector2:
 ## 与落地那一刻 get_chained_jump_hop_offset() 的取值一致，并随鼠标实时更新。
 func get_chained_jump_preview_offset(from_position: Vector2) -> Vector2:
 	if input_enabled:
-		var aim := get_global_mouse_position() - from_position
+		var aim := get_mouse_plane_position() - from_position
 		return aim if not aim.is_zero_approx() else facing
 	return super.get_chained_jump_preview_offset(from_position)
 
@@ -170,4 +217,4 @@ func reset_state() -> void:
 
 ## 玩家击打方向为自身指向鼠标，而不是指向球。
 func _get_kick_direction(_ball: Ball) -> Vector2:
-	return get_global_mouse_position() - global_position
+	return get_mouse_plane_position() - global_position

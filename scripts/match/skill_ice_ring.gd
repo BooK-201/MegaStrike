@@ -37,6 +37,7 @@ var _dismissed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	PitchDraw.register(self)
 	_flight_left = maxf(flight_time, 0.0)
 	_ring_left = maxf(ring_duration, 0.0)
 	_pulses_left = maxi(pulse_count, 0)
@@ -139,22 +140,61 @@ func dismiss() -> void:
 
 
 func _draw() -> void:
+	_draw_ground_feedback()
+	if not _landed:
+		_draw_flight_body()
+
+
+func _draw_ground_feedback() -> void:
 	if not _landed:
 		var target: Vector2 = get_meta("landing_position", global_position)
-		draw_dashed_line(Vector2.ZERO, target - global_position, Color(THROW_COLOR, 0.55), 1.5, 8.0, true)
-		draw_circle(Vector2.ZERO, 6.0, THROW_COLOR)
-		draw_arc(Vector2.ZERO, 9.0, 0.0, TAU, 20, THROW_COLOR, 1.5, true)
+		PitchDraw.dashed_line(
+			self, Vector2.ZERO, target - global_position,
+			Color(THROW_COLOR, 0.55), 1.5, 8.0, true)
 		return
 	var radius := maxf(ring_radius, 0.0)
 	var life_ratio := clampf(_ring_left / maxf(ring_duration, 0.001), 0.0, 1.0)
-	draw_circle(Vector2.ZERO, radius, Color(RING_COLOR, 0.08 + life_ratio * 0.035))
-	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(RING_COLOR, 0.45 + life_ratio * 0.35), 2.0, true)
-	draw_arc(Vector2.ZERO, maxf(radius - 4.0, 0.0), 0.0, TAU, 48, Color(RING_COLOR, 0.18), 1.0, true)
+	PitchDraw.circle(
+		self, Vector2.ZERO, radius,
+		Color(RING_COLOR, 0.08 + life_ratio * 0.035))
+	PitchDraw.arc(
+		self, Vector2.ZERO, radius, 0.0, TAU, 48,
+		Color(RING_COLOR, 0.45 + life_ratio * 0.35), 2.0, true)
+	PitchDraw.arc(
+		self, Vector2.ZERO, maxf(radius - 4.0, 0.0),
+		0.0, TAU, 48, Color(RING_COLOR, 0.18), 1.0, true)
 	if _pulse_visual > 0.0:
 		var pulse_ratio := 1.0 - _pulse_visual / 0.25
 		var pulse_radius := radius * (0.45 + pulse_ratio * 0.6)
-		draw_circle(Vector2.ZERO, pulse_radius, Color(RING_COLOR, 0.16 * (1.0 - pulse_ratio)))
-		draw_arc(Vector2.ZERO, pulse_radius, 0.0, TAU, 48, Color(0.85, 0.97, 1.0, 0.85 * (1.0 - pulse_ratio)), 2.8, true)
+		PitchDraw.circle(
+			self, Vector2.ZERO, pulse_radius,
+			Color(RING_COLOR, 0.16 * (1.0 - pulse_ratio)))
+		PitchDraw.arc(
+			self, Vector2.ZERO, pulse_radius, 0.0, TAU, 48,
+			Color(0.85, 0.97, 1.0, 0.85 * (1.0 - pulse_ratio)), 2.8, true)
 	for index in range(_pulses_left):
 		var angle := -PI * 0.5 + TAU * float(index) / float(maxi(pulse_count, 1))
-		draw_circle(Vector2(cos(angle), sin(angle)) * (radius + 8.0), 2.2, Color(RING_COLOR, 0.75))
+		PitchDraw.circle(
+			self, Vector2(cos(angle), sin(angle)) * (radius + 8.0),
+			2.2, Color(RING_COLOR, 0.75))
+
+
+func _draw_flight_body() -> void:
+	PitchDraw.circle(self, Vector2.ZERO, 6.0, THROW_COLOR)
+	PitchDraw.arc(self, Vector2.ZERO, 9.0, 0.0, TAU, 20, THROW_COLOR, 1.5, true)
+
+
+func get_perspective_visual_state() -> Dictionary:
+	var target: Vector2 = get_meta("landing_position", global_position)
+	var flight_direction := target - global_position
+	if flight_direction.length_squared() <= 0.0001:
+		flight_direction = Vector2.RIGHT
+	else:
+		flight_direction = flight_direction.normalized()
+	return {
+		"kind": "orb",
+		"radius": 6.0,
+		"body_color": THROW_COLOR,
+		"direction": flight_direction,
+		"body_visible": not _landed,
+	}

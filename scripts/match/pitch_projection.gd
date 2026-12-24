@@ -1,0 +1,228 @@
+class_name PitchProjection
+extends RefCounted
+
+## Pitch 持有的局部投影适配层：统一逻辑平面、3D 地面、视口/窗口/UI 坐标与屏幕→逻辑平面的换算。
+## 默认走现有 Camera2D 画布变换；启用透视视图后走 PitchView 的透视 Camera3D 投影与射线求交。
+## 不新增 Autoload 或全局事件总线；低分辨率 SubViewport 的坐标换算接口预留在此。
+
+## 投影接口显式区分的坐标空间。
+enum CoordinateSpace {
+	## 实际执行 2D 画布绘制或 3D 透视投影的渲染视口坐标；本轮为根视口。
+	RENDER_VIEWPORT,
+	## 根窗口客户区坐标；经视口最终变换与 UI/渲染视口坐标互转。
+	WINDOW,
+	## 2D UI（CanvasLayer）与输入事件使用的根视口坐标。
+	UI,
+}
+
+## 用于判断透视射线是否与逻辑地面平行的数值误差。
+const RAY_PLANE_PARALLEL_EPSILON := 0.000001
+
+var _owner: Node
+var _pitch_view: PitchView
+var _perspective_active := false
+## 预留：UI 根视口坐标到 3D 渲染视口坐标的换算；本轮无 SubViewport，保持单位变换。
+var _ui_to_render_viewport := Transform2D.IDENTITY
+
+
+func configure(owner_node: Node, pitch_view: PitchView) -> void:
+	_owner = owner_node
+	_pitch_view = pitch_view
+	_perspective_active = false
+
+
+## 切换使用透视 Camera3D 还是现有 Camera2D 路径。
+func set_perspective_active(active: bool) -> void:
+	_perspective_active = active
+
+
+func is_perspective_active() -> bool:
+	return _perspective_active
+
+
+## 预留：设置 UI 坐标到 3D 渲染视口坐标的线性换算；以后接入低分辨率 SubViewport 时由容器映射写入。
+func set_ui_to_render_viewport_transform(transform: Transform2D) -> void:
+	_ui_to_render_viewport = transform
+
+
+## 逻辑平面坐标 → 3D 地面坐标。
+func plane_to_ground(plane_position: Vector2) -> Vector3:
+	if _pitch_view == null:
+		return Vector3.ZERO
+	return _pitch_view.plane_to_ground(plane_position)
+
+
+## 3D 地面坐标 → 逻辑平面坐标。
+func ground_to_plane(ground_position: Vector3) -> Vector2:
+	if _pitch_view == null:
+		return Vector2.ZERO
+	return _pitch_view.ground_to_plane(ground_position)
+
+
+## 独立视觉高度 → 3D 垂直轴高度偏移。
+func visual_height_to_vertical(visual_height: float) -> float:
+	if _pitch_view == null:
+		return 0.0
+	return _pitch_view.visual_height_to_vertical(visual_height)
+
+
+## 独立视觉高度 → 3D 垂直轴偏移向量。
+func visual_height_to_world_offset(visual_height: float) -> Vector3:
+	if _pitch_view == null:
+		return Vector3.ZERO
+	return _pitch_view.visual_height_to_world_offset(visual_height)
+
+
+## 逻辑平面位置叠加独立视觉高度后的 3D 表现坐标。
+func plane_and_height_to_world(plane_position: Vector2, visual_height: float) -> Vector3:
+	if _pitch_view == null:
+		return Vector3.ZERO
+	return _pitch_view.plane_and_height_to_world(plane_position, visual_height)
+
+
+## 逻辑坐标 → 指定坐标空间的屏幕坐标；默认 UI 坐标。
+func plane_to_screen(plane_position: Vector2, space: CoordinateSpace = CoordinateSpace.UI) -> Vector2:
+	var camera := _get_perspective_camera()
+	if camera != null:
+		var world_position := _pitch_view.plane_to_ground(plane_position)
+		return _render_viewport_to_space(camera.unproject_position(world_position), space)
+	return _ui_to_space(_plane_to_ui_2d(plane_position), space)
+
+
+## 任意已投影 3D 世界坐标 → 指定坐标空间的屏幕坐标。
+func world_to_screen(
+	world_position: Vector3,
+	space: CoordinateSpace = CoordinateSpace.UI
+) -> Vector2:
+	var camera := _get_perspective_camera()
+	if camera != null:
+		return _render_viewport_to_space(camera.unproject_position(world_position), space)
+	return _ui_to_space(_plane_to_ui_2d(ground_to_plane(world_position)), space)
+
+
+## 逻辑平面位置叠加独立视觉高度 → 指定坐标空间的屏幕坐标。
+func plane_and_height_to_screen(
+	plane_position: Vector2,
+	visual_height: float,
+	space: CoordinateSpace = CoordinateSpace.UI
+) -> Vector2:
+	return world_to_screen(
+		plane_and_height_to_world(plane_position, visual_height), space)
+
+
+## 屏幕坐标 → 逻辑平面坐标；透视路径经相机射线与逻辑地面求交，未命中返回 null。
+func screen_to_plane(screen_position: Vector2, space: CoordinateSpace = CoordinateSpace.UI) -> Variant:
+	var camera := _get_perspective_camera()
+	if camera != null:
+		return _perspective_screen_to_plane(camera, screen_position, space)
+	return _screen_to_plane_2d(screen_position, space)
+
+
+func _get_perspective_camera() -> Camera3D:
+	if not _perspective_active or _pitch_view == null:
+		return null
+	var camera := _pitch_view.get_perspective_camera()
+	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree():
+		return null
+	return camera
+
+
+func _perspective_screen_to_plane(
+	camera: Camera3D,
+	screen_position: Vector2,
+	space: CoordinateSpace
+) -> Variant:
+	var render_point := _space_to_render_viewport_point(screen_position, space)
+	var ray_origin := camera.project_ray_origin(render_point)
+	var ray_normal := camera.project_ray_normal(render_point)
+	if absf(ray_normal.y) <= RAY_PLANE_PARALLEL_EPSILON:
+		return null
+	var ground_height := _pitch_view.get_ground_height()
+	var distance := (ground_height - ray_origin.y) / ray_normal.y
+	if distance <= 0.0:
+		return null
+	var intersection := ray_origin + ray_normal * distance
+	return _pitch_view.ground_to_plane(intersection)
+
+
+func _plane_to_ui_2d(plane_position: Vector2) -> Vector2:
+	var viewport := _get_viewport()
+	if viewport == null:
+		return plane_position
+	return viewport.get_canvas_transform() * plane_position
+
+
+func _screen_to_plane_2d(screen_position: Vector2, space: CoordinateSpace) -> Vector2:
+	var ui_point := _space_to_ui_point(screen_position, space)
+	var viewport := _get_viewport()
+	if viewport == null:
+		return ui_point
+	return viewport.get_canvas_transform().affine_inverse() * ui_point
+
+
+func _get_viewport() -> Viewport:
+	if _owner == null or not is_instance_valid(_owner):
+		return null
+	return _owner.get_viewport()
+
+
+func _ui_to_render_viewport_point(point: Vector2) -> Vector2:
+	return _ui_to_render_viewport * point
+
+
+func _render_viewport_to_ui_point(point: Vector2) -> Vector2:
+	return _ui_to_render_viewport.affine_inverse() * point
+
+
+func _ui_to_window_point(point: Vector2) -> Vector2:
+	var viewport := _get_viewport()
+	if viewport == null:
+		return point
+	return viewport.get_final_transform() * point
+
+
+func _window_to_ui_point(point: Vector2) -> Vector2:
+	var viewport := _get_viewport()
+	if viewport == null:
+		return point
+	return viewport.get_final_transform().affine_inverse() * point
+
+
+func _space_to_ui_point(screen_position: Vector2, space: CoordinateSpace) -> Vector2:
+	match space:
+		CoordinateSpace.WINDOW:
+			return _window_to_ui_point(screen_position)
+		CoordinateSpace.RENDER_VIEWPORT:
+			return _render_viewport_to_ui_point(screen_position)
+		_:
+			return screen_position
+
+
+func _ui_to_space(ui_point: Vector2, space: CoordinateSpace) -> Vector2:
+	match space:
+		CoordinateSpace.WINDOW:
+			return _ui_to_window_point(ui_point)
+		CoordinateSpace.RENDER_VIEWPORT:
+			return _ui_to_render_viewport_point(ui_point)
+		_:
+			return ui_point
+
+
+func _space_to_render_viewport_point(screen_position: Vector2, space: CoordinateSpace) -> Vector2:
+	match space:
+		CoordinateSpace.WINDOW:
+			return _ui_to_render_viewport_point(_window_to_ui_point(screen_position))
+		CoordinateSpace.UI:
+			return _ui_to_render_viewport_point(screen_position)
+		_:
+			return screen_position
+
+
+func _render_viewport_to_space(render_point: Vector2, space: CoordinateSpace) -> Vector2:
+	match space:
+		CoordinateSpace.WINDOW:
+			return _ui_to_window_point(_render_viewport_to_ui_point(render_point))
+		CoordinateSpace.UI:
+			return _render_viewport_to_ui_point(render_point)
+		_:
+			return render_point

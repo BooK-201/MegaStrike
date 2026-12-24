@@ -29,7 +29,7 @@
 | core | 框架外壳已实现：`World`/`UILayer` 挂载点、外壳显隐与退出 | [docs/core.md](docs/core.md) 第 0 节 |
 | flow | 流程骨架与首版赛事已实现：主界面 → 角色选择 → 基地 → 比赛准备 → 比赛 → 结算 → 基地；准备即挂载常驻真实球场并连续转场，正式比赛正常阶段支持只读 Esc 暂停/继续（D-172），结算显示本场奖金与经验合计并前往基地（D-173、D-179） | [docs/flow.md](docs/flow.md) 第 0 节 |
 | run（部分） | Run 数据、赛事与养成已实现：随机种子、队伍、上场位置、经验、16 队淘汰赛对阵与晋级/夺冠结果、独立地图随机流、金币、比赛奖金与结束经验结算（D-173、D-179）、经验只累加不自动升级与溢出保留、锻炼升级（消耗经验与奖金提升速度/力量/最大生命值）/拖拽装备技能/学习新技能/强化技能（D-174、D-175、D-179）；战术/战绩/招募未实现 | [docs/run.md](docs/run.md) 第 0 节 |
-| match（部分） | 球场、球、球员、玩家、二十九个带词条标签的技能、球门、HUD、开球倒计时与进球演出、AI 与技能决策、地图地形、角色/队伍表、作者工具已实现；开球后按比赛时间累计的加时赛已接通（球与拖尾变红、攻击出球初速加成，D-160），先到 3 分已接通；正式流程共用常驻球场并支持场景树冻结的只读暂停（D-172），技能强化冷却减免已接入（D-175），比赛过程经验与个体最大生命值写入已接入（D-179），通用角色特质配置与六种效果（守护者、格斗家、皇帝、狂战士、打火机、钻石）已接入（D-176、D-177），完整比赛状态机与战绩结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
+| match（部分） | 球场、球、球员、玩家（攻击范围外显示绿色扁平瞄准箭头）、二十九个带词条标签的技能、球门、HUD、开球倒计时与进球演出、AI 与技能决策、地图地形、角色/队伍表、作者工具已实现；开球后按比赛时间累计的加时赛已接通（球与拖尾变红、攻击出球初速加成，D-160），先到 3 分已接通；正式流程共用常驻球场并支持场景树冻结的只读暂停（D-172），技能强化冷却减免已接入（D-175），比赛过程经验与个体最大生命值写入已接入（D-179），通用角色特质配置与六种效果（守护者、格斗家、皇帝、狂战士、打火机、钻石）已接入（D-176、D-177），透视 3D 最小可玩链路已实现（按用户要求调整的自动取景透视相机、同源 MapPreset 3D 地形与球门、球与矮圆胶囊角色表现、跳跃升降、阴影、透视鼠标瞄准与弹簧跳跃专用 3D 提示，D-185；共享投影绘制已接入技能预览/预警、地面余效、状态条与球门数字，炮台、气球、史莱姆等特殊召唤物及已盘点的技能投射物已接入只读 3D 占位表现），透视相机导演已落地（`Pitch` 统一把逻辑焦点、取景区域、推近拉远与震动转换为透视相机状态，开场/进球/慢动作/暂停转场与准备/开赛/暂停/继续共用同一 Pitch 适配，`MapPreview` 改用真实投影轮廓与保守点击区，D-186），其余表现迁移为设计态，完整比赛状态机与战绩结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
 | meta（基地部分） | 基地面板已实现：查看全队角色并用奖金锻炼（升级、用两个技能栏与技能库拖拽装备/卸下/交换技能、学习新技能、强化技能；锻炼页去掉括号与注释，按头像名字、等级经验、速度/力量/稳定展示），赛程表查看四轮对阵与各队信息、进入当前轮准备或开始新赛事（D-173～D-175、D-179）；招募/战术/重置确认/战绩未实现 | [docs/meta.md](docs/meta.md) 第 0 节 |
 
 - 主场景：`res://scenes/flow/game_flow.tscn`；由 `flow` 在运行时实例化 `scenes/core/main.tscn` 作为框架外壳。
@@ -71,7 +71,7 @@ E:\Godot\MegaStrike\
 │   ├── meta\ base.gd
 │   ├── run\ run_state.gd, tournament_state.gd, unit_profile.gd
 │   ├── match\
-│   │   ├── pitch.gd, ball.gd, ball_spawn.gd, ball_visual.gd, goal.gd
+│   │   ├── pitch.gd, pitch_view.gd, pitch_projection.gd, pitch_draw.gd, pitch_feedback_overlay.gd, ball.gd, ball_spawn.gd, ball_visual.gd, goal.gd
 │   │   ├── unit.gd, unit_visual.gd, player.gd, team_hud.gd, team_member_row.gd
 │   │   ├── rocket_charge_runtime.gd, jump_runtime.gd, fly_kick_runtime.gd, dash_runtime.gd, rolling_attack_runtime.gd
 │   │   ├── speed_boost_runtime.gd, skill_action_runtime.gd, skill_loadout_runtime.gd
@@ -146,7 +146,7 @@ E:\Godot\MegaStrike\
 | flow | `scenes/flow/game_flow.tscn`（主场景） | [docs/flow.md](docs/flow.md) | 流程界面切换、基地路由与比赛挂载 |
 | run（部分） | `scripts/run/run_state.gd` | [docs/run.md](docs/run.md) | Run 数据、赛事与养成（数据、金币、经验与训练已实现） |
 | meta（基地部分） | `scenes/meta/base.tscn` | [docs/meta.md](docs/meta.md) | 基地面板：队伍锻炼（含技能栏/技能库拖拽装备）与赛程表/开赛 |
-| match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 单场比赛运行时、技能、AI 与地图地形 |
+| match（部分） | `scenes/match/pitch.tscn` | [docs/match.md](docs/match.md) | 单场比赛运行时、技能、AI、地图地形、最小透视 3D 可玩链路与透视相机导演 |
 
 ### 主题路由（按任务主题查小节）
 
@@ -172,6 +172,7 @@ E:\Godot\MegaStrike\
 | 基地界面 | [meta.md](docs/meta.md) · `0. 当前实现`、`2. 信息架构`、`4. 交互规则` | `scripts/meta/` |
 | 框架外壳与挂载点 | [core.md](docs/core.md) · `5. 玩法模块接入` | — |
 | 作者工具（技能试验场、AI 观察场） | [match.md](docs/match.md) · `7.16 AI 观察场`、`7.25 技能试验场` | `scripts/tools/skill_lab.gd` |
+| 透视 3D 投影基础、共享反馈、表现迁移与相机导演（最小链路、透视导演与基础投影反馈已实现，其余设计态） | [match.md](docs/match.md) · `14. 透视 3D 表现迁移（最小链路、相机导演与共享投影反馈已实现，其余设计态）`、`14.4 透视镜头表现参数`；[flow.md](docs/flow.md) · `10. 透视 3D 准备与转场适配（相机导演与流程适配已实现，其余设计态）` | `scripts/match/pitch_view.gd`、`scripts/match/pitch_projection.gd`、`scripts/match/pitch_draw.gd`、`scripts/match/pitch_feedback_overlay.gd`、`scripts/match/pitch.gd`、`scripts/flow/map_preview.gd`、`scripts/flow/game_flow.gd` |
 | 新队伍与新角色设计稿 | 先读 [team_design_template.md](docs/team_design_template.md)，再查本表“技能的定义与效果”“角色模板与特质”“球员数值口径”三行 | — |
 | 机制依据与改动原因 | [design_decisions.md](docs/design_decisions.md) · 决策表，按决策编号查 | — |
 
@@ -202,7 +203,7 @@ E:\Godot\MegaStrike\
 
 - **默认不写代码**：`meta` 已有基地界面，`run` 已有数据、金币与训练部分，`core`、`flow`、`match` 已有部分实现（摘要见第 1 节）。新增任何实现需用户当轮明确授权，不要因为“先搭个空场景”就创建目录、Autoload 或输入映射。
 - **草案不是实施依据**：`docs/game_framework.md` 与 `run/meta/match` 都是草案；实施时机制有变，以 [docs/design_decisions.md](docs/design_decisions.md) 的正式决策为准。正式版未覆盖的机制仍是未决项。
-- **方向已确认，细则未定**：肉鸽弹球足球、教练兼守门员、养成循环已确认；视角、操控范围、比赛形式、Run 终止条件等仍是待定项，先读 [docs/game_framework.md](docs/game_framework.md) 第 16 节。
+- **方向已确认，细则未定**：肉鸽弹球足球、教练兼守门员、养成循环已确认；逻辑与物理固定 2D 平面、画面迁移透视 3D（不采用正交）、地图 3D 与角色长期美术路线、2D UI/关键地面提示/调试覆盖层可保留、3D 表现只读逻辑状态已由 D-180～D-184 确认；比赛形式、操控范围、Run 终止条件、透视镜头的跟随平滑、剩余候选取景/转场参数与正式美术介入时间仍是待定项（初始透视相机与映射参数已由 D-185 确认并由 `Pitch` 导出持有；既有镜头节奏按现有导出语义映射为透视导演状态已落地，D-186；此前按用户直接要求调整相机俯角、球场自动取景与角色视觉高度，见 [docs/match.md](docs/match.md) 第 0 节），先读 [docs/game_framework.md](docs/game_framework.md) 第 16 节。
 - **不要让设计文档变成现状**：`docs/meta.md` 仅基地界面已实现（第 0 节），其余为设计态；`run.md`、`match.md` 中已实现的小节以“已实现”标注，其余仍是设计态。现状摘要以本文件第 1 节为准，已实现明细以对应 `docs/<模块>.md` 的“当前实现”小节为准；两者冲突时停下核对。
 - **数据归属**：Run 级数据（金币/阵容/战术/战绩）归 `run`；比赛瞬时数据归 `match`；Hub 本地 UI 状态归 `meta`。任何实现都必须保持这个边界。
 - **比赛结算只一次**：奖励、战绩、场次只能由 `run` 的结算接口写入一次；UI 不重复结算。

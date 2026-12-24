@@ -3,9 +3,11 @@ extends Control
 
 ## 比赛准备与暂停的透明交互层：不再绘制独立略缩图，真实球场由常驻 Pitch 显示。
 ## 准备阶段按真实 Pitch 的重生点与当前相机投影绘制名字、可点击区与落点环；
+## 透视投影下地面圆按真实投影轮廓绘制并判定点击区，不再当作等半径屏幕圆；2D 回退保留等半径圆。
 ## 我方前锋标记可拖动，也可接收队友拖动：拖到另一前锋位换位、拖到空白处下场、从名单拖入上场。
 ## 暂停只读模式不显示固定重生点名字与拖放标记，只按真实单位当前位置响应点击查看详情。
 ## 当前选中查看详情的角色带一圈高亮环：准备阶段按重生点槽位绘制，暂停只读阶段按真实单位位置绘制。
+## 相机姿态或映射变化时由 Pitch 的 camera_view_changed 通知重投影；本控件不直接控制相机。
 
 signal spawn_pressed(is_own: bool, slot: int)
 signal member_dropped(profile_id: StringName, from_slot: int, target_slot: int)
@@ -25,6 +27,16 @@ const LABEL_BG_COLOR := Color(0.04, 0.05, 0.07, 0.85)
 
 ## 每方角色重生点槽位数；与 RunState 的上场位置数量一致。
 const SPAWN_SLOT_COUNT := 3
+## 透视投影下地面圆沿逻辑圆周采样的分段数；用于绘制真实投影轮廓并按轮廓判定命中。
+const GROUND_CIRCLE_SEGMENTS := 24
+## 标记命中区的最小等效半径（轮廓退化或 2D 回退时的兜底）。
+const MIN_MARKER_RADIUS := 6.0
+## 轮廓外命中判定的保守宽限，沿用旧等半径圆的容差。
+const MARKER_HIT_TOLERANCE := 10.0
+## 拖放目标环、选中环相对标记轮廓的外扩宽度，以及名字标签与轮廓顶边的间距。
+const DROP_TARGET_RING_GAP := 4.0
+const SELECTION_RING_GAP := 7.0
+const SPAWN_NAME_GAP := 4.0
 
 ## 绑定的真实球场；由准备界面传入。
 var _pitch: Pitch
@@ -42,7 +54,7 @@ var _drop_target_slot := -1
 ## 当前在地图上高亮的选中角色；slot < 0 表示无高亮。
 var _selected_is_own := false
 var _selected_slot := -1
-## 最近一次按真实球场与相机投影得到的可点击重生点：position、radius、is_own、slot。
+## 最近一次按真实球场与相机投影得到的可点击重生点：position、radius、outline、is_own、slot。
 var _spawn_markers: Array[Dictionary] = []
 ## 最近一次同步给 Pitch 的中央区域，避免布局/处理循环重复设置相机。
 var _last_synced_view_area := Rect2()
@@ -61,6 +73,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_disconnect_pitch_camera(_pitch)
 	var viewport := get_viewport()
 	if viewport != null and viewport.size_changed.is_connected(_on_layout_changed):
 		viewport.size_changed.disconnect(_on_layout_changed)
@@ -68,7 +81,10 @@ func _exit_tree() -> void:
 
 ## 绑定本轮真实球场；之后所有重生点与点击区都从该球场及当前相机投影取得。
 func bind_pitch(pitch: Pitch) -> void:
+	if is_instance_valid(_pitch) and _pitch != pitch:
+		_disconnect_pitch_camera(_pitch)
 	_pitch = pitch
+	_connect_pitch_camera()
 	_has_synced_view_area = false
 	_last_synced_view_area = Rect2()
 	_selected_is_own = false
@@ -76,6 +92,21 @@ func bind_pitch(pitch: Pitch) -> void:
 	_refresh_spawn_markers()
 	_sync_pitch_view_area()
 	queue_redraw()
+
+
+## 监听球场相机姿态与映射变化；镜头节奏仍由 Pitch 统一调度，本控件只刷新投影结果。
+func _connect_pitch_camera() -> void:
+	if _pitch == null or not is_instance_valid(_pitch):
+		return
+	if not _pitch.camera_view_changed.is_connected(_on_pitch_camera_changed):
+		_pitch.camera_view_changed.connect(_on_pitch_camera_changed)
+
+
+func _disconnect_pitch_camera(pitch: Pitch) -> void:
+	if pitch == null or not is_instance_valid(pitch):
+		return
+	if pitch.camera_view_changed.is_connected(_on_pitch_camera_changed):
+		pitch.camera_view_changed.disconnect(_on_pitch_camera_changed)
 
 
 ## 切换交互模式：准备可拖动、暂停只读可点击、禁用时不拦截输入也不绘制。
@@ -147,8 +178,18 @@ func _on_layout_changed() -> void:
 	if _mode == Mode.DISABLED:
 		return
 	_sync_pitch_view_area()
-	if _mode == Mode.PREPARE and _refresh_spawn_markers():
-		queue_redraw()
+	if _mode == Mode.PREPARE:
+		_refresh_spawn_markers()
+	queue_redraw()
+
+
+## Pitch 相机姿态或投影映射变化后刷新本控件投影：准备阶段重算重生点，暂停只读阶段重绘选中环。
+func _on_pitch_camera_changed() -> void:
+	if _mode == Mode.DISABLED or _pitch == null or not is_instance_valid(_pitch):
+		return
+	if _mode == Mode.PREPARE:
+		_refresh_spawn_markers()
+	queue_redraw()
 
 
 ## 把本控件在视口中的区域交给真实球场，让相机按三栏中央区域等比取景。
@@ -269,16 +310,43 @@ func _own_forward_slot_at(at_position: Vector2) -> int:
 
 
 ## 找到鼠标位置下最近的重生点标记；空白处返回空字典。
+## 命中判定见 _is_marker_hit；多个命中的标记取中心距离最近者。
 func _marker_at(at_position: Vector2, markers: Array[Dictionary]) -> Dictionary:
 	var best := {}
 	var best_distance := INF
 	for marker in markers:
 		var center: Vector2 = marker.get("position", Vector2.ZERO)
-		var radius: float = marker.get("radius", 0.0)
 		var distance := at_position.distance_to(center)
-		if distance <= radius + 10.0 and distance < best_distance:
-			best = marker
-			best_distance = distance
+		if distance >= best_distance or not _is_marker_hit(at_position, marker):
+			continue
+		best = marker
+		best_distance = distance
+	return best
+
+
+## 透视标记按真实投影轮廓命中：轮廓内部直接命中，轮廓外保留容差内的保守宽限；
+## 2D 回退或轮廓退化时沿用中心距离与等效半径判定。
+func _is_marker_hit(at_position: Vector2, marker: Dictionary) -> bool:
+	var outline: PackedVector2Array = marker.get("outline", PackedVector2Array())
+	if outline.size() >= 3:
+		if Geometry2D.is_point_in_polygon(at_position, outline):
+			return true
+		return _distance_to_outline(at_position, outline) <= MARKER_HIT_TOLERANCE
+	var center: Vector2 = marker.get("position", Vector2.ZERO)
+	var radius: float = marker.get("radius", 0.0)
+	return at_position.distance_to(center) <= radius + MARKER_HIT_TOLERANCE
+
+
+## 点到闭合轮廓边界的最近距离。
+func _distance_to_outline(point: Vector2, outline: PackedVector2Array) -> float:
+	var count := outline.size()
+	if count < 3:
+		return INF
+	var best := INF
+	for index in range(count):
+		var closest := Geometry2D.get_closest_point_to_segment(
+			point, outline[index], outline[(index + 1) % count])
+		best = minf(best, point.distance_to(closest))
 	return best
 
 
@@ -336,17 +404,35 @@ func _live_unit_markers() -> Array[Dictionary]:
 
 
 ## 把真实球场给出的世界坐标与半径按当前相机投影到本控件局部坐标。
+## 透视投影下地面圆不再是等半径屏幕圆：沿逻辑圆周采样得到真实投影轮廓与等效半径；
+## 2D 回退保留两方向投影取较大半径的近似圆，轮廓为空。
 func _project_marker(raw_marker: Dictionary) -> Dictionary:
 	var world_position: Vector2 = raw_marker.get("world_position", Vector2.ZERO)
 	var world_radius := float(raw_marker.get("world_radius", 1.0))
-	var screen_center := _pitch.world_to_viewport(world_position)
-	var screen_edge := _pitch.world_to_viewport(world_position + Vector2(world_radius, 0.0))
 	var to_local := get_global_transform_with_canvas().affine_inverse()
-	var local_center: Vector2 = to_local * screen_center
-	var local_edge: Vector2 = to_local * screen_edge
+	var local_center: Vector2 = to_local * _pitch.world_to_viewport(world_position)
+	var outline := PackedVector2Array()
+	var projected_radius := 0.0
+	if _pitch.is_perspective_view_active():
+		outline.resize(GROUND_CIRCLE_SEGMENTS)
+		for index in range(GROUND_CIRCLE_SEGMENTS):
+			var angle := TAU * float(index) / float(GROUND_CIRCLE_SEGMENTS)
+			var world_point := world_position + Vector2(cos(angle), sin(angle)) * world_radius
+			var local_point: Vector2 = to_local * _pitch.world_to_viewport(world_point)
+			outline[index] = local_point
+			projected_radius = maxf(projected_radius, local_center.distance_to(local_point))
+	else:
+		var local_edge_x: Vector2 = to_local * _pitch.world_to_viewport(
+			world_position + Vector2(world_radius, 0.0))
+		var local_edge_y: Vector2 = to_local * _pitch.world_to_viewport(
+			world_position + Vector2(0.0, world_radius))
+		projected_radius = maxf(
+			local_center.distance_to(local_edge_x),
+			local_center.distance_to(local_edge_y))
 	return {
 		"position": local_center,
-		"radius": maxf(local_center.distance_to(local_edge), 6.0),
+		"radius": maxf(projected_radius, MIN_MARKER_RADIUS),
+		"outline": outline,
 		"is_own": bool(raw_marker.get("is_own", false)),
 		"slot": int(raw_marker.get("slot", -1)),
 	}
@@ -368,6 +454,13 @@ func _markers_equal(left: Array[Dictionary], right: Array[Dictionary]) -> bool:
 			return false
 		if not is_equal_approx(float(a.get("radius", 0.0)), float(b.get("radius", 0.0))):
 			return false
+		var a_outline: PackedVector2Array = a.get("outline", PackedVector2Array())
+		var b_outline: PackedVector2Array = b.get("outline", PackedVector2Array())
+		if a_outline.size() != b_outline.size():
+			return false
+		for point_index in range(a_outline.size()):
+			if not a_outline[point_index].is_equal_approx(b_outline[point_index]):
+				return false
 	return true
 
 
@@ -394,31 +487,45 @@ func _draw() -> void:
 			if slot < 0 or slot >= SPAWN_SLOT_COUNT:
 				continue
 			var screen_position: Vector2 = marker.get("position", Vector2.ZERO)
-			var radius: float = marker.get("radius", 6.0)
+			var radius: float = marker.get("radius", MIN_MARKER_RADIUS)
+			var outline: PackedVector2Array = marker.get("outline", PackedVector2Array())
+			var uses_outline := outline.size() >= 3
 			var name_text: String = _own_names[slot] if is_own else _enemy_names[slot]
 			var has_player := not name_text.is_empty()
 			var marker_color := OWN_SPAWN_COLOR if is_own else ENEMY_SPAWN_COLOR
-			if has_player:
+			if uses_outline:
+				# 透视投影按地面圆的真实投影轮廓描边，避免遮住真实球场上的单位；颜色仍按敌我区分。
+				var closed_outline := _closed_outline(outline)
+				if has_player:
+					draw_polyline(closed_outline, Color(0, 0, 0, 0.7), 3.0, true)
+					draw_polyline(closed_outline, marker_color, 1.5, true)
+				else:
+					draw_polyline(closed_outline, EMPTY_SPAWN_COLOR, 2.0, true)
+			elif has_player:
 				# 只画彩色描边，避免遮住真实球场上的单位；颜色仍按敌我区分。
-				draw_arc(screen_position, radius, 0.0, TAU, 24, Color(0, 0, 0, 0.7), 3.0)
-				draw_arc(screen_position, radius, 0.0, TAU, 24, marker_color, 1.5)
+				draw_arc(screen_position, radius, 0.0, TAU, GROUND_CIRCLE_SEGMENTS, Color(0, 0, 0, 0.7), 3.0)
+				draw_arc(screen_position, radius, 0.0, TAU, GROUND_CIRCLE_SEGMENTS, marker_color, 1.5)
 			else:
-				draw_arc(screen_position, radius, 0.0, TAU, 24, EMPTY_SPAWN_COLOR, 2.0)
+				draw_arc(screen_position, radius, 0.0, TAU, GROUND_CIRCLE_SEGMENTS, EMPTY_SPAWN_COLOR, 2.0)
 
 			if is_own and slot == _drop_target_slot:
-				draw_arc(screen_position, radius + 4.0, 0.0, TAU, 28, DROP_TARGET_RING_COLOR, 3.0)
+				if uses_outline:
+					draw_polyline(
+						_closed_outline(_offset_outline(outline, screen_position, DROP_TARGET_RING_GAP)),
+						DROP_TARGET_RING_COLOR, 3.0, true)
+				else:
+					draw_arc(
+						screen_position, radius + DROP_TARGET_RING_GAP, 0.0, TAU, 28,
+						DROP_TARGET_RING_COLOR, 3.0)
 			if _is_selected_marker(marker):
-				_draw_selection_ring(screen_position, radius)
+				_draw_selection_ring(marker)
 
-			_draw_spawn_name(screen_position, radius, name_text if has_player else "空")
+			_draw_spawn_name(screen_position, radius, outline, name_text if has_player else "空")
 		return
 	if _mode == Mode.PAUSE_READONLY and _selected_slot >= 0:
 		for marker in _live_unit_markers():
 			if _is_selected_marker(marker):
-				_draw_selection_ring(
-					marker.get("position", Vector2.ZERO),
-					float(marker.get("radius", 6.0))
-				)
+				_draw_selection_ring(marker)
 
 
 func _is_selected_marker(marker: Dictionary) -> bool:
@@ -430,20 +537,59 @@ func _is_selected_marker(marker: Dictionary) -> bool:
 	)
 
 
+## 闭合轮廓绘制路径：把轮廓首点追加到末尾，供 draw_polyline 画出闭合环。
+func _closed_outline(outline: PackedVector2Array) -> PackedVector2Array:
+	var closed: PackedVector2Array = outline.duplicate()
+	if not closed.is_empty():
+		closed.append(closed[0])
+	return closed
+
+
+## 把投影轮廓各点相对中心径向向外扩 extra 像素，用于拖放目标环与选中环。
+func _offset_outline(outline: PackedVector2Array, center: Vector2, extra: float) -> PackedVector2Array:
+	var offset := PackedVector2Array()
+	offset.resize(outline.size())
+	for index in range(outline.size()):
+		var delta := outline[index] - center
+		if delta.length_squared() <= 0.000001:
+			offset[index] = outline[index]
+		else:
+			offset[index] = center + delta.normalized() * (delta.length() + extra)
+	return offset
+
+
 ## 选中角色的高亮环：深色底环加金色描边，画在名字之前以免遮住文字。
-func _draw_selection_ring(center: Vector2, radius: float) -> void:
-	draw_arc(center, radius + 7.0, 0.0, TAU, 32, Color(0, 0, 0, 0.75), 5.0)
-	draw_arc(center, radius + 7.0, 0.0, TAU, 32, SELECTION_RING_COLOR, 2.5)
+## 透视标记沿真实投影轮廓外扩绘制，2D 回退沿用等半径圆。
+func _draw_selection_ring(marker: Dictionary) -> void:
+	var center: Vector2 = marker.get("position", Vector2.ZERO)
+	var radius: float = marker.get("radius", MIN_MARKER_RADIUS)
+	var outline: PackedVector2Array = marker.get("outline", PackedVector2Array())
+	if outline.size() >= 3:
+		var ring := _closed_outline(_offset_outline(outline, center, SELECTION_RING_GAP))
+		draw_polyline(ring, Color(0, 0, 0, 0.75), 5.0, true)
+		draw_polyline(ring, SELECTION_RING_COLOR, 2.5, true)
+		return
+	draw_arc(center, radius + SELECTION_RING_GAP, 0.0, TAU, 32, Color(0, 0, 0, 0.75), 5.0)
+	draw_arc(center, radius + SELECTION_RING_GAP, 0.0, TAU, 32, SELECTION_RING_COLOR, 2.5)
 
 
 ## 重生点上方的名字：深色底 + 浅色字，避免与地形混在一起。
-func _draw_spawn_name(center: Vector2, radius: float, text: String) -> void:
+## 透视标记以真实投影轮廓顶边为基准，2D 回退沿用等效圆顶边。
+func _draw_spawn_name(
+	center: Vector2,
+	radius: float,
+	outline: PackedVector2Array,
+	text: String
+) -> void:
 	var font := get_theme_default_font()
 	if font == null:
 		return
 	var font_size := clampi(int(radius * 1.4), 9, 16)
 	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
-	var baseline := Vector2(center.x - text_size.x * 0.5, center.y - radius - 4.0)
+	var top := center.y - radius
+	if outline.size() >= 3:
+		top = _outline_top_y(outline)
+	var baseline := Vector2(center.x - text_size.x * 0.5, top - SPAWN_NAME_GAP)
 	var background := Rect2(
 		baseline.x - 2.0,
 		baseline.y - text_size.y + 2.0,
@@ -452,3 +598,10 @@ func _draw_spawn_name(center: Vector2, radius: float, text: String) -> void:
 	)
 	draw_rect(background, LABEL_BG_COLOR)
 	draw_string(font, baseline, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, LABEL_COLOR)
+
+
+func _outline_top_y(outline: PackedVector2Array) -> float:
+	var top := INF
+	for point in outline:
+		top = minf(top, point.y)
+	return top if top < INF else 0.0

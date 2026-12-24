@@ -81,6 +81,7 @@ var _saved_collision_layer := 2
 
 
 func _ready() -> void:
+	PitchDraw.register(self)
 	_saved_collision_layer = collision_layer
 	_base_body_color = body_visual.color
 	_base_trail_color = trail_color
@@ -260,7 +261,7 @@ func _draw() -> void:
 		var start_color := Color(trail_color.r, trail_color.g, trail_color.b, trail_color.a * pow(start_fade, 1.6))
 		var end_color := Color(trail_color.r, trail_color.g, trail_color.b, trail_color.a * pow(end_fade, 1.6))
 		# draw_primitive 每次最多接受 4 个点，所以每段用 4 点四边形单独绘制。
-		draw_primitive(
+		PitchDraw.primitive(self,
 			PackedVector2Array([start_left, start_right, end_right, end_left]),
 			PackedColorArray([start_color, start_color, end_color, end_color]),
 			PackedVector2Array()
@@ -365,6 +366,13 @@ func _restore_collision_layer() -> void:
 func get_radius() -> float:
 	var circle := body_shape.shape as CircleShape2D
 	return circle.radius if circle != null else 0.0
+
+
+## 当前球体外观颜色（含加时等状态变化）；3D 表现层只读同步用。
+func get_body_color() -> Color:
+	if body_visual != null:
+		return body_visual.color
+	return _base_body_color
 
 
 ## 由球重生点绑定重生位置。

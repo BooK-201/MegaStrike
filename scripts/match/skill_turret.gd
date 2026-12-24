@@ -56,6 +56,7 @@ func _ready() -> void:
 	_aim_direction = _get_default_aim_direction()
 	add_to_group(GROUP_NAME)
 	add_to_group(EFFECT_GROUP_NAME)
+	PitchDraw.register(self)
 	queue_redraw()
 
 
@@ -249,6 +250,11 @@ func _notify_removed() -> void:
 
 
 func _draw() -> void:
+	_draw_body()
+	_draw_status_bars()
+
+
+func _draw_body() -> void:
 	var radius := get_body_radius()
 	var inner_color := body_color.lightened(0.28)
 	var outline_color := body_color.darkened(0.65)
@@ -260,12 +266,32 @@ func _draw() -> void:
 	draw_line(Vector2(radius * 0.35, 0.0), Vector2(radius + 5.0, 0.0), outline_color, 3.0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+
+func _draw_status_bars() -> void:
+	var radius := get_body_radius()
 	var width := radius * 2.4
 	var bar := Rect2(Vector2(-width * 0.5, -radius - 12.0), Vector2(width, 4.0))
-	draw_rect(bar.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
-	draw_rect(bar, HEALTH_BAR_BACK_COLOR)
+	PitchDraw.rect(self, bar.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
+	PitchDraw.rect(self, bar, HEALTH_BAR_BACK_COLOR)
 	var ratio := 0.0
 	if max_health > 0.0:
 		ratio = clampf(health / max_health, 0.0, 1.0)
 	if ratio > 0.0:
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)), body_color)
+		PitchDraw.rect(self, Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)), body_color)
+
+
+## 供透视表现层只读取样；不参与索敌、射击或伤害。
+func get_turret_visual_state() -> Dictionary:
+	var radius := get_body_radius()
+	return {
+		"kind": "turret",
+		"radius": radius,
+		"bar_center": Vector2(0.0, -radius - 10.0),
+		"bar_gap": 10.0,
+		"body_color": body_color,
+		"inner_color": body_color.lightened(0.28),
+		"outline_color": body_color.darkened(0.65),
+		"bar_color": body_color,
+		"aim_angle": _aim_direction.angle(),
+		"removed": false,
+	}

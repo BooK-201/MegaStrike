@@ -96,7 +96,8 @@ func _draw_barrier_polygon(points: PackedVector2Array) -> void:
 
 
 func _build_collision() -> void:
-	var cell_width := _cell_width()
+	var layout := get_shape_layout()
+	var cell_width: float = layout["cell_width"]
 	var cell_shape := RectangleShape2D.new()
 	cell_shape.size = Vector2(cell_width, cell_width)
 	var cylinder_shape := CircleShape2D.new()
@@ -107,34 +108,144 @@ func _build_collision() -> void:
 	wall_body.collision_layer = WALL_LAYER
 	wall_body.collision_mask = 0
 	add_child(wall_body)
-	_add_cell_shapes(wall_body, _wall_cells(), cell_shape, cell_width)
-	if map_preset != null:
-		_add_polygon_shapes(wall_body, Callable(map_preset, "get_slope_cells"), cell_width, false)
-		_add_polygon_shapes(wall_body, Callable(map_preset, "get_round_wall_cells"), cell_width, true)
-		_add_cylinder_shapes(wall_body, map_preset.cylinder_cells, cylinder_shape, cell_width)
+	var wall_layout: Dictionary = layout["wall"]
+	_add_layout_shapes(wall_body, wall_layout, cell_shape, cylinder_shape, cell_width)
 
-	if map_preset != null and _has_barrier_shapes(cell_width):
+	if layout.has("barrier"):
 		var barrier_body := StaticBody2D.new()
 		barrier_body.name = "BarrierColliders"
 		barrier_body.collision_layer = BARRIER_LAYER
 		barrier_body.collision_mask = 0
 		add_child(barrier_body)
-		_add_cell_shapes(barrier_body, map_preset.barrier_cells, cell_shape, cell_width)
-		_add_polygon_shapes(barrier_body, Callable(map_preset, "get_barrier_slope_cells"), cell_width, false)
-		_add_polygon_shapes(barrier_body, Callable(map_preset, "get_barrier_round_wall_cells"), cell_width, true)
-		_add_cylinder_shapes(barrier_body, map_preset.barrier_cylinder_cells, cylinder_shape, cell_width)
+		var barrier_layout: Dictionary = layout["barrier"]
+		_add_layout_shapes(barrier_body, barrier_layout, cell_shape, cylinder_shape, cell_width)
 
-	if map_preset != null and _has_bounce_shapes():
+	if layout.has("bounce"):
 		var bounce_body := StaticBody2D.new()
 		bounce_body.name = "BounceColliders"
 		bounce_body.collision_layer = BOUNCE_WALL_LAYER
 		bounce_body.collision_mask = 0
 		bounce_body.set_meta("bounce_wall", true)
 		add_child(bounce_body)
-		_add_cell_shapes(bounce_body, map_preset.bounce_wall_cells, cell_shape, cell_width)
-		_add_polygon_shapes(bounce_body, Callable(map_preset, "get_bounce_slope_cells"), cell_width, false)
-		_add_polygon_shapes(bounce_body, Callable(map_preset, "get_bounce_round_wall_cells"), cell_width, true)
-		_add_cylinder_shapes(bounce_body, map_preset.bounce_cylinder_cells, cylinder_shape, cell_width)
+		var bounce_layout: Dictionary = layout["bounce"]
+		_add_layout_shapes(bounce_body, bounce_layout, cell_shape, cylinder_shape, cell_width)
+
+
+## 由当前地图预设生成碰撞与 3D 地形表现共用的形状布局；不缓存，预设变化后可重新读取。
+func get_shape_layout() -> Dictionary:
+	var cell_width := _cell_width()
+	var layout: Dictionary = {
+		"cell_width": cell_width,
+		"field_bounds": field_bounds,
+	}
+	var slope_getter := Callable()
+	var round_getter := Callable()
+	var cylinder_cells: Array[Vector2i] = []
+	if map_preset != null:
+		slope_getter = Callable(map_preset, "get_slope_cells")
+		round_getter = Callable(map_preset, "get_round_wall_cells")
+		cylinder_cells = map_preset.cylinder_cells
+	layout["wall"] = _build_category_layout(
+		_wall_cells(), slope_getter, round_getter, cylinder_cells, "wall")
+	if map_preset != null and _has_barrier_shapes(cell_width):
+		layout["barrier"] = _build_category_layout(
+			map_preset.barrier_cells,
+			Callable(map_preset, "get_barrier_slope_cells"),
+			Callable(map_preset, "get_barrier_round_wall_cells"),
+			map_preset.barrier_cylinder_cells,
+			"barrier")
+	if map_preset != null and _has_bounce_shapes():
+		layout["bounce"] = _build_category_layout(
+			map_preset.bounce_wall_cells,
+			Callable(map_preset, "get_bounce_slope_cells"),
+			Callable(map_preset, "get_bounce_round_wall_cells"),
+			map_preset.bounce_cylinder_cells,
+			"bounce")
+	return layout
+
+
+func _build_category_layout(
+	cells: Array,
+	slope_getter: Callable,
+	round_getter: Callable,
+	cylinder_cells: Array,
+	shape_key_prefix: String
+) -> Dictionary:
+	var cell_width := _cell_width()
+	var cell_rect := Rect2(0.0, 0.0, cell_width, cell_width)
+	var cell_list: Array[Vector2i] = []
+	for cell in cells:
+		cell_list.append(Vector2i(cell))
+	var cylinder_list: Array[Vector2i] = []
+	for cell in cylinder_cells:
+		cylinder_list.append(Vector2i(cell))
+	var polygons: Array[Dictionary] = []
+	_append_polygon_layout(
+		polygons, slope_getter, cell_rect, false, "%s_slope" % shape_key_prefix)
+	_append_polygon_layout(
+		polygons, round_getter, cell_rect, true, "%s_round" % shape_key_prefix)
+	return {
+		"cells": cell_list,
+		"polygons": polygons,
+		"cylinders": cylinder_list,
+	}
+
+
+func _append_polygon_layout(
+	polygons: Array[Dictionary],
+	getter: Callable,
+	cell_rect: Rect2,
+	is_round_wall: bool,
+	key_prefix: String
+) -> void:
+	if not getter.is_valid():
+		return
+	for orientation in MapPreset.SLOPE_ORIENTATIONS:
+		var cells: Array = getter.call(orientation)
+		if cells.is_empty():
+			continue
+		var local_points: PackedVector2Array
+		if is_round_wall:
+			local_points = MapPreset.round_wall_polygon_points(cell_rect, orientation)
+		else:
+			local_points = MapPreset.slope_triangle_points(cell_rect, orientation)
+		var shape_key := "%s_%d" % [key_prefix, orientation]
+		for cell in cells:
+			polygons.append({
+				"cell": Vector2i(cell),
+				"local_points": local_points,
+				"shape_key": shape_key,
+			})
+
+
+## 按布局数据添加格子中心、按格子角落定位的多边形与圆柱碰撞，确保与 2D 绘制同源。
+func _add_layout_shapes(
+	body: StaticBody2D,
+	category: Dictionary,
+	cell_shape: Shape2D,
+	cylinder_shape: Shape2D,
+	cell_width: float
+) -> void:
+	var cells: Array = category["cells"]
+	_add_cell_shapes(body, cells, cell_shape, cell_width)
+	var polygon_shapes := {}
+	var entries: Array = category["polygons"]
+	for item in entries:
+		var data: Dictionary = item
+		var shape_key: String = data["shape_key"]
+		var shape := polygon_shapes.get(shape_key) as ConvexPolygonShape2D
+		if shape == null:
+			shape = ConvexPolygonShape2D.new()
+			var points: PackedVector2Array = data["local_points"]
+			shape.set_point_cloud(points)
+			polygon_shapes[shape_key] = shape
+		var cell: Vector2i = data["cell"]
+		var collision := CollisionShape2D.new()
+		collision.shape = shape
+		collision.position = field_bounds.position + Vector2(cell) * cell_width
+		body.add_child(collision)
+	var cylinders: Array = category["cylinders"]
+	_add_cylinder_shapes(body, cylinders, cylinder_shape, cell_width)
 
 
 func _add_cell_shapes(body: StaticBody2D, cells: Array, shape: Shape2D, cell_width: float) -> void:
@@ -143,37 +254,6 @@ func _add_cell_shapes(body: StaticBody2D, cells: Array, shape: Shape2D, cell_wid
 		collision.shape = shape
 		collision.position = field_bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * cell_width
 		body.add_child(collision)
-
-
-## 添加按格子角落定位的三角斜面或圆角墙碰撞。
-func _add_polygon_shapes(
-	body: StaticBody2D,
-	getter: Callable,
-	cell_width: float,
-	is_round_wall: bool
-) -> void:
-	for orientation in MapPreset.SLOPE_ORIENTATIONS:
-		var cells: Array = getter.call(orientation)
-		if cells.is_empty():
-			continue
-		var local_points: PackedVector2Array
-		if is_round_wall:
-			local_points = MapPreset.round_wall_polygon_points(
-				Rect2(0.0, 0.0, cell_width, cell_width),
-				orientation
-			)
-		else:
-			local_points = MapPreset.slope_triangle_points(
-				Rect2(0.0, 0.0, cell_width, cell_width),
-				orientation
-			)
-		var shape := ConvexPolygonShape2D.new()
-		shape.set_point_cloud(local_points)
-		for cell in cells:
-			var collision := CollisionShape2D.new()
-			collision.shape = shape
-			collision.position = field_bounds.position + Vector2(cell) * cell_width
-			body.add_child(collision)
 
 
 func _add_cylinder_shapes(

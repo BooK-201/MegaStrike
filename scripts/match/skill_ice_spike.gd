@@ -113,3 +113,16 @@ func _draw() -> void:
 	draw_colored_polygon(points, BODY_COLOR)
 	points.append(points[0])
 	draw_polyline(points, OUTLINE_COLOR, 1.25, true)
+
+
+func get_perspective_visual_state() -> Dictionary:
+	var half_length := maxf(radius * 1.7, 4.0)
+	var half_width := maxf(radius * 0.75, 2.5)
+	return {
+		"kind": "spike",
+		"length": half_length * 2.0,
+		"width": half_width * 2.0,
+		"body_color": BODY_COLOR,
+		"outline_color": OUTLINE_COLOR,
+		"direction": direction,
+	}

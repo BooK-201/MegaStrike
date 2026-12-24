@@ -49,6 +49,28 @@ extends Node2D
 ## 敌方单位的占位颜色，用于和队友区分。
 @export var enemy_color: Color = Color(1, 0.35, 0.35, 1)
 
+@export_group("透视视图")
+## 是否启用透视 Camera3D 执行层；默认关闭，保持现有 Camera2D 路径与表现不变。
+@export var use_perspective_view: bool = false
+## 逻辑平面单位到 3D 世界单位的换算比例。
+@export var logic_to_world_scale: float = 0.05
+## 逻辑原点对应的 3D 地面偏移；Y 分量即逻辑地面高度。
+@export var logic_plane_offset: Vector3 = Vector3.ZERO
+## 独立视觉高度到 3D 垂直轴的换算比例。
+@export var vertical_offset_scale: float = 0.05
+## 透视相机垂直视野角，单位：度。
+@export var field_of_view: float = 45.0
+## 透视相机向下俯视的俯角，单位：度。
+@export var pitch_angle: float = 60.0
+## 透视相机绕 3D 竖轴的偏航角，单位：度；0 时沿 -Z 方向看向逻辑原点。
+@export var yaw_angle: float = 0.0
+## 透视相机自动取景的最近距离，3D 世界单位；球场完整入镜需要更远时由取景计算放大。
+@export var view_distance: float = 22.0
+## 透视相机近裁剪面距离，3D 世界单位。
+@export var near_clip_distance: float = 0.1
+## 透视相机远裁剪面距离，3D 世界单位。
+@export var far_clip_distance: float = 200.0
+
 ## 当前地图的球场内部可活动矩形（世界坐标，不含墙体）；由地图预设尺寸在运行时计算。
 var field_bounds := Rect2(-240, -144, 480, 288)
 
@@ -158,6 +180,11 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 signal match_finished
 ## 正式流程首次开球倒计时结束、比赛真正开始时发出一次。
 signal match_started
+## 透视相机姿态或投影映射发生变化时发出；供准备交互层刷新投影标记与点击区。
+signal camera_view_changed
+
+## 透视自动取景的目标区域：全视口、观察区域或赛前预览区域。
+enum PerspectiveFitTarget { FULL_VIEW, OBSERVATION_AREA, PREVIEW_AREA }
 
 const PLAYER_SCENE: PackedScene = preload("res://scenes/match/player.tscn")
 const UNIT_SCENE: PackedScene = preload("res://scenes/match/unit.tscn")
@@ -261,6 +288,12 @@ var _overtime_hud_text_cache := ""
 var _is_finished := false
 ## 球场唯一的镜头/转场补间所有权；预览转场、开场推近、进球推近与回镜共用此引用。
 var _camera_tween: Tween
+## 局部透视 3D 表现执行层（PitchView）；运行时创建，默认关闭开关时其透视相机保持未激活。
+var _perspective_view: PitchView
+## 局部投影适配层；由本球场持有，统一逻辑平面与屏幕/3D 表现坐标换算。
+var _projection: PitchProjection
+## 透视模式下的投影 2D 反馈覆盖层；普通 2D 模式隐藏，不接收输入。
+var _feedback_overlay: PitchFeedbackOverlay
 var _countdown_tween: Tween
 var _shake_tween: Tween
 var _is_slow_motion := false
@@ -286,6 +319,10 @@ var _goal_sequence_active := false
 var _preview_view_area := Rect2()
 var _preview_camera_position := Vector2.ZERO
 var _preview_camera_zoom := Vector2.ONE
+## 暂停概览阶段：透视自动取景以赛前预览区域为基线，继续转场时恢复。
+var _paused_overview_active := false
+## 暂停转场补间进行中预览区域发生变化的延迟标记；补间结束后再按新区重算基线，避免硬重置打断转场。
+var _pending_perspective_baseline_sync := false
 
 ## 所有 AI 单位的控制器；玩家与门将以外的单位按重生点槽位挂接职责。
 var _ai_controllers: Array[AiController] = []
@@ -324,9 +361,181 @@ var _match_experience_gained := {}
 var _match_stats := {}
 
 
+## 建立局部透视表现执行层与投影适配层；默认关闭时只作为回退占位，不切换现有 Camera2D 路径。
+func _setup_perspective_view() -> void:
+	_perspective_view = get_node_or_null("PitchView") as PitchView
+	if _perspective_view == null:
+		_perspective_view = PitchView.new()
+		_perspective_view.name = "PitchView"
+	_perspective_view.logic_to_world_scale = logic_to_world_scale
+	_perspective_view.logic_plane_offset = logic_plane_offset
+	_perspective_view.vertical_offset_scale = vertical_offset_scale
+	_perspective_view.field_of_view = field_of_view
+	_perspective_view.pitch_angle = pitch_angle
+	_perspective_view.yaw_angle = yaw_angle
+	_perspective_view.view_distance = view_distance
+	_perspective_view.near_clip_distance = near_clip_distance
+	_perspective_view.far_clip_distance = far_clip_distance
+	if not _perspective_view.camera_pose_changed.is_connected(_on_perspective_camera_pose_changed):
+		_perspective_view.camera_pose_changed.connect(_on_perspective_camera_pose_changed)
+	if _perspective_view.get_parent() != self:
+		add_child(_perspective_view)
+	_projection = PitchProjection.new()
+	_projection.configure(self, _perspective_view)
+	_setup_feedback_overlay()
+	_apply_perspective_view_mode()
+
+
+## 反馈层使用独立 CanvasLayer：Pitch 的 2D 层在透视下隐藏，而 HUD 显隐不应连带隐藏地面提示。
+func _setup_feedback_overlay() -> void:
+	if _feedback_overlay != null and is_instance_valid(_feedback_overlay):
+		return
+	var ui_layer := get_node_or_null("UILayer") as CanvasLayer
+	var feedback_layer := CanvasLayer.new()
+	feedback_layer.name = "FeedbackLayer"
+	if ui_layer != null:
+		feedback_layer.layer = ui_layer.layer
+	add_child(feedback_layer)
+	_feedback_overlay = PitchFeedbackOverlay.new()
+	_feedback_overlay.name = "PitchFeedbackOverlay"
+	_feedback_overlay.z_index = -100
+	_feedback_overlay.setup(self, _projection)
+	feedback_layer.add_child(_feedback_overlay)
+
+
+## 应用透视开关：关闭时恢复 Camera2D 与 2D 世界视觉（临时回退）；开启时由透视相机接管、隐藏 2D 世界视觉并停用 Camera2D。
+func _apply_perspective_view_mode() -> void:
+	var perspective_enabled := use_perspective_view
+	if _perspective_view != null:
+		_perspective_view.refresh_camera()
+		_perspective_view.set_active(perspective_enabled)
+		var perspective_camera := _perspective_view.get_perspective_camera()
+		if perspective_camera != null:
+			perspective_camera.current = perspective_enabled
+	if camera != null:
+		camera.enabled = not perspective_enabled
+	visible = not perspective_enabled
+	if _projection != null:
+		_projection.set_perspective_active(perspective_enabled)
+	_sync_perspective_framing_baseline()
+
+
+## 当前正常比赛阶段的透视取景目标：观察场按可用区域取景，其余为全视口。
+func _perspective_base_fit_target() -> int:
+	if (
+		_observation_view_framed
+		and _observation_view_area.size.x > 0.0
+		and _observation_view_area.size.y > 0.0
+	):
+		return PerspectiveFitTarget.OBSERVATION_AREA
+	return PerspectiveFitTarget.FULL_VIEW
+
+
+## 把透视自动取景基线切到指定目标；keep_pose 为 true 时保留当前画面姿态并返回相对新基线的导演偏移。
+func _set_perspective_fit_target(target: int, keep_pose: bool = false) -> Dictionary:
+	if _perspective_view == null:
+		return {"focus_offset": Vector2.ZERO, "zoom_factor": 1.0}
+	var area := Rect2()
+	match target:
+		PerspectiveFitTarget.OBSERVATION_AREA:
+			area = _observation_view_area
+		PerspectiveFitTarget.PREVIEW_AREA:
+			area = _preview_view_area
+	var use_area := area.size.x > 0.0 and area.size.y > 0.0
+	if keep_pose:
+		return _perspective_view.switch_fit_view_area(area, use_area)
+	if use_area:
+		_perspective_view.set_fit_view_area(area)
+	else:
+		_perspective_view.clear_fit_view_area()
+	_perspective_view.reset_director_state()
+	return {"focus_offset": Vector2.ZERO, "zoom_factor": 1.0}
+
+
+## 同步透视自动取景基线到当前阶段：暂停概览或赛前预览用预览区域，其余按正常取景目标。
+func _sync_perspective_framing_baseline() -> void:
+	if _perspective_view == null:
+		return
+	_pending_perspective_baseline_sync = false
+	var target := _perspective_base_fit_target()
+	if _paused_overview_active or (
+		_flow_preview_mode and not _match_started and not _is_finished
+	):
+		target = PerspectiveFitTarget.PREVIEW_AREA
+	_set_perspective_fit_target(target, false)
+
+
+## 切换透视自动取景基线并保留当前画面姿态，供转场补间从返回的偏移平滑过渡到新基线。
+func _switch_perspective_fit_target_keep_pose(target: int) -> Dictionary:
+	return _set_perspective_fit_target(target, true)
+
+
+## 为球场镜头补间追加导演状态回到中性的轨道；与 2D 镜头补间同时长、同缓动、同暂停策略。
+func _tween_perspective_director_to_neutral(
+	tween: Tween,
+	from_focus_offset: Vector2,
+	from_zoom_factor: float,
+	duration: float,
+	trans: Tween.TransitionType,
+	ease_type: Tween.EaseType
+) -> void:
+	if _perspective_view == null or tween == null:
+		return
+	var safe_duration := maxf(duration, 0.0)
+	if not from_focus_offset.is_equal_approx(Vector2.ZERO):
+		tween.tween_method(
+			Callable(_perspective_view, "set_director_focus_offset"),
+			from_focus_offset,
+			Vector2.ZERO,
+			safe_duration).set_trans(trans).set_ease(ease_type)
+	if not is_equal_approx(from_zoom_factor, 1.0):
+		tween.tween_method(
+			Callable(_perspective_view, "set_director_zoom_factor"),
+			from_zoom_factor,
+			1.0,
+			safe_duration).set_trans(trans).set_ease(ease_type)
+
+
+func _on_perspective_camera_pose_changed() -> void:
+	camera_view_changed.emit()
+
+
+## 视口尺寸变化：按当前阶段刷新 2D 与透视取景基准，并通知准备交互层重投影。
+func _on_viewport_size_changed() -> void:
+	if _is_finished:
+		return
+	if _flow_preview_mode and not _match_started and not _is_paused:
+		_refresh_preview_camera_framing()
+		_apply_preview_camera()
+		_sync_perspective_framing_baseline()
+	elif _observation_view_framed and not _is_slow_motion and not _goal_sequence_active and not _is_paused:
+		_refresh_observation_camera_framing()
+	elif _perspective_view != null:
+		_perspective_view.refresh_view_mapping()
+	camera_view_changed.emit()
+
+
+## UI 缩放或内容映射变化后刷新投影与取景；由 flow 在 content scale 应用或恢复后调用，不打断进行中的镜头补间。
+func notify_view_mapping_changed() -> void:
+	if _perspective_view != null:
+		_perspective_view.refresh_view_mapping()
+	if not _is_finished:
+		if _flow_preview_mode and not _match_started and not _is_paused:
+			_refresh_preview_camera_framing()
+			_apply_preview_camera()
+			_sync_perspective_framing_baseline()
+		elif _observation_view_framed and not _is_slow_motion and not _goal_sequence_active and not _is_paused:
+			_refresh_observation_camera_framing()
+	camera_view_changed.emit()
+
+
 func _ready() -> void:
 	# AI 决策先于单位物理执行，保证本帧意图在本帧移动中生效。
 	process_physics_priority = -10
+	_setup_perspective_view()
+	var viewport := get_viewport()
+	if viewport != null and not viewport.size_changed.is_connected(_on_viewport_size_changed):
+		viewport.size_changed.connect(_on_viewport_size_changed)
 	_setup_map_terrain()
 	ball = ball_spawn.spawn_ball()
 	ball.attacked.connect(_on_ball_attacked)
@@ -362,6 +571,12 @@ func _ready() -> void:
 
 ## 离开场景树时恢复全局时间倍率，避免慢动作或观察倍率泄漏到下一场。
 func _exit_tree() -> void:
+	if _feedback_overlay != null and is_instance_valid(_feedback_overlay):
+		_feedback_overlay.queue_free()
+	_feedback_overlay = null
+	var viewport := get_viewport()
+	if viewport != null and viewport.size_changed.is_connected(_on_viewport_size_changed):
+		viewport.size_changed.disconnect(_on_viewport_size_changed)
 	_slow_motion_time_scale = 1.0
 	_observation_time_scale = 1.0
 	_is_slow_motion = false
@@ -934,6 +1149,7 @@ func _apply_observation_camera_framing() -> void:
 		return
 	if not _goal_sequence_active:
 		_kill_camera_tween()
+		_sync_perspective_framing_baseline()
 	camera.zoom = _base_camera_zoom
 	camera.position = _base_camera_position
 
@@ -943,6 +1159,7 @@ func _kill_camera_tween() -> void:
 	if _camera_tween != null and _camera_tween.is_valid():
 		_camera_tween.kill()
 	_camera_tween = null
+	_pending_perspective_baseline_sync = false
 
 
 ## 建立球场唯一的镜头/转场补间；仅在暂停转场等需要时允许在场景树暂停期间继续运行。
@@ -965,16 +1182,32 @@ func _start_camera_transition(
 	ease_type: Tween.EaseType,
 	process_while_paused: bool = false,
 	ignore_time_scale: bool = false,
-	on_finished: Callable = Callable()
+	on_finished: Callable = Callable(),
+	perspective_from: Dictionary = {}
 ) -> Tween:
 	var tween := _create_camera_tween(process_while_paused, ignore_time_scale)
 	tween.set_parallel(true)
 	var safe_duration := maxf(duration, 0.0)
 	tween.tween_property(camera, "position", target_position, safe_duration).set_trans(trans).set_ease(ease_type)
 	tween.tween_property(camera, "zoom", target_zoom, safe_duration).set_trans(trans).set_ease(ease_type)
+	if not perspective_from.is_empty():
+		var from_offset: Vector2 = perspective_from.get("focus_offset", Vector2.ZERO)
+		var from_zoom := float(perspective_from.get("zoom_factor", 1.0))
+		_tween_perspective_director_to_neutral(
+			tween,
+			from_offset,
+			from_zoom,
+			safe_duration,
+			trans,
+			ease_type)
 	if on_finished.is_valid():
 		tween.chain().tween_callback(on_finished)
 	return tween
+
+
+## 正式流程是否处于尚未开赛的准备阶段；直接打开球场与技能试验场不在此列。
+func is_preparing_match() -> bool:
+	return _flow_preview_mode and not _match_started
 
 
 ## 正式流程预览模式开关：由 flow 在挂载前调用，进入准备时冻结真实球场而不启动开场倒计时。
@@ -989,6 +1222,7 @@ func _prepare_preview_state() -> void:
 	_match_started = false
 	_lineup_locked = false
 	_match_started_emitted = false
+	_paused_overview_active = false
 	if camera != null:
 		# 正式流程暂停转场期间仍由相机自身更新画布变换；比赛实体仍随场景树暂停冻结。
 		camera.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -1010,6 +1244,12 @@ func set_preview_view_area(area: Rect2) -> void:
 	_refresh_preview_camera_framing()
 	if not _match_started and not _is_finished:
 		_apply_preview_camera()
+		_sync_perspective_framing_baseline()
+	elif _paused_overview_active:
+		if _camera_tween != null and _camera_tween.is_valid() and _camera_tween.is_running():
+			_pending_perspective_baseline_sync = true
+		else:
+			_sync_perspective_framing_baseline()
 
 
 ## 按预览区域重算赛前概览相机；区域无效时退回正常取景基准。
@@ -1033,10 +1273,104 @@ func _apply_preview_camera() -> void:
 
 ## 把球场世界坐标投影到视口坐标；供准备交互层对齐真实重生点、单位与点击区。
 func world_to_viewport(world_position: Vector2) -> Vector2:
+	if _projection == null:
+		var viewport := get_viewport()
+		if viewport == null:
+			return world_position
+		return viewport.get_canvas_transform() * world_position
+	return plane_to_screen(world_position, PitchProjection.CoordinateSpace.UI)
+
+
+## 局部投影适配层；统一逻辑平面、3D 表现与渲染视口/窗口/UI 坐标换算。
+func get_projection() -> PitchProjection:
+	return _projection
+
+
+## 透视 3D 表现执行层节点；默认关闭时其透视相机保持未激活。
+func get_perspective_view() -> PitchView:
+	return _perspective_view
+
+
+## 当前是否由透视 Camera3D 执行层接管表现坐标；默认沿用 Camera2D 路径。
+func is_perspective_view_active() -> bool:
+	return _projection != null and _projection.is_perspective_active()
+
+
+## 当前鼠标位置换算到逻辑平面的坐标；透视路径射线未与地面相交时返回 null。
+func get_mouse_plane_position() -> Variant:
+	if _projection == null:
+		return get_global_mouse_position()
 	var viewport := get_viewport()
 	if viewport == null:
-		return world_position
-	return viewport.get_canvas_transform() * world_position
+		return get_global_mouse_position()
+	return _projection.screen_to_plane(viewport.get_mouse_position(), PitchProjection.CoordinateSpace.UI)
+
+
+## 逻辑平面坐标 → 3D 地面坐标；与投影适配层一致。
+func plane_to_ground(plane_position: Vector2) -> Vector3:
+	if _projection != null:
+		return _projection.plane_to_ground(plane_position)
+	return logic_plane_offset + Vector3(
+		plane_position.x * logic_to_world_scale,
+		0.0,
+		plane_position.y * logic_to_world_scale)
+
+
+## 3D 地面坐标 → 逻辑平面坐标。
+func ground_to_plane(ground_position: Vector3) -> Vector2:
+	if _projection != null:
+		return _projection.ground_to_plane(ground_position)
+	if is_zero_approx(logic_to_world_scale):
+		return Vector2.ZERO
+	var local := ground_position - logic_plane_offset
+	return Vector2(local.x / logic_to_world_scale, local.z / logic_to_world_scale)
+
+
+## 独立视觉高度 → 3D 垂直轴高度偏移。
+func visual_height_to_vertical(visual_height: float) -> float:
+	if _projection != null:
+		return _projection.visual_height_to_vertical(visual_height)
+	return visual_height * vertical_offset_scale
+
+
+## 独立视觉高度 → 3D 垂直轴偏移向量。
+func visual_height_to_world_offset(visual_height: float) -> Vector3:
+	if _projection != null:
+		return _projection.visual_height_to_world_offset(visual_height)
+	return Vector3(0.0, visual_height_to_vertical(visual_height), 0.0)
+
+
+## 逻辑平面坐标叠加独立视觉高度后的 3D 表现坐标。
+func plane_and_height_to_world(plane_position: Vector2, visual_height: float) -> Vector3:
+	if _projection != null:
+		return _projection.plane_and_height_to_world(plane_position, visual_height)
+	return plane_to_ground(plane_position) + visual_height_to_world_offset(visual_height)
+
+
+## 逻辑坐标 → 指定坐标空间的屏幕坐标；默认 UI 坐标，显式区分渲染视口/窗口/UI。
+func plane_to_screen(
+	plane_position: Vector2,
+	space: PitchProjection.CoordinateSpace = PitchProjection.CoordinateSpace.UI
+) -> Vector2:
+	if _projection != null:
+		return _projection.plane_to_screen(plane_position, space)
+	var viewport := get_viewport()
+	if viewport == null:
+		return plane_position
+	return viewport.get_canvas_transform() * plane_position
+
+
+## 屏幕坐标 → 逻辑平面坐标；透视路径经相机射线与逻辑地面求交，未命中返回 null。
+func screen_to_plane(
+	screen_position: Vector2,
+	space: PitchProjection.CoordinateSpace = PitchProjection.CoordinateSpace.UI
+) -> Variant:
+	if _projection != null:
+		return _projection.screen_to_plane(screen_position, space)
+	var viewport := get_viewport()
+	if viewport == null or space != PitchProjection.CoordinateSpace.UI:
+		return screen_position
+	return viewport.get_canvas_transform().affine_inverse() * screen_position
 
 
 ## 准备阶段重生点标记的世界半径；交互层按当前相机投影换算为屏幕尺寸。
@@ -1180,6 +1514,7 @@ func start_match_from_preview() -> bool:
 	_lineup_locked = true
 	_match_started = true
 	_prepare_formal_match_state()
+	var perspective_from := _switch_perspective_fit_target_keep_pose(_perspective_base_fit_target())
 	_is_resetting = true
 	_freeze_entities()
 	_snap_entities_to_spawns()
@@ -1193,7 +1528,11 @@ func start_match_from_preview() -> bool:
 		_base_camera_zoom,
 		get_intro_transition_duration(),
 		Tween.TRANS_SINE,
-		Tween.EASE_IN_OUT)
+		Tween.EASE_IN_OUT,
+		false,
+		false,
+		Callable(),
+		perspective_from)
 	return true
 
 
@@ -1204,6 +1543,7 @@ func _prepare_formal_match_state() -> void:
 	_is_slow_motion = false
 	_slow_motion_time_scale = 1.0
 	_is_paused = false
+	_paused_overview_active = false
 	_apply_time_scale()
 	_update_scoreboard()
 	_reset_overtime()
@@ -1260,6 +1600,8 @@ func begin_pause_state() -> bool:
 		_shake_tween.kill()
 	_shake_tween = null
 	camera.offset = Vector2.ZERO
+	if _perspective_view != null:
+		_perspective_view.set_director_shake_offset(Vector2.ZERO)
 	_set_match_hud_visible(false)
 	_is_paused = true
 	return true
@@ -1270,7 +1612,9 @@ func play_pause_camera_transition(on_finished: Callable = Callable()) -> void:
 	if not _is_paused:
 		return
 	_refresh_preview_camera_framing()
-	_start_camera_transition(
+	_paused_overview_active = true
+	var perspective_from := _switch_perspective_fit_target_keep_pose(PerspectiveFitTarget.PREVIEW_AREA)
+	var tween := _start_camera_transition(
 		_preview_camera_position,
 		_preview_camera_zoom,
 		pause_camera_transition_duration,
@@ -1278,14 +1622,25 @@ func play_pause_camera_transition(on_finished: Callable = Callable()) -> void:
 		Tween.EASE_IN_OUT,
 		true,
 		true,
-		on_finished)
+		on_finished,
+		perspective_from)
+	if tween != null and tween.is_valid():
+		tween.finished.connect(_on_pause_camera_transition_finished)
+
+
+## 暂停转场补间自然结束时，若期间预览区域变化过，再按最新区域重算概览基线。
+func _on_pause_camera_transition_finished() -> void:
+	if _pending_perspective_baseline_sync and _paused_overview_active:
+		_sync_perspective_framing_baseline()
 
 
 ## 继续转场：比赛 HUD 恢复，相机从赛前概览平滑回到正常取景；不播放倒计时。
 func resume_from_pause(on_finished: Callable = Callable()) -> void:
 	if not _is_paused:
 		return
+	_paused_overview_active = false
 	_set_match_hud_visible(true)
+	var perspective_from := _switch_perspective_fit_target_keep_pose(_perspective_base_fit_target())
 	_start_camera_transition(
 		_base_camera_position,
 		_base_camera_zoom,
@@ -1294,7 +1649,8 @@ func resume_from_pause(on_finished: Callable = Callable()) -> void:
 		Tween.EASE_IN_OUT,
 		true,
 		true,
-		on_finished)
+		on_finished,
+		perspective_from)
 
 
 ## 转场完成后解除暂停标记；由 flow 在场景树取消暂停时调用。
@@ -1445,7 +1801,16 @@ func _play_intro_zoom() -> void:
 	camera.position = _base_camera_position
 	camera.zoom = _base_camera_zoom * intro_zoom_start
 	var tween := _create_camera_tween()
-	tween.tween_property(camera, "zoom", _base_camera_zoom, COUNTDOWN_START * countdown_step).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.set_parallel(true)
+	var duration := COUNTDOWN_START * countdown_step
+	tween.tween_property(camera, "zoom", _base_camera_zoom, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if _perspective_view != null:
+		_perspective_view.set_director_framing(Vector2.ZERO, intro_zoom_start)
+		tween.tween_method(
+			Callable(_perspective_view, "set_director_zoom_factor"),
+			intro_zoom_start,
+			1.0,
+			duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
 ## 冻结球与所有单位：停止物理处理并清空运动状态，开球回位与倒计时期间使用。
@@ -1594,6 +1959,8 @@ func _setup_map_terrain() -> void:
 	_map_terrain.field_bounds = field_bounds
 	_map_terrain.map_preset = selected_map
 	add_child(_map_terrain)
+	if _perspective_view != null:
+		_perspective_view.set_map_terrain(_map_terrain)
 
 	_terrain_map = TerrainMap.new(selected_map, field_bounds)
 
@@ -2230,6 +2597,8 @@ func _play_camera_shake() -> void:
 		_shake_tween.kill()
 
 	camera.offset = Vector2.ZERO
+	if _perspective_view != null:
+		_perspective_view.set_director_shake_offset(Vector2.ZERO)
 	_shake_tween = create_tween()
 	_shake_tween.set_ignore_time_scale(true)
 	_shake_tween.tween_method(_apply_shake_offset, 0.0, 1.0, goal_hit_shake_duration)
@@ -2238,7 +2607,10 @@ func _play_camera_shake() -> void:
 ## 按进度生成逐渐衰减的镜头随机偏移；进度到 1 时偏移归零。
 func _apply_shake_offset(progress: float) -> void:
 	var decay := 1.0 - progress
-	camera.offset = Vector2(sin(progress * 80.0), cos(progress * 63.0)) * goal_hit_shake_strength * decay
+	var offset := Vector2(sin(progress * 80.0), cos(progress * 63.0)) * goal_hit_shake_strength * decay
+	camera.offset = offset
+	if _perspective_view != null:
+		_perspective_view.set_director_shake_offset(offset)
 
 
 ## 进球（未达到结束比分）：不冻结场内物体，球与所有单位继续按缩放后的时间运动，同时把镜头推向球门。
@@ -2259,6 +2631,22 @@ func _start_goal_reaction(goal: Goal) -> void:
 	tween.set_parallel(true)
 	tween.tween_property(camera, "position", goal.position, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	tween.tween_property(camera, "zoom", _base_camera_zoom * goal_camera_zoom, goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	if _perspective_view != null:
+		var director := _perspective_view.get_director_state()
+		var fit_pose := _perspective_view.get_fit_pose()
+		var base_focus_plane: Vector2 = fit_pose.get("focus_plane", Vector2.ZERO)
+		var start_focus_offset: Vector2 = director.get("focus_offset", Vector2.ZERO)
+		var start_zoom_factor := float(director.get("zoom_factor", 1.0))
+		tween.tween_method(
+			Callable(_perspective_view, "set_director_focus_offset"),
+			start_focus_offset,
+			goal.position - base_focus_plane,
+			goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tween.tween_method(
+			Callable(_perspective_view, "set_director_zoom_factor"),
+			start_zoom_factor,
+			goal_camera_zoom,
+			goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	tween.tween_method(_apply_slow_motion_scale, goal_slow_motion_scale_start, goal_slow_motion_scale_end, goal_slow_motion_duration)
 	tween.chain().tween_callback(_finish_goal_reaction)
 
@@ -2288,6 +2676,17 @@ func _finish_goal_reaction() -> void:
 	_camera_tween = null
 	var tween := _create_camera_tween(false, false)
 	tween.set_parallel(true)
+	if _perspective_view != null:
+		var keep := _set_perspective_fit_target(_perspective_base_fit_target(), true)
+		var start_focus_offset: Vector2 = keep.get("focus_offset", Vector2.ZERO)
+		var start_zoom_factor := float(keep.get("zoom_factor", 1.0))
+		_tween_perspective_director_to_neutral(
+			tween,
+			start_focus_offset,
+			start_zoom_factor,
+			goal_camera_return_duration,
+			Tween.TRANS_SINE,
+			Tween.EASE_IN_OUT)
 	tween.tween_property(camera, "position", _base_camera_position, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(camera, "zoom", _base_camera_zoom, goal_camera_return_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(ball, "global_position", ball_spawn.global_position, goal_camera_return_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -2317,6 +2716,8 @@ func _finish_match() -> void:
 	camera.position = _base_camera_position
 	camera.zoom = _base_camera_zoom
 	camera.offset = Vector2.ZERO
+	_paused_overview_active = false
+	_sync_perspective_framing_baseline()
 
 	_hide_countdown()
 	match_finished.emit()

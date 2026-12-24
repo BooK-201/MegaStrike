@@ -436,6 +436,7 @@ func _apply_match_content_scale() -> void:
 		int(ProjectSettings.get_setting("display/window/size/viewport_height")))
 	window.content_scale_factor = 1.0
 	_match_content_scale_applied = true
+	_notify_pitch_view_mapping_changed()
 
 
 ## 离开比赛时还原进入比赛前的窗口内容缩放设置。
@@ -450,3 +451,14 @@ func _restore_match_content_scale() -> void:
 	window.content_scale_aspect = _saved_content_scale_aspect
 	window.content_scale_size = _saved_content_scale_size
 	window.content_scale_factor = _saved_content_scale_factor
+	_notify_pitch_view_mapping_changed()
+
+
+## 窗口内容缩放变化后通知当前球场刷新投影映射；镜头仍由 Pitch 自主调度。
+func _notify_pitch_view_mapping_changed() -> void:
+	if _pitch == null or not is_instance_valid(_pitch):
+		return
+	if _pitch.is_queued_for_deletion() or not _pitch.is_node_ready():
+		return
+	if _pitch.has_method("notify_view_mapping_changed"):
+		_pitch.call("notify_view_mapping_changed")

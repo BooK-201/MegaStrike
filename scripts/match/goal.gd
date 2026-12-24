@@ -35,6 +35,7 @@ var _length_px := MapPreset.CELL_SIZE * float(MapPreset.GOAL_OPENING_CELLS)
 
 func _ready() -> void:
 	add_to_group(GROUP_NAME)
+	PitchDraw.register(self)
 	health = maxi(max_health, 1)
 	_apply_geometry()
 	queue_redraw()
@@ -123,7 +124,8 @@ func _draw_health_number() -> void:
 		)
 	var baseline_y := (font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5
 	var origin := Vector2(-width * 0.5, baseline_y)
-	draw_string_outline(
+	PitchDraw.string_outline(
+		self,
 		font,
 		origin,
 		text,
@@ -133,7 +135,8 @@ func _draw_health_number() -> void:
 		HEALTH_OUTLINE_SIZE,
 		HEALTH_TEXT_OUTLINE_COLOR
 	)
-	draw_string(
+	PitchDraw.string(
+		self,
 		font,
 		origin,
 		text,

@@ -59,7 +59,7 @@ func _update_player_aim(delta: float) -> void:
 	var player := owner_unit as Player
 	if player == null or not player.input_enabled:
 		return
-	var desired := player.get_global_mouse_position() - player.global_position
+	var desired := player.get_mouse_plane_position() - player.global_position
 	if desired.is_zero_approx():
 		return
 	desired = desired.normalized()

@@ -192,3 +192,25 @@ func _draw_projectile() -> void:
 	draw_circle(Vector2.ZERO, projectile_radius, FILL_COLOR)
 	draw_circle(Vector2.ZERO, projectile_radius * 0.58, INNER_COLOR)
 	draw_arc(Vector2.ZERO, projectile_radius, 0.0, TAU, 28, OUTLINE_COLOR, 1.6, true)
+
+
+func get_perspective_visual_state() -> Dictionary:
+	var travel_direction := _target_position - _start_position
+	if travel_direction.length_squared() <= 0.0001:
+		travel_direction = Vector2.RIGHT
+	else:
+		travel_direction = travel_direction.normalized()
+	return {
+		"kind": "tofu",
+		"radius": maxf(barrier_radius, 1.0),
+		"body_color": FILL_COLOR,
+		"inner_color": INNER_COLOR,
+		"outline_color": OUTLINE_COLOR,
+		"trail_color": Color(OUTLINE_COLOR, 0.45),
+		"trail_length": maxf(barrier_radius, 1.0) * 1.6,
+		"trail_width": 2.0,
+		"trail_offset": maxf(barrier_radius, 1.0) * 1.2,
+		"direction": travel_direction,
+		"show_trail": not _converted,
+		"converted": _converted,
+	}

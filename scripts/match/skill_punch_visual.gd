@@ -27,6 +27,7 @@ var _dismissed := false
 
 
 func _ready() -> void:
+	PitchDraw.register(self)
 	z_index = -1
 	add_to_group(EFFECT_GROUP_NAME)
 	queue_redraw()
@@ -85,5 +86,5 @@ func _draw() -> void:
 	)
 	var outline := SkillTelegraphVisual.get_team_range_color(team)
 	outline.a = SkillTelegraphVisual.get_outline_alpha(team)
-	draw_rect(rect, fill)
-	draw_rect(rect, outline, false, SkillTelegraphVisual.LINE_WIDTH, true)
+	PitchDraw.rect(self, rect, fill)
+	PitchDraw.rect(self, rect, outline, false, SkillTelegraphVisual.LINE_WIDTH, true)

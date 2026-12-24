@@ -52,6 +52,7 @@ var _dismissed := false
 
 
 func _ready() -> void:
+	PitchDraw.register(self)
 	z_index = -1
 	if owner_unit != null and is_instance_valid(owner_unit):
 		color = SkillTelegraphVisual.get_team_range_color(owner_unit.team)
@@ -150,9 +151,9 @@ func _draw() -> void:
 
 	if shape == Shape.RECT:
 		var rect := Rect2(0.0, -maxf(rect_width, 0.0) * 0.5, maxf(rect_length, 0.0), maxf(rect_width, 0.0))
-		draw_rect(rect, fill)
-		draw_rect(rect, outline, false, LINE_WIDTH, true)
-		draw_line(Vector2.ZERO, Vector2(maxf(rect_length, 0.0), 0.0), outline, LINE_WIDTH, true)
+		PitchDraw.rect(self, rect, fill)
+		PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
+		PitchDraw.line(self, Vector2.ZERO, Vector2(maxf(rect_length, 0.0), 0.0), outline, LINE_WIDTH, true)
 		return
 
 	if shape == Shape.CIRCLE or shape == Shape.FLAIL:
@@ -161,14 +162,14 @@ func _draw() -> void:
 			var strip_width_resolved := maxf(strip_width, 0.0)
 			if strip_width_resolved > 0.0:
 				var strip_rect := Rect2(0.0, -strip_width_resolved * 0.5, maxf(offset_distance, 0.0), strip_width_resolved)
-				draw_rect(strip_rect, fill)
-				draw_rect(strip_rect, outline, false, LINE_WIDTH, true)
-		draw_circle(center, maxf(radius, 0.0), fill)
-		draw_arc(center, maxf(radius, 0.0), 0.0, TAU, 36, outline, LINE_WIDTH, true)
+				PitchDraw.rect(self, strip_rect, fill)
+				PitchDraw.rect(self, strip_rect, outline, false, LINE_WIDTH, true)
+		PitchDraw.circle(self, center, maxf(radius, 0.0), fill)
+		PitchDraw.arc(self, center, maxf(radius, 0.0), 0.0, TAU, 36, outline, LINE_WIDTH, true)
 		if shape == Shape.FLAIL:
 			return
-		draw_line(center, center + Vector2(maxf(radius, 0.0) * 0.9, 0.0), outline, LINE_WIDTH + 0.5, true)
-		draw_colored_polygon(PackedVector2Array([
+		PitchDraw.line(self, center, center + Vector2(maxf(radius, 0.0) * 0.9, 0.0), outline, LINE_WIDTH + 0.5, true)
+		PitchDraw.colored_polygon(self, PackedVector2Array([
 			center + Vector2(maxf(radius, 0.0) * 0.9 + 8.0, 0.0),
 			center + Vector2(maxf(radius, 0.0) * 0.9, -5.0),
 			center + Vector2(maxf(radius, 0.0) * 0.9, 5.0),
@@ -185,7 +186,7 @@ func _draw() -> void:
 	for index in range(segments + 1):
 		var angle := lerpf(-half_angle, half_angle, float(index) / float(segments))
 		points.append(Vector2.RIGHT.rotated(angle) * fan_reach)
-	draw_colored_polygon(points, fill)
+	PitchDraw.colored_polygon(self, points, fill)
 	var outline_points := PackedVector2Array(points)
 	outline_points.append(Vector2.ZERO)
-	draw_polyline(outline_points, outline, LINE_WIDTH, true)
+	PitchDraw.polyline(self, outline_points, outline, LINE_WIDTH, true)

@@ -27,18 +27,28 @@
 > 原索引第 1 节的 `match` 明细迁入本节；新增/删除 `match` 实现时同步本节与索引第 1 节对应摘要行，不把明细抄回索引。本节只写已存在的内容，其余仍是设计态。
 
 - 基础球场 `scenes/match/pitch.tscn`：以世界原点为中心、居中的 `Camera2D`、`CanvasLayer` 计分板、左侧我方成员列表与屏幕中央开球倒计时、进球后回位、任一方先到 3 分时结束并发出 `match_finished`；场地尺寸、外围墙、球门与重生点由当前地图预设决定。
+- `match` 透视 3D 表现基础与最小透视链路（D-180～D-185）：`scenes/match/pitch.tscn` 预置 `Pitch/PitchView`（`Node3D`，`scripts/match/pitch_view.gd`）与自动取景的透视相机 `Pitch/PitchView/PerspectiveCamera`（`Camera3D`，只设透视投影，不提供正交），`Pitch` 持有局部投影适配层 `PitchProjection`（`scripts/match/pitch_projection.gd`）；不使用 Autoload 或全局事件总线，未改 `project.godot`。`PitchView` 只读逻辑状态与 `MapTerrain` 共享布局生成并每帧同步 3D 表现，不反向驱动物理、AI、判定或流程。
+  - 投影接口：`PitchProjection` 提供逻辑平面 `Vector2` ↔ 3D 地面 `Vector3`（`plane_to_ground` / `ground_to_plane`）、独立视觉高度 → 3D 垂直轴（`visual_height_to_vertical` / `visual_height_to_world_offset` / `plane_and_height_to_world`）、逻辑平面 → 屏幕（`plane_to_screen`）、任意已投影 3D 世界坐标 → 屏幕（`world_to_screen`）、逻辑平面叠加独立视觉高度 → 屏幕（`plane_and_height_to_screen`）与屏幕 → 逻辑平面（`screen_to_plane`；透视路径经相机射线与逻辑水平面求交，射线平行或未命中返回 `null`，2D 路径返回 `Vector2`）。`CoordinateSpace` 显式区分渲染视口、窗口与 UI 坐标，预览留的 UI↔渲染视口变换接口仍为默认恒等；未新增 `SubViewport`。
+  - 默认回退与切换：`Pitch` 的 `@export_group("透视视图")` 局部开关 `use_perspective_view` 脚本默认关闭，关闭时 `$Camera2D` 启用、`PitchView` 隐藏并停止同步、`Pitch` 的 2D 节点保持显示、投影走 2D Canvas 变换路径，作为临时回退，不形成第二套玩法状态；`pitch.tscn` 将场景内该开关覆盖为开启，因此正式球场默认由透视相机接管（启用 `PerspectiveCamera`、停用 `$Camera2D`、隐藏 `Pitch` 的 2D 绘制，`UILayer` 下 2D HUD 保留）。透视相机参数（`field_of_view`、`pitch_angle`、`yaw_angle`、`view_distance`、`near_clip_distance`、`far_clip_distance`）与映射参数（`logic_to_world_scale`、`logic_plane_offset`、`vertical_offset_scale`）由 `Pitch` 导出持有、运行时赋给 `PitchView`；取值见 D-185，本文不记录。`PitchView` 另导出表现参数 `field_ground_color`、`wall_visual_height`、`unit_visual_height`、`jump_visual_height`、`shadow_opacity`、`view_fit_margin_ratio`（见第 14.4 节）。相机机位由 `PitchView` 自动取景求解：适配平面为 `field_bounds` 合并两球门逻辑占地矩形，顶高取墙体与角色跳跃视觉高度的较大者；目标区域为全视口，或流程层指定的取景区域（`set_fit_view_area` / `clear_fit_view_area`）经 `view_fit_margin_ratio` 四周内缩；按当前 `pitch_angle`、`field_of_view`、视口宽高比求最小可行距离并居中，`view_distance` 作为最近距离下限、需要更远时自动放大，地形、视口或目标区域变化时重算；无有效地形或不可行时回退逻辑原点与 `view_distance`。本轮按用户要求把 `Pitch` 与 `PitchView` 的 `pitch_angle` 调得更偏俯视、把 `unit_visual_height` 调矮为更矮圆比例，取值由导出持有。准备预览阶段（已设置预览区域、未开赛、未结束）`Pitch` 把 `_preview_view_area` 同步给 `PitchView.set_fit_view_area`，开赛或离开预览时 `clear_fit_view_area`。`Pitch` 以同名方法及 `get_projection()`、`get_perspective_view()`、`is_perspective_view_active()`、`get_mouse_plane_position()` 暴露给比赛脚本。
+  - 3D 地形与球门（同源 `MapPreset`）：`MapTerrain.get_shape_layout()` 把当前地图预设的墙体/斜面/圆角/圆柱、屏障与弹力墙布局同时提供给 2D 碰撞构建与 `PitchView` 3D 网格生成，不复制布局数据；3D 侧生成地面、各分类盒体/柱体/棱柱与灰色球门盒体，配色沿用 `MapTerrain` 与 `Goal` 既有色彩常量；旧 `Walls`/`MapTerrain` 的 2D 绘制仅作回退保留。
+  - 实体表现与基础反馈（只读逻辑）：`Ball` 用球体加地面阴影，拖尾经共享绘制原语投影；`Unit` 统一用胶囊体（颜色取 `Unit.get_visual_color()`，半径与高度由逻辑半径及视觉高度参数换算），保留地面阴影、受击闪白、强控灰化与跳跃模型抬升，状态颜色继续只读既有表现接口。攻击范围、加速、冰冻/灼伤、跳跃/飞踢/滚动等地面提示以及血条、热量条由 `PitchFeedbackOverlay` 重放；血条与热量条使用 `PitchView` 的状态条锚点投影和屏幕空间尺寸，不再使用旧 3D 攻击范围、轨迹或血条网格。`SkillSpringJumpPreview` 与 `SkillSpringJumpDamageTelegraph` 继续使用已有专用 3D 范围环、落点与连线表现，不重复纳入旧 2D 绘制重放。技能屏障（含盾击跟随屏障与普通屏障）由 `PitchView` 按只读位置、朝向和尺寸生成盒体与顶部轮廓；`SlimeSummon` 由 `PitchView` 生成球体、挤压、包裹提示、五官、高光、阴影与血条锚点，覆盖史莱姆弹跳和弹射共用的召唤物，血条由反馈覆盖层按该锚点投影。普通炮台与礼花气球由 `PitchView` 读取 `get_turret_visual_state()` 生成占位本体、装饰与状态条锚点；飞弹、爆裂飞弹、连射、炮台射弹、史莱姆弹射、冰锥、点火、钩索、回旋彩圈、治疗弹、寒冰环飞行体与豆腐飞行/屏障等已提供 `get_perspective_visual_state()` 的实体，由 `PitchView` 按 `skill_effects` 分组与实例生命周期同步 3D 占位本体、朝向和拖尾。上述视觉半径、挤压、高度与锚点均不写回碰撞、攻击范围、阻挡或 AI。`Unit` 与 `Ball` 的 `CharacterBody2D`、`Area2D`、碰撞层、技能判定与 AI 均未改。
+  - 共享投影绘制：`scripts/match/pitch_draw.gd` 提供圆、弧、矩形、线、虚线、多边形、折线、渐变四边形、文本与文本描边等统一入口。普通 2D 模式直接调用原生 Canvas 绘制；透视模式记录节点原有 `_draw()` 或拆分出的反馈绘制方法，组合节点与 `draw_set_transform()` 的二维变换及有效颜色调制，再由 `scripts/match/pitch_feedback_overlay.gd` 将逻辑平面几何投影到屏幕。覆盖层位于 `Pitch` 下独立 `FeedbackLayer`，不受 `Pitch` 在透视下隐藏自身 2D 节点或 `UILayer` 显隐影响；只收集同一 `Pitch` 内已注册且可见的反馈节点，不参与命中判定。`SkillPreview`、`SkillTelegraphVisual`、`SkillAreaVisual`、`HeavyPunchVisual`、`SkillWindBlade` 的月牙绘制与 `SkillSpringJumpImpact` 的落地扩散环已复用该入口，治疗弹与寒冰环的地面反馈、治疗脉冲以及炮台/气球/史莱姆召唤物血条也已复用该入口，球门生命数字经文本命令投影；保留原技能几何、队伍色、透明度、文字样式与显示时机，所有技能判定、AI 预测、采样数据与可调参数未改。
+  - 鼠标坐标收口（match 内，D-185）：`Player` 的当前瞄准、连跳预览与击打方向及 `skill_ice_spike_volley` 的瞄准改走 `Player.get_mouse_plane_position()` → `Pitch.get_mouse_plane_position()`（透视路径未命中水平面时玩家回退到自身位置）；`Pitch.world_to_viewport()` 改走 `PitchProjection.plane_to_screen(..., UI)`；`scripts/tools/skill_lab.gd` 的鼠标读取未改，`scripts/flow/map_preview.gd` 改为在本地 UI 坐标按真实投影轮廓命中（见下）。物理位置、碰撞层、AI、技能判定、输入映射与流程生命周期未改。
+  - 透视相机导演（D-186）：镜头节奏所有权仍由 `Pitch` 统一持有，技能与流程 UI 不直接控制相机。`Pitch` 把既有逻辑焦点、取景区域、推近/拉远与震动确定性转换为 `PitchView` 的局部导演状态（自动取景基线位姿 + 注视点平面偏移 + 缩放倍率 + 屏幕像素震动偏移），由 `PitchView` 合成并写入 `PerspectiveCamera`，不新增任何透视镜头导出参数（复用现有 `Pitch` 导出做语义映射，14.4 剩余候选仍未确认）。开场连续推近、直接打开球场时的由远到近、进球震动与推近回镜、暂停拉远与继续回镜、准备预览与观察场取景均沿用原触发时机、时长与缓动；取景目标切换时保留当前姿态作为过渡起点再回落到目标基线；暂停概览以预览区域为基线，转场补间进行中若预览区域变化则延迟到补间自然结束后再同步基线。`PitchView` 经 `camera_pose_changed` 通知位姿变化，`Pitch` 转发为只读信号 `camera_view_changed`。
+  - 投影刷新（D-186）：根视口尺寸变化时 `PitchView` 重算适配视口与自动取景并保持当前导演状态，`Pitch` 在预览、观察取景等阶段同步刷新取景并发出 `camera_view_changed`；流程层在 `canvas_items` 内容缩放应用或恢复后调用 `Pitch.notify_view_mapping_changed()` 刷新相机投影映射，若处于进球慢动作或暂停转场等补间期间只刷新映射与投影、不重置导演状态。
+  - 当前限制：透视链路只覆盖最小可玩表现与镜头节奏导演；跟随平滑与 14.4 其余候选镜头参数仍未实现；现有技能预览、蓄力/前摇、区域持续提示、重拳与位移反馈、球拖尾、治疗/寒冰环地面余效、治疗脉冲、风刃月牙以及已盘点的特殊召唤物、技能投射物和球门生命数字已接入只读透视表现。原 2D `_draw()` 均保留为普通回退或投影来源，未单独作为调试层；未注册的飞行本体由 `PitchView` 替代，不会重复投影。地图地形、流程预览、作者工具、弹簧专用 3D 提示与覆盖层自身按第 14.3.2 节保持独立处置。`scripts/flow/map_preview.gd` 已适配真实投影标记（透视激活时沿地面圆采样投影轮廓，描边、拖放目标环、选中环与名字基准按该轮廓绘制；点击/拖动命中以轮廓多边形为准并保留轮廓外保守容差，拖放判定规则与回调未改；2D 回退保持等半径圆；订阅 `camera_view_changed` 与布局/视口变化重投影），`scripts/tools/skill_lab.gd` 未适配。透视相机导演、流程适配与共享反馈仅通过只读 headless 加载和脚本检查，未做窗口、实战画面或全技能视觉验收；3D 占位造型、拖尾方向、屏幕文本位置、覆盖层每帧重建预览的开销、屏幕外投影裁剪、同层绘制顺序与实际透明度/线宽表现仍需后续验证。其余迁移与正式美术替换为设计态，清单见第 14.3 节。
 - `match` 正式流程常驻球场（D-172）：进入准备时即创建并挂载唯一真实 `Pitch`，冻结球场并按三栏中央区域等比取景；准备、比赛与暂停共用该实例，点击开始不重建或释放；正式比赛经验起始快照、本场统计与初始化在锁定阵容、真正开赛时确定；准备阵容变化只同步刷新预览我方单位，不重建地形、不重置相机或启动比赛；进入真实预览时启用比赛内容缩放，离开比赛进入结算时还原。
 - `match` 开球倒计时：每场开场与进球回位完成后，屏幕中央显示 3→2→1（`UILayer/Countdown`，白色大字加黑色描边）；倒计时结束前球与角色冻结、玩家不能移动；每档时长由 `Pitch.countdown_step` 控制。正式流程只在开赛时播放一次开场倒计时；暂停继续不重播倒计时。
 - `match` 加时赛（D-160）：每次开球恢复后按比赛推进的游戏时间累计，进球瞬间、开球重置与比赛结束清零；累计达到 `Pitch.overtime_threshold` 后进入本次开球内唯一一次加时赛，保持到下一次进球。加时赛只对攻击驱动的出球按 `Pitch.overtime_speed_multiplier` 加成初速（在最低球速取最大值之后），球本体与拖尾同时变红；飞行中的球只换色、不追溯变速。技能试验场不启用。
-- `match` 开场镜头：仅每场开场倒计时期间，`Camera2D.zoom` 由 `Pitch.intro_zoom_start` 平滑过渡到正常取景（由远到近）；进球后的开球不触发。D-172 局部修订正式流程：开赛时相机从当前真实球场预览取景连续推近到正常取景，不再从 `intro_zoom_start` 单独起跳；直接打开 `pitch.tscn`、AI 观察场与技能试验场的原开场行为不变。
-- `match` 正式比赛暂停（D-172）：仅正常比赛进行阶段响应 Esc；先冻结完整比赛模拟（球与单位物理、AI、比赛与加时计时、技能冷却、状态效果、临时投射物及进球/结算），不调用开球重置、不回血、不重置冷却、不传送单位、不清空统计；相机平滑拉远到赛前概览，左右赛前 UI 滑入为只读模式且不显示固定重生点名字与拖放标记，按钮改为“继续比赛”；暂停可点击队员查看详情但不能改阵；继续时侧栏滑出、相机回到正常取景、比赛 HUD 恢复，转场完成后直接解除暂停且不重播倒计时；暂停时清理按住移动、技能瞄准与未释放蓄力，避免恢复时自动释放。开场转场、开球倒计时、进球演出与已结束比赛不进入暂停；转场期间锁定重复触发。`Pitch.pause_camera_transition_duration` 控制暂停拉远与继续回镜的相机过渡时长；`MatchPrepare.panel_transition_duration` 控制准备/暂停覆盖层的面板滑出滑入与标签过渡时长。
-- `match` 进球演出：球门每次被球击中触发镜头震动；击破球门的那一下球不反弹，球门暂时关闭碰撞、不再阻挡球；随后进入 1.5 秒逐渐变慢的慢动作，期间球与场内所有物体按缩放时间继续运动、镜头推近被击破球门；慢动作不影响计时，结束后在复位阶段同时完成球与角色回位和镜头回位，再进入开球倒计时；终局进球按先到 3 分规则直接结束。
+- `match` 开场镜头：仅每场开场倒计时期间，`Camera2D.zoom` 由 `Pitch.intro_zoom_start` 平滑过渡到正常取景（由远到近）；进球后的开球不触发。D-172 局部修订正式流程：开赛时相机从当前真实球场预览取景连续推近到正常取景，不再从 `intro_zoom_start` 单独起跳；直接打开 `pitch.tscn`、AI 观察场与技能试验场的原开场行为不变。透视视图下由 `Pitch` 以同等节奏驱动透视相机导演的缩放倍率。
+- `match` 正式比赛暂停（D-172）：仅正常比赛进行阶段响应 Esc；先冻结完整比赛模拟（球与单位物理、AI、比赛与加时计时、技能冷却、状态效果、临时投射物及进球/结算），不调用开球重置、不回血、不重置冷却、不传送单位、不清空统计；相机平滑拉远到赛前概览，左右赛前 UI 滑入为只读模式且不显示固定重生点名字与拖放标记，按钮改为“继续比赛”；暂停可点击队员查看详情但不能改阵；继续时侧栏滑出、相机回到正常取景、比赛 HUD 恢复，转场完成后直接解除暂停且不重播倒计时；暂停时清理按住移动、技能瞄准与未释放蓄力，避免恢复时自动释放。开场转场、开球倒计时、进球演出与已结束比赛不进入暂停；转场期间锁定重复触发。`Pitch.pause_camera_transition_duration` 控制暂停拉远与继续回镜的相机过渡时长；`MatchPrepare.panel_transition_duration` 控制准备/暂停覆盖层的面板滑出滑入与标签过渡时长。透视视图下由同一 `Pitch` 导演驱动拉远与回镜，暂停只读与继续行为不变。
+- `match` 进球演出：球门每次被球击中触发镜头震动；击破球门的那一下球不反弹，球门暂时关闭碰撞、不再阻挡球；随后进入 1.5 秒逐渐变慢的慢动作，期间球与场内所有物体按缩放时间继续运动、镜头推近被击破球门；慢动作不影响计时，结束后在复位阶段同时完成球与角色回位和镜头回位，再进入开球倒计时；终局进球按先到 3 分规则直接结束。透视视图下震动、推近与回位由 `Pitch` 转换为透视相机导演的像素震动偏移与注视点/缩放倍率变化。
 - `match` 双方重生点：我方 3 个槽位按 `RunState.lineup`（门将固定为玩家、前锋上/前锋下可留空）在对应重生点生成队员，空前锋位不生成；敌方 3 个（与我方镜像、按本场预设队伍的角色顺序每个重生点生成 1 名单位）；单位在运行时由重生点生成，敌方用红色占位区分；地图配置了手动角色重生点格时，左半场填入我方槽位、右半场填入敌方槽位，不足的槽位回退默认位置。
 - 球 `scenes/match/ball.tscn`：纯白圆形（半径由 `Ball.radius` 控制，默认见 D-035；D-168），移动时带渐细渐淡的白色拖尾（D-093）、球速不超过 `high_speed_threshold` 时固定减速、超过后球速越快额外减速越大（D-168）、撞墙/球门完全反弹、撞弹力墙反射后按 `bounce_wall_speed_bonus` 固定加速、`redirect()`/`respawn()`；加时赛期间球本体与拖尾变红（D-160）；运动中的技能屏障推挤球时，速度低于屏障推动速度的球（含静止与慢球）直接取屏障的推动速度，不叠加原有速度（D-128）。
 - 球重生点 `scenes/match/ball_spawn.tscn`：默认位于球场正中心，图案与球一致；运行时生成球并作为球的重生点；地图有手动球重生点格时改为每次开球随机选一个。
 - 球员模板 `scenes/match/unit.tscn`：20×20 圆形、八方向移动、攻击力与击球初速成正比（基准见 D-029；普通击打初速另有不关联跑速的绝对球速下限，见 D-092）、体型倍率（见 D-035）与按体型换算的攻击范围（已绘制）、攻击范围与球重合时击打踢球（攻击时闪白并按冷却时长渐变恢复，见 D-037）、击打冷却、生命值（基础值见 D-022）与头顶血条（我方队员蓝、敌方红、玩家绿）。
 - `match` 生命恢复、失衡与强控（D-066、D-067、D-164）：受击后一段时间没有再次扣血时缓慢恢复生命值；生命值降到 0 时进入失衡，角色仍可正常比赛；受击击退初速度保持技能原值，击退时长按当前生命值从满血到空血线性增大（失衡时取失衡倍率），包括使生命值归零的那一次攻击；生命值为 0 时被击退撞到墙体或球门会立即停止击退并施加硬直；失衡期间持续一段时间不受攻击则退出失衡并快速恢复生命值；生命值下限为 0。眩晕、硬直与被火箭冲撞顶住等强控状态下角色外观灰显。进球后角色开始回位时恢复满血并清除失衡与恢复计时，不等到开球倒计时结束（D-067）。
-- 玩家 `scenes/match/player.tscn`：继承 `Unit`，WASD/方向键移动、鼠标左键朝鼠标方向击打，头顶血条为绿色；`cancel_pause_input()` 在暂停时清除技能瞄准/预览、取消未释放蓄力并停止移动意图，不释放技能也不开始冷却。
+- 玩家 `scenes/match/player.tscn`：继承 `Unit`，WASD/方向键移动、鼠标左键朝鼠标方向击打，头顶血条为绿色，并在攻击范围外显示跟随鼠标瞄准方向的绿色扁平箭头（准备阶段隐藏，AI 接管时隐藏，暂停时保持最后方向，普通 2D 与透视地面反馈共用）；`cancel_pause_input()` 在暂停时清除技能瞄准/预览、取消未释放蓄力并停止移动意图，不释放技能也不开始冷却。
 - `match` 经验与升级（D-070、D-071、D-179）：比赛中我方球员普通击打命中球、球击中球门时最后攻击球的我方球员、我方进球得分时 Run 队伍全体成员（含未上场队员）分别获得过程经验（技能命中球不加经验，经验量由 `pitch.gd` 中对应经验常量给出，常量已按 D-179 大幅提高）；玩家与队友初始 1 级、0 经验，1→2 级需 100 经验，之后每级所需经验比上一级多 50；经验与等级保存在 `UnitProfile` 并跨比赛保留，经验只累加不自动升级，溢出保留；升级不改变球员数值，属性提升改由基地手动消耗经验与奖金完成；左侧成员列表显示等级，赛前详情在我方球员名字下方显示等级、经验条与当前经验数值，敌方只显示等级；比赛结束后的结算界面显示本场每名队员获得的比赛过程经验与比赛结束经验合计、当前等级与当前经验进度（含保留的溢出经验）。
 - `match` 赛后选手数据与 MVP（D-114）：`Pitch` 为双方每名上场球员记录本场对人伤害（对球员实际扣血，不含炮台、球门与溢出）、击球数（普通击打与技能实际命中球的次数）与破门数（对对方球门造成 1 点伤害计 1 次；球撞门记最后攻击球者，火箭冲撞带人撞门记冲撞者，本方球门不计）；`get_match_player_stats()` 返回我方、对手顺序的数据条目并标记 MVP，`get_match_score()` 返回比分；结算界面展示比分、全部球员三项数据并高亮 MVP，MVP 从胜方按破门数、对人伤害、击球数、出场顺序比较（平局时从全体比较）；不改变比赛数值、输入、经验或技能规则。
 - `match` 技能系统：每个角色两个技能栏位；技能定义独立存于 `scenes/match/skill_table.tres`，角色模板按 id 引用、生成球员时解析；已实现飞弹、重拳、加速、跳跃、屏障、超新星、爆裂飞弹、钩子、连射、飞踢、火箭冲撞、重锤挥击、过载加速、召唤炮台、摆锤击、盾击、史莱姆弹跳、史莱姆弹射、礼花气球、弹簧跳跃、回旋彩圈、滚动出击、豆腐要塞、云手、扫堂腿三十一个技能；重攻击命中敌方角色会造成伤害并击退、命中球会沿攻击方向击飞球（重锤挥击的球沿施放者中心到球的方向击飞，D-178），轻攻击同样对球生效（重攻击与轻攻击的定义、词条见 3.5.2，D-106、D-119、D-120）；滚动出击命中球时按规则直接停球，是重攻击击飞球规则的明确例外（D-150）。队友不会被技能命中，队友与跳跃空中角色不受新技能影响，己方召唤物不阻挡己方技能（爆裂飞弹与史莱姆射弹直接穿过，D-148）；击退期间无法行动但仍可被攻击，跳跃空中不受攻击且可普通击打；加速在效果结束后开始冷却；跳跃与史莱姆弹跳可在射程内指定落点、越过墙体，落点卡墙时仍在射程内调整到最近的可站立位置，实际滞空时间恒定；飞弹撞墙消失；重拳范围显示半透明纯色覆盖；加速生效期间显示体型外占位环，跳跃空中显示起点轨迹与落点圈。超新星站定蓄力、范围随蓄力增长、松开立刻爆炸；爆裂飞弹命中墙/角色/球时在命中点爆炸；钩子是逐渐减速、撞墙停止的椭圆投射物并把目标拉向施放者；连射朝固定方向连发 6 枚小飞弹；飞踢沿冲刺路径的矩形区域对球与敌方角色各攻击一次（D-062、D-129）。玩家按住技能键时显示该技能的半透明预览，冷却或持续生效中预览为灰色、就绪后恢复彩色，松开时释放，所有技能都有预览，超新星预览随蓄力扩大；AI 蓄力超新星时也显示当前与最大爆炸范围。角色默认装备如下（老奶奶两个栏位为空）：Alex 为飞弹+重拳，Ben 为重拳+加速，Chris 为加速+跳跃，David 为屏障+钩子，Emma 为超新星+连射，Frank 为爆裂飞弹+超新星，Grace 为钩子+飞踢，Henry 为连射+屏障，Ivy 为飞踢+飞弹，Jack 为爆裂飞弹+跳跃（D-064）；重锤队：莱因哈特为火箭冲撞+重锤挥击，托比昂为过载加速+召唤炮台，布丽吉塔为摆锤击+盾击（D-079）；灰鼠队：冰法师为冰锥+寒冰环，风法师为风刃+治疗弹，魔剑士为点火+光之刃，六技能各有对应 AI 评估器（D-115）；史莱姆队三个相同角色均装备史莱姆弹跳与史莱姆弹射，弹跳沿用跳跃评估器，弹射使用独立评估器（D-133、D-135）；杜布为滚动出击+豆腐要塞，朱莉叶为飞踢+重拳（“格斗家”特质配置使带“拳脚”词条的技能冷却缩减，D-150、D-176），老奶奶两个栏位为空（D-150）；AI 已接入全部三十一个技能；技能冷却不随开球/进球重置；调试显示开启时可用 Alt+滚轮循环切换玩家第一技能栏。技能强化（D-175）：`Pitch._apply_profile()` 在 `Unit.configure_skill_slots()` 后按 `UnitProfile.skill_enhancement_levels` 调用 `Unit.configure_skill_enhancements()`，每个栏位按强化等级得到冷却倍率，并同样作用于队友、敌方与 AI 观察场；不修改共享技能资源数据。角色特质已统一为只读 `TraitConfig` 配置与 `Unit` 本地 `TraitRuntime` 运行时，守护者、格斗家、皇帝、狂战士、打火机、钻石六种效果已接入对应结算点（D-176、D-177）。
@@ -52,7 +62,7 @@
 - `match` 新角色与两个新技能（D-150）：新增杜布（`dubu`，大体型、中等速度、守门优先，默认滚动出击+豆腐要塞）、朱莉叶（`juliet`，中等体型、高速、高攻击力，默认飞踢+重拳，特质“格斗家”令带“拳脚”词条的技能实际冷却缩减）、老奶奶（`grandma`，中等体型、慢速、低攻击力，低追球主动性，默认两个技能栏为空）。重拳与飞踢新增“拳脚”词条；特质效果由角色模板的 `TraitConfig` 配置（效果类型与参数）驱动，旧 `trait_cooldown_tag`/`trait_cooldown_reduction` 仅作迁移入口，不按角色 id 或技能名分支（D-176）。滚动出击会沿锁定方向缓慢滚动，接触敌方角色、敌方炮台、球或墙后停下并对周围圆形范围结算重攻击、显示攻击范围，同时直接停住范围内的球，随后进入短暂技能后摇；持续到上限只停下，不触发攻击也没有后摇，滚动途中受到重击退会被打断（D-163）。豆腐要塞以施放者为圆心，沿瞄准方向形成张角内的圆弧，发射一排共 `barrier_count` 枚圆形投射物，投射物大小与落地后的屏障一致且全程不变；投射物飞行中不挡球，碰到墙（含球门）或飞到停止半径时原地变成圆形屏障，碰到可命中的敌方角色、敌方炮台或球时先按重攻击结算再原地变成屏障（命中不会被吞掉），停止半径按相邻圆相切推导，屏障不影响角色，到期、重新开球或替换来源栏位时清除；预览为扇形（D-152、D-161、D-163）。两技能均已接入玩家预览、AI 评估与技能试验场。本次未新增预设队伍或赛事签位。
 - `match` 云手与扫堂腿：两项均为通用技能，不绑定路灯队或具体角色，也未加入任何角色的默认技能槽。云手在身前矩形内瞬间结算一次轻攻击，球沿施放方向击飞；扫堂腿经短暂前摇后对自身圆形范围内的敌人与球各结算一次，角色和球沿离开施放点的方向击退或击飞。两技能均无追加段数或额外状态，并已接入玩家预览、独立 AI 评估器与技能试验场。
 - 角色模板库 `scenes/match/character_table.tres`：`CharacterTable` 持有 `CharacterTemplate` 行，记录角色 `id`/`name`/`tag`/`description`、AI 性格四轴与追球主动性、可选的通用特质配置（`TraitConfig` 子资源）及可调数值；`description` 为角色描述数据，既有角色可为空，史莱姆、马戏团与新增三名角色已填入描述。已实现按 `id` 查表与校验，已被选角界面与敌方重生点引用；当前含 Alex、Ben、Chris、David、Emma、Frank、Grace、Henry、Ivy、Jack、莱因哈特、托比昂、布丽吉塔、冰法师、风法师、魔剑士、史莱姆、气球小丑、弹簧飞人、杂耍师、杜布、朱莉叶、老奶奶 23 名角色。
-- 球门 `scenes/match/goal.tscn`：左右各一，宽度 1 格，直接占据外围墙环的开口格并紧贴场地内侧边界；纵向长度、上下偏移与最大生命值由当前地图预设的 `goal_length_cells`、`goal_offset_cells`、`goal_health` 决定；球门矩形中央绘制当前生命值数字，命中与开球重置时刷新；生命值归零触发得分。
+- 球门 `scenes/match/goal.tscn`：左右各一，宽度 1 格，直接占据外围墙环的开口格并紧贴场地内侧边界；纵向长度、上下偏移与最大生命值由当前地图预设的 `goal_length_cells`、`goal_offset_cells`、`goal_health` 决定；球门矩形中央绘制当前生命值数字，命中与开球重置时刷新；透视模式下灰色主体仅作普通 2D 回退，生命数字与描边经共享文本命令按 3D 球门锚点投影到屏幕；生命值归零触发得分。
 - `match` 地图预设：`MapPreset`（`scripts/match/map_preset.gd`）自带 `width_cells`、`height_cells`、`tags`、球门长度 `goal_length_cells`、球门上下偏移 `goal_offset_cells`、球门血量 `goal_health`，三种材质（墙/屏障/弹力墙）各自的方块格、四向斜面格、圆柱格与四向圆角墙格，以及手动球重生点格与角色重生点格；`tags` 用于组成地图池，一张地图可填多个；共享 `scenes/match/map_table.tres` 与 `scenes/match/maps/` 下的独立预设（含标准球场、中央石墙、屏障走廊、紧凑球场、开阔球场与弹力球场）。每张地图的尺寸、球门参数与障碍布局一起定义，不做尺寸与布局的排列组合。
 - `match` 预设队伍：`TeamPreset`（`scripts/match/team_preset.gd`）按敌方重生点槽位顺序记录角色 id；共享 `scenes/match/team_table.tres` 与 `scenes/match/teams/` 下的预设队伍（铁壁队、疾风队、烈焰队、全能队、重锤队、灰鼠队、史莱姆队、马戏团队；重锤队为门将布丽吉塔、前锋莱因哈特与托比昂，灰鼠队为门将冰法师、前锋风法师与魔剑士，史莱姆队三个槽位都是史莱姆，马戏团为门将气球小丑、前锋弹簧飞人与杂耍师）。首版赛事由 `flow` 按 `TournamentState` 当前轮的对手席位选择预设队伍（D-139），开赛时交给球场按预设队伍生成敌方 3 名单位；准备界面显示当前轮次、种子编号、对手队伍名与成员。
 - 作者工具（独立运行，不参与比赛加载）：地图编辑器 `scenes/tools/map_editor.tscn`（`scripts/tools/map_editor.gd`）、AI 观察场 `scenes/tools/ai_observation.tscn`（`scripts/tools/ai_observation.gd`）与技能试验场 `scenes/tools/skill_lab.tscn`（`scripts/tools/skill_lab.gd`）；三者统一放在 `tools` 目录，便于直接打开。
@@ -1137,7 +1147,7 @@
 
 ## 13. 待定
 
-- 2D 俯视/侧视/3D 的最终选择。
+- 透视 3D 表现的后续镜头细化（区域取景、跟随平滑、进球推近与回镜、开场转场、震动与转场时长等）；初始透视相机与逻辑→3D 映射参数已由 D-185 确认并实现，已实现参数与剩余候选见第 14.4 节。
 - 实时/回合制/自动模拟的比赛形式。
 - 单场结束条件与比赛时长。
 - 双方上场人数、替补与换人。
@@ -1145,3 +1155,166 @@
 - 球门尺寸、场地尺寸、球物理参数。
 - 是否加入犯规/越位/角球等规则（首版建议不做）。
 - 视觉风格与音效方向。
+
+## 14. 透视 3D 表现迁移（最小链路、相机导演与共享投影反馈已实现，其余设计态）
+
+> 投影基础与最小透视 3D 可玩链路已实现（自动取景透视相机、同源 3D 地形与球门、球、矮圆胶囊体角色、跳跃升降、阴影、透视鼠标瞄准，D-185）；镜头节奏已由 `Pitch` 统一转换为透视导演状态（D-186）；共享绘制原语与独立反馈覆盖层已接入主要技能预览、预警/区域/重拳反馈、`Unit` 基础地面提示与状态条、球拖尾，弹簧跳跃继续使用专用 3D 提示，见第 0 节。普攻、跳跃与位移批次已补齐技能屏障、史莱姆召唤物和弹簧落地冲击的透视表现；其余迁移（跟随平滑、`skill_lab` 适配、射线求交、炮台/气球等特殊实体、其他特殊投射物、正式美术；`map_preview` 已适配预览取景与真实投影轮廓）仍为设计态、未实现。正式依据为 D-180～D-186；初始透视相机与逻辑→3D 映射参数已由 D-185 确认，后续取景/跟随/转场/震动的节奏细化与正式美术介入时间尚未确认。本节其余内容为分层规则、现状接触点、分批迁移清单、回归检查点与剩余候选参数，未标注已实现的内容不构成后续开工许可，也不把全量迁移写成现状。
+
+### 14.1 分层与硬性规则
+
+- **逻辑层（2D，严格不变）**：`Pitch` 及其 2D 逻辑节点继续以 `Vector2` 世界坐标运行；物理碰撞、AI、技能判定、寻路、计分、开球与输入意图全部留在逻辑平面，不引入 3D 物理体、高度判定或 3D 寻路（D-180）。
+- **表现层（透视 3D，只读）**：3D 表现子树把逻辑状态转换为透视画面，只读取逻辑节点位置、状态与事件，不写回逻辑位置/状态，不参与任何判定（D-181、D-184）。
+- **单向同步**：由表现层每帧从逻辑层采样位置、朝向与表现事件（击打、技能前摇/命中、失衡、跳跃、进球等），在表现节点上做平滑与动画；逻辑层的状态机与结算不知道 3D 存在。
+- **2D 保留边界**：`UILayer` 下的 2D HUD、流程界面（主界面/选角/基地/准备面板/结算）与作者工具面板保留 2D；关键地面提示与调试覆盖层可保留 2D 或贴地实现（D-183）。
+- **坐标桥接**：逻辑平面 `Vector2` 与 3D 地面平面按固定映射换算（逻辑 `+X` 映射到 3D 水平横轴、`+Y` 映射到 3D 水平纵深轴，竖轴作为高度）；所有屏幕→逻辑交互经同一桥接入口完成“屏幕坐标 → 射线与逻辑平面求交”，替代现有 `get_global_mouse_position()` / `world_to_viewport()` 的直接用法。
+- **相机单一所有权**：沿用 3.9 的原则，比赛取景与所有镜头转场、震动仍由 `Pitch` 统一驱动；透视下由 `Camera3D` 承担，最终同一时刻只启用一个当前相机（切换期可短期共存）。
+- **不设正交**：不提供正交/透视切换参数，不把正交相机作为降级或回退方案（D-181）。
+
+### 14.2 现状接触点盘点（只读核对）
+
+- **Camera2D**：仅 `scenes/match/pitch.tscn` 的 `Camera2D`，由 `scripts/match/pitch.gd` 的 `$Camera2D` 控制（D-185 后 `use_perspective_view` 脚本默认关闭时仍如此；场景 `pitch.tscn` 已覆盖开启，此时由 `Pitch/PitchView/PerspectiveCamera` 接管并停用 `$Camera2D`；透视下由 `PitchView` 按球场尺寸、预览目标区域和 `Pitch` 导演状态自动取景，见第 0 节，下列 2D 方法保留作回退与统一镜头逻辑入口，不再各自直接驱动透视相机）：
+  - 基础取景与区域取景：`_camera_tween`、`_base_camera_position` / `_base_camera_zoom`，以及 `configure_match_preview`、`set_preview_view_area`、`set_observation_view_area`、`_camera_framing_for_area` 的等比取景。
+  - 镜头节奏：`_play_intro_zoom`（`intro_zoom_start`）、`_start_goal_reaction` / `_finish_goal_reaction`（`goal_camera_zoom`、`goal_camera_return_duration`、`goal_slow_motion_*`）、`_play_camera_shake`（`goal_hit_shake_strength` / `goal_hit_shake_duration`）、`_finish_match` 与 `pause_camera_transition_duration`。
+  - 坐标与投影：`world_to_viewport()`（已改走 `PitchProjection.plane_to_screen(..., UI)`，2D 路径经 Canvas 变换，D-185）、`get_spawn_marker_world_radius()` / `get_spawn_marker_data()`、`get_live_unit_marker_data()`；结果供 `scripts/flow/map_preview.gd` 的 `_project_marker()`（用 `world_to_viewport(world + (radius, 0))` 求屏幕位置与半径）绘制圆环、落点与名字。透视下半径不等比；`_project_marker()` 本轮已改为同时投影逻辑 `+X`/`+Y` 两方向并取较大的局部投影距离作为近似命中半径（保留最小命中半径），配合准备预览取景区域使用；`get_spawn_marker_world_radius()`、射线求交换算与椭圆精确适配仍未实现（D-185）。
+  - 调试与输入：`_setup_cheat_panel`、`_unhandled_input`（O 键、数字键、技能轮盘等）不依赖相机类型，只需确认鼠标位置语义。
+- **鼠标坐标转换**：
+  - `scripts/match/player.gd`：`_current_aim_direction()`、`_get_kick_direction()` 原用 `get_global_mouse_position()`，已改走 `Player.get_mouse_plane_position()` → `Pitch.get_mouse_plane_position()`（D-185；`get_chained_jump_preview_offset()` 依赖同一瞄准方向，2D 路径结果不变）。
+  - `scripts/match/skill_ice_spike_volley.gd`：已改为 `player.get_mouse_plane_position() - player.global_position`（D-185）。
+  - `scripts/tools/skill_lab.gd`：布置模式用 `_begin_drag(_pitch.get_global_mouse_position())` / `_drag_to(...)` 拖动靶子与球。
+  - `scripts/flow/map_preview.gd`：`_gui_input` 的点击/拖放与 `spawn_pressed` / `member_dropped`，基于 Control 局部坐标与 `_project_marker()`。
+  - `scripts/tools/map_editor.gd`：`get_local_mouse_position()` 是 2D 网格编辑器自身 Control 坐标，与 3D 相机无关，保持 2D。
+- **`_draw()` 与投影反馈覆盖**：按当前迁移状态归类：
+  - 共享入口：`scripts/match/pitch_draw.gd` 记录或直接转发基础图元，`scripts/match/pitch_feedback_overlay.gd` 收集 `pitch_feedback` 组并在透视下统一投影重放；覆盖层自身的 `_draw()` 是最终屏幕绘制，不参与逻辑判定。
+  - 地形：`scripts/match/map_terrain.gd` 仍保留墙/斜面/圆角/圆柱/屏障/弹力墙的 2D 回退绘制；碰撞由 `_build_collision()` 生成 2D 碰撞体，必须原样保留。
+  - 已接入的实体与技能反馈：`ball.gd` 只迁移拖尾；`unit.gd` 拆分地面反馈与状态条绘制，覆盖攻击范围、加速、冰冻/灼伤、跳跃、飞踢、滚动、过载热量和血条；`skill_preview.gd`、`skill_telegraph_visual.gd`、`skill_area_visual.gd`、`skill_punch_visual.gd`、`skill_heal_pulse.gd` 与 `skill_spring_jump_impact.gd` 复用共享入口，`skill_wind_blade.gd` 迁移月牙绘制。`skill_heal_bomb.gd` 与 `skill_ice_ring.gd` 只把拆分出的地面反馈作为投影来源，`skill_turret.gd`、`skill_balloon.gd` 与 `skill_slime_summon.gd` 只录制状态条；`goal.gd` 只录制生命数字。原有 `queue_redraw` 时机与技能状态读取未改。
+  - 独立 3D 实体表现：`skill_barrier.gd` 的屏障由 `PitchView` 生成盒体与顶部轮廓，原 `_draw()` 仅保留普通 2D 回退，不纳入投影重放；`skill_slime_summon.gd` 的本体视觉状态经 `get_visual_state()` 只读提供给 `PitchView`，原 `_draw_body()` 保留普通 2D 外观。普通炮台、礼花气球经 `get_turret_visual_state()` 同步占位本体、装饰与状态条锚点；已盘点的技能投射物与豆腐飞行/屏障经 `get_perspective_visual_state()` 同步，旧 `_draw()` 仅作普通 2D 回退。`skill_spring_jump_preview.gd`、`skill_spring_jump_damage_telegraph.gd` 不纳入重放，因为已有专用 3D 提示。
+  - 流程与工具：`scripts/flow/map_preview.gd` 继续在准备界面自行绘制投影轮廓，`scripts/tools/map_editor.gd` 保持 2D；二者不走比赛反馈覆盖层。
+  - 已具备 Visual 占位子节点：`unit.tscn` / `ball.tscn` 的 `Visual`（`unit_visual.gd` / `ball_visual.gd`，`@tool` 的 `Polygon2D`，按碰撞直径重建圆形）；`skill_barrier.tscn`、`skill_slime_summon.tscn`、`skill_turret.tscn` 仍以原 2D 逻辑节点、碰撞与 `_draw()` 承载逻辑和普通回退，透视本体由 `PitchView` 只读生成。
+- **作者工具**：`scripts/tools/map_editor.gd`（2D 网格编辑器，保持 2D）；`scripts/tools/skill_lab.gd`（复用 `Unit` 与 `MapTerrain`，布置模式拖拽 + R 键复位，保存场景时不得写入 3D 表现节点）；`scripts/tools/ai_observation.gd`（CanvasLayer 侧栏，调用 `_pitch.set_observation_view_area(area)`、`set_observation_team_list_visible(false)`，需适配透视取景）。
+- **流程**：`scripts/flow/game_flow.gd` 的 `_apply_match_content_scale()`（`canvas_items` + 保持宽高比 D-075）、`PITCH_SCENE` 实例化、`configure_match_preview(true)` / `set_preview_view_area` / `play_pause_camera_transition`、结束 `queue_free()`；`map_preview.gd` 的暂停只读 `_live_unit_markers()`。流程适配详见 [docs/flow.md](flow.md) 第 10 节。
+
+### 14.3 分批迁移清单与回归检查点
+
+批次顺序按“先桥接与相机、再地形、再实体、再提示与 UI、最后工具与美术”推进；每批都要求逻辑层零改动或只做不改变行为的坐标桥接替换，并按 AGENTS.md 只读验证规则合并跑一次 headless 检查。
+
+| 批次 | 分类 | 迁移内容 | 回归检查点 |
+| --- | --- | --- | --- |
+| 0 | 镜头 + 输入（桥接） | **部分完成（相机执行层、鼠标桥接与透视相机导演，D-185 / D-186）**：已引入预置 `Pitch/PitchView`、`Pitch/PitchView/PerspectiveCamera`、`PitchProjection` 桥接与 `use_perspective_view` 开关（脚本默认关闭、`pitch.tscn` 覆盖开启）；`world_to_viewport()`、`player.gd` 与 `skill_ice_spike_volley.gd` 的鼠标读取已走桥接。此前补充：`PitchView` 按球场尺寸与预览目标区域自动取景（准备预览限制在 `MapPreview` 中央区域）；透视相机导演已实现（D-186）：`Pitch` 把现有逻辑焦点、取景区域、推近、拉远与震动转换为 `PitchView` 局部导演状态，准备、开赛、暂停与继续共用同一 `Pitch` 与同一 `Camera3D`，未新增导出参数、未改节奏时长与玩法数值；`map_preview.gd` 改为真实投影轮廓与保守点击容差。未完成：跟随平滑，`skill_lab.gd` 适配与射线求交点击换算 | 逻辑层不改也能单独运行；瞄准与踢球方向随鼠标指向正确；准备/暂停/观察场区域取景正确；开场、进球、震动、暂停转场连续且无同时双相机；Esc 暂停/恢复不变 |
+| 1 | 地形 | **部分完成（最小 3D 地形与球门）**：`MapTerrain.get_shape_layout()` 提供同源布局，`PitchView` 生成地面、墙/斜面/圆角/圆柱、屏障、弹力墙与灰色球门盒体；碰撞仍由 2D 逻辑碰撞体生成；旧 2D 绘制作回退保留；`MapPreset` 格数据不变 | 各尺寸地图预设下墙体、斜面、圆柱、屏障、弹力墙的碰撞位置与边界和原来一致；AI 地形寻路与避障不变；屏障生成/消失/贴合逻辑不变；球撞墙反弹与弹力墙行为不变 |
+| 2 | 实体 | **部分完成（最小占位 + 基础状态反馈 + 召唤物/投射物）**：`Ball`（球体、阴影与投影拖尾）、`Unit`（统一胶囊体、阴影、跳跃升降、受击闪白/强控灰化与投影状态条）已接入；攻击范围、热量、冰冻/灼伤和位移反馈走共享覆盖层，不再使用旧 3D 范围/血条/轨迹网格；`Goal` 保留灰色 3D 盒体并投影生命数字；技能屏障（含盾击与普通屏障）、`SlimeSummon`、普通炮台、礼花气球及已盘点的技能投射物、豆腐飞行/屏障已由 `PitchView` 只读同步，旧 2D 绘制保留作普通回退或状态条投影来源；个体美术与 `Visual` 占位节点替换仍属后续批次 | 球物理（碰撞、阻尼、最大速度、进球重置）与逻辑半径一致；所有技能命中判定、前摇、冷却、热量、失衡、硬直、灼伤/冰冻/击退不变；视觉位置/朝向跟随逻辑，高速球与瞬移无抖动；血条与热量锚点跟随身体和跳跃高度；屏障朝向/跟随/消失、史莱姆包裹、炮台/气球攻击与生命衰减、各投射物拖尾方向及球门数字正确；技能试验场与正式比赛表现一致 |
+| 3 | 地面提示 | **部分完成（共享投影原语 + 全部已盘点技能反馈）**：`PitchDraw` 支持圆、弧、矩形、线、虚线、多边形、折线、渐变四边形、文本与文本描边，`SkillPreview`、蓄力/前摇预警、区域持续提示、重拳视觉、`Unit` 攻击范围/跳跃/飞踢/滚动、治疗弹/寒冰环地面反馈、治疗脉冲、风刃月牙与球门数字等已复用；弹簧跳跃预览范围/落点/连线与伤害预警继续使用专用贴地 3D，落地冲击环已接入共享投影；屏障使用独立 3D 盒体与顶部轮廓；`map_preview.gd` 已适配真实投影轮廓（轮廓描边/拖放目标环/选中环/名字与点击区按投影轮廓命中，轮廓外采用保守容差）；正式美术与剩余场景级装饰不在本批 | 提示位置与实际判定范围一致，俯仰视角下不偏移；保留原形状、队伍色、透明度、文字样式和显示时机；场地元素遮挡时关键提示仍可读；`MapPreview` 圆环/落点/名字与点击区按真实投影轮廓对齐；点击/拖动选中与落位一致；实际画面与全技能分支仍需人工验收 |
+| 4 | HUD | `UILayer` 下 `Scoreboard`、`OvertimeTimer`、`Countdown`、`TeamList` 与流程界面继续 2D，锚定视口不随相机变化；数据仍读 `run`/`match` 逻辑状态；`canvas_items` 保持宽高比（D-075）与 3D 视口的协调在实施阶段确认 | 任意窗口尺寸下 HUD 不随相机移动、不遮住关键场地与提示；比分/加时/倒计时与逻辑一致；暂停/结算与 3D 表现切换后无残留；`ai_observation` 隐藏队伍列表行为不变 |
+| 5 | 镜头细化 | 初始透视相机与映射参数已由 D-185 确认并实现（见 14.4），自动取景已实现（见第 0 节）；`Pitch` 镜头节奏已按现有逻辑导出参数确定性转换为透视导演状态（D-186：开场、进球、慢动作、赛前、暂停/继续转场与震动沿用原触发时机、时长与缓动，无新增导出参数，见第 0 节）；后续在 14.4 剩余候选参数经用户确认并写入正式决策后，配置跟随平滑与额外镜头候选 | 以用户确认后的参数为验收依据；正常比赛取景从一端到另一端均清晰可读；进球特写不穿墙、不丢失球与球门；转场无跳变；窗口缩放与宽高比下取景稳定 |
+| 6 | 作者工具 | `map_editor.gd` 保持 2D 网格编辑器；`skill_lab.gd` 布置模式拖拽改走桥接，保存球/单位场景时排除 3D 表现节点；`ai_observation.gd` 经 `set_observation_view_area` 驱动透视取景；调试覆盖层可保留 2D | 地图编辑器网格与生成的逻辑碰撞/地图预设一致；技能试验场拖拽靶子/球、R 复位、保存后重新加载无 3D 节点污染；AI 观察场区域取景覆盖完整、表现与逻辑一致；`map_preview` 暂停只读不产生逻辑副作用 |
+| 7 | 美术替换（长期） | 地图逐步替换为正式 3D 资产；角色按 Blender 低模 + 像素贴图 + 骨骼动画路线逐个替换占位模型，动画只读逻辑状态事件 | 替换前后逻辑判定、碰撞、技能与性能预算不受影响；骨骼动画与逻辑朝向/瞄准/受击表现一致；无贴图/骨骼资源导致启动或加载错误；美术介入时间由用户确认 |
+
+#### 14.3.1 普攻、跳跃与位移批次记录
+
+> 本批没有删除任何原 2D 绘制，也没有把这些旧绘制单独保留为调试层。“普通 2D 回退”指关闭透视视图时仍由 Godot 正常绘制；“投影来源”指透视模式下由 `PitchFeedbackOverlay` 录制同一绘制方法并投影，并非再显示一份 2D 本体。以下人工回归局面均未做窗口或实战画面验收。
+
+| 技能/运行时 | 原 2D 绘制处置 | 需要人工回归的局面 |
+| --- | --- | --- |
+| 普通攻击 | `Unit` 原攻击范围与状态绘制保留；地面攻击反馈作为投影来源，攻击闪白颜色由 `PitchView` 只读同步到 3D 胶囊体，无独立挥击实体 | 玩家与 AI 普攻击球、攻击敌方角色/炮台/召唤物、攻击冷却与闪白、队伍色和攻击方向 |
+| 重拳 | `HeavyPunchVisual` 原矩形绘制保留并作为投影来源；前摇、命中与消失生命周期未改 | 按住预览、前摇与实际覆盖范围、单次命中、击球/伤害/击退及视觉消失时机 |
+| 基础跳跃 | `Unit` 原轨迹、落点与空中状态绘制保留并作为投影来源；3D 模型抬升只读跳跃状态，无新增判定高度 | 起跳轨迹与落点、射程内卡墙调整、空中免伤与空中击打、落地及连续使用 |
+| 飞踢 | `Unit` 原路径轨迹与矩形区域保留并作为投影来源；无独立投射物实体 | 冲刺方向、路径范围、球与敌方角色命中、伤害/击退及冲刺结束 |
+| 火箭冲撞 | 蓄力前摇沿用 `SkillPreview` 共享投影，冲锋本体仍为 `Unit`，无独立 2D 绘制需要迁移 | 前摇与锁向、加速和撞墙停止、顶住目标随行、主动停止、惯性、撞门与进球 |
+| 滚动出击 | `Unit` 原滚动范围圈保留并作为投影来源；撞击生成的 `SkillAreaVisual` 沿用共享投影 | 滚动范围与方向、命中球的停球例外、敌方命中、撞击余效和结束状态 |
+| 盾击与普通屏障 | `SkillBarrier._draw()` 原样保留为普通 2D 回退，不注册投影；透视下由 `PitchView` 的 3D 盒体与顶部轮廓替代 | 盾击屏障朝向、紧贴跟随、突进推球、持续时间与消失；普通屏障放置、阻挡球和被清除 |
+| 弹簧跳跃 | 玩家预览与 AI 落点预警继续使用专用 3D 提示；`SkillSpringJumpImpact` 原扩散环绘制保留并作为共享投影来源 | 起跳预览、落点调整、AI 伤害预警、落地冲击环的扩散/淡出、命中顺序与连续多次释放 |
+| 史莱姆弹跳/弹射共用召唤物 | `_draw_body()` 保留普通 2D 本体；`_draw_status_bars()` 同时用于普通 2D 和透视屏幕血条录制；透视本体由 `PitchView` 生成 | 弹跳原点与弹射落点生成、挤压和踢球闪白、包裹球时的视觉放大、传球/射门/解围、生命衰减、受击/死亡与血条锚点；弹射飞行投射物已在 14.3.2 补齐 |
+
+只读验证：资源导入、`pitch.tscn` 与 `game_flow` 主场景加载未出现 `ERROR` / `SCRIPT ERROR`；`pitch_view.gd`、`pitch_feedback_overlay.gd`、`skill_spring_jump_impact.gd` 的独立脚本检查通过。`skill_slime_summon.gd` 独立检查退出码为 1，直接加载其场景也会报 `Could not resolve class "SkillTurret"`；错误链经过 `SkillTurret → Unit → SkillPreview → BalloonSkill → SkillBalloon`，其中 `SkillPreview` 对 `BalloonSkill` 的引用在 HEAD 已存在，`skill_balloon.gd` 未被本批修改。正常主场景与 `pitch` 加载路径未报该错误，但这次独立检查不记为通过，也不在本批中扩大处理该依赖环。
+
+本批未发现必须改变玩法才能迁移的技能，因此没有为视觉迁移修改 `Area2D`、`CharacterBody2D`、`Vector2` 运动、碰撞层/掩码、命中时机、伤害、AI 或生命周期。加速与过载不属于 `TAG_MOVEMENT`，钩索拉拽目标不属于施放者自身位移，均未借本批扩大迁移。
+
+#### 14.3.2 剩余技能、投射物与独立绘制批次记录
+
+> 本批同样没有删除原 2D `_draw()`，也没有把旧绘制单独保留为调试层。未注册的本体绘制只在关闭透视视图时作为普通 2D 回退显示；拆分出的地面反馈、状态条或球门数字方法只在透视覆盖层中作为投影来源。`PitchView` 的 3D 节点全部只读逻辑状态，视觉尺寸、高度、颜色和锚点不进入运动、命中、阻挡、AI 或伤害。以下项目均未做窗口或实战画面验收。
+
+| 技能/运行时 | 原 2D 绘制处置 | 需要人工回归的局面 |
+| --- | --- | --- |
+| 召唤炮台 | 本体保留普通 2D 回退，三条状态条改走共享矩形并作为投影来源；`PitchView` 生成圆柱占位本体、炮口装饰与血条锚点 | 部署和启动、炮口朝向、目标选择与射击、生命随时间衰减、受击和移除，以及三条血条的位置、比例与遮挡 |
+| 礼花气球 | 继承炮台注册与状态条拆分；本体保留普通回退，`PitchView` 用球体和装饰表现脉冲，血条使用独立锚点 | 摆动/脉冲、瞄准与攻击、生命衰减、受击和移除；确认继承分派没有重复投影本体或漏掉血条 |
+| 史莱姆弹射飞行体 | 原 `_draw()` 仅作普通回退；`PitchView` 读取弹射状态生成球体、高光与拖尾，召唤物仍沿用上一批血条方案 | 命中敌方/球/墙/屏障、穿过友方与己方召唤物、最大射程结束并生成召唤物；拖尾方向和飞行朝向 |
+| 治疗弹 | 目标虚线与脚下圆环拆为 `_draw_ground_feedback()` 并投影；飞行本体保留普通回退，由 `PitchView` 生成球体、描边、十字与拖尾 | 按住预览、追踪指定队友、屏障拦截、命中治疗及环形冲击；飞行中目标标记、本体十字朝向和消失时机 |
+| 治疗脉冲 | 扩散填充圆、弧与中心十字全部改走 `PitchDraw`，原绘制方法直接作为投影来源 | 治疗命中后的扩散、双弧和中心十字，多个脉冲叠加、淡出与清理；透明度和绘制顺序 |
+| 寒冰环 | 落点虚线、生命周期填充、内外环、脉冲和剩余点拆为地面反馈并投影；飞行本体保留普通回退并由 `PitchView` 显示，落地后隐藏 | 飞行无视地形、落地本体隐藏、三次脉冲、首次冰冻/击球与后两次纯视觉脉冲；范围内外冰冻计时和到期清理 |
+| 风刃 | 月牙多边形与折线改走共享绘制，原 `_draw()` 作为投影来源；节点旋转仍负责方向，不另改攻击角 | 宽月牙朝向、蓄力/释放时机、穿透多个敌人与球、撞墙/球门/屏障消失 |
+| 回旋彩圈 | 原四段配色与旋转绘制保留普通回退；`PitchView` 用圆盘、内环和彩色弧段做只读近似并同步旋转 | 四段颜色、旋转、往返轨迹、连续命中与回收/消失；3D 弧段与逻辑位置是否一致 |
+| 冰锥 | 原 `_draw()` 仅作普通回退；`PitchView` 按逻辑半径、方向和颜色生成冰锥本体，蓄力数量与连发逻辑未改 | 蓄力占位与进度、连发数量和发射方向、命中阻挡物/敌人/球、冰冻和击球；飞行体长宽与朝向 |
+| 点火 | 原 `_draw()` 仅作普通回退；`PitchView` 保留球体、核心及原淡出透明度，不改变穿透与减速时限 | 命中球后继续飞行、敌人灼伤、穿透、持续减速和最终淡出；球体与核心颜色 |
+| 钩索 | 原椭圆绘制保留普通回退；`PitchView` 按逻辑长度、宽度和方向生成占位本体，视觉尺寸不参与碰撞 | 发射与最大射程、逐渐减速、撞墙停止、拉拽目标及结束；本体朝向和尺寸，确认拉拽手感未变 |
+| 豆腐要塞 | 飞行体与落地屏障共用 `get_perspective_visual_state()`；旧圆形绘制保留普通回退，`PitchView` 按飞行/落地状态生成球体或屏障并显示拖尾 | 一排投射物的散射方向、停止半径、撞墙/角色/球后变屏障、命中结算、阻挡球、到期/重新开球清除及拖尾方向 |
+| 飞弹、爆裂飞弹、连射与炮台射弹 | 原 `_draw()` 均仅作普通回退；`PitchView` 统一生成球体与拖尾，保留各自颜色、方向和原生命周期 | 普通飞弹撞墙、爆裂飞弹命中爆炸、连射多发与炮台慢速射弹；命中、伤害/击退、爆炸范围和移除时机 |
+| 球门生命数字 | 灰色主体保留普通回退，生命数字与描边拆为 `_draw_health_number()` 并作为屏幕空间文本投影；锚点由 3D 球门盒体高度换算 | 左右球门、不同生命值与数字位数、字号自适应、受击/开球刷新，以及相机推拉、震动和窗口缩放时的位置与可读性 |
+| 其他独立 `_draw()` | `MapTerrain` 保留 2D 回退且不整份投影；`MapPreview` 自行绘制真实投影轮廓；地图编辑器保持 2D；弹簧跳跃预览和伤害预警沿用专用 3D；覆盖层自身负责最终屏幕绘制。已接入共享反馈的 `Unit`、`Ball`、技能预览/预警、区域、重拳和落地冲击不重复迁移 | 各地图墙体与碰撞一致；准备界面点击/拖放不受影响；作者工具仍是 2D；弹簧提示不重复；覆盖层无自注册、递归或残留绘制 |
+
+本批未发现必须改变玩法才能迁移的技能，因此没有修改技能的 `Area2D`、`CharacterBody2D`、`Vector2` 运动、碰撞层/掩码、命中时机、伤害、治疗、AI 或生命周期，也没有调整原有颜色、提示时机、攻击方向、导出数值或场景覆盖值。
+
+最终合并只读验证通过：`git diff --check` 退出码为 0；`--headless --import`、`game_flow.tscn` 的 `--quit-after` 主场景加载，以及 `pitch_draw.gd`、`pitch_feedback_overlay.gd`、`pitch_view.gd`、`goal.gd` 的 `--check-only` 均退出码为 0 且无 `ERROR` / `SCRIPT ERROR`。验证过程中发现并仅修正了 `PitchView` 两个网格局部变量的静态类型过窄问题；未做窗口、实战画面或输入操作验证。
+
+### 14.4 透视镜头表现参数（初始参数已确认并实现，其余候选待确认）
+
+> 本节只列参数名、作用与所在节点，不写具体取值。初始透视相机、逻辑→3D 映射与启用开关的参数名、归属与取值已由 D-185 确认并实现：均为 `Pitch` 的 `@export_group("透视视图")`，运行时赋给 `Pitch/PitchView` 与 `Pitch/PitchView/PerspectiveCamera`；取值由导出持有，本文不记录，也不改任何既有导出值。`PitchView` 上的最小表现参数（地面底色、墙体/角色/跳跃视觉高度、阴影不透明度）与自动取景留白 `view_fit_margin_ratio` 为已实现的导出项，见下表。本轮按用户直接要求调整了 `pitch_angle` 与 `unit_visual_height` 的默认取值，并把 `view_distance` 语义扩展为自动取景的最近距离下限（不修改 D-185 已确认的初始参数记录，取值仍由导出持有）。其余标为候选的参数尚未确认、未实现，最终参数名、节点归属与取值由用户确认后再实施；不设正交投影切换参数（D-181）。D-186 透视相机导演同样未新增导出参数：现有逻辑焦点、取景区域、推近拉远与震动由 `Pitch` 转换为 `PitchView` 局部导演状态，下表其余候选均未启用、仍待确认。
+
+**已实现：启用开关、透视相机与逻辑→3D 映射（`Pitch` 导出 → `PitchView` / `PerspectiveCamera`）**
+
+| 参数名 | 所在节点 | 作用 |
+| --- | --- | --- |
+| `use_perspective_view` | `Pitch` | 局部开关，脚本默认关闭、`pitch.tscn` 场景覆盖开启；关闭时走现有 `Camera2D` 路径并隐藏 `PitchView`（临时回退），开启时自动取景透视相机接管并停用 `$Camera2D`、`PitchView` 同步显示 |
+| `field_of_view` | `Pitch` → `PerspectiveCamera` | 透视垂直视野角，决定透视压缩与纵深感 |
+| `pitch_angle` | `Pitch` → `PerspectiveCamera` | 相机俯仰角，决定俯视程度与 3D 体积可见度；本轮按用户要求调得更偏俯视 |
+| `yaw_angle` | `Pitch` → `PerspectiveCamera` | 相机绕竖轴偏航角 |
+| `view_distance` | `Pitch` → `PerspectiveCamera` | 自动取景的最近距离下限（3D 世界单位）；完整装入球场需要更远时按自动取景结果放大，无有效地形或不可行时回退到逻辑原点与该距离 |
+| `near_clip_distance` / `far_clip_distance` | `Pitch` → `PerspectiveCamera` | 相机近裁剪面与远裁剪面距离 |
+| `logic_to_world_scale` | `Pitch` → `PitchView` | 逻辑平面单位到 3D 世界单位的换算比例（逻辑 `+X`→3D `X`，`+Y`→3D `Z`） |
+| `logic_plane_offset` | `Pitch` → `PitchView` | 逻辑原点在 3D 地面（水平面）上的位置偏移 |
+| `vertical_offset_scale` | `Pitch` → `PitchView` | 独立视觉高度到 3D 垂直轴的换算比例 |
+
+**已实现：最小透视表现参数（`Pitch/PitchView` 导出，取值由场景/脚本导出持有，本文不记录）**
+
+| 参数名 | 所在节点 | 作用 |
+| --- | --- | --- |
+| `field_ground_color` | `Pitch/PitchView` | 3D 地面盒体底色 |
+| `wall_visual_height` | `Pitch/PitchView` | 墙体、屏障、弹力墙与球门盒体的视觉高度（逻辑单位，经视觉高度比例换算到 3D 垂直轴） |
+| `unit_visual_height` | `Pitch/PitchView` | 角色胶囊体的视觉高度（逻辑单位）；与逻辑碰撞半径共同决定胶囊体形状，本轮按用户要求调矮为更矮圆比例，只影响表现 |
+| `jump_visual_height` | `Pitch/PitchView` | 跳跃时模型相对地面的最大视觉抬升（逻辑单位，只影响模型，不影响逻辑地面位置与落点） |
+| `shadow_opacity` | `Pitch/PitchView` | 角色与球的地面阴影不透明度比例 |
+| `view_fit_margin_ratio` | `Pitch/PitchView` | 自动取景在目标区域四周的内缩比例，使取景略大于刚好完整装下球场 |
+
+**仍为候选：镜头取景与跟随（未实现，取值与节点归属待确认）**
+
+> 自动取景已承担最小距离（`view_distance`）与四周留白（`view_fit_margin_ratio`）；下列候选仍属未实现的镜头细化。
+
+| 参数名（候选） | 作用 |
+| --- | --- |
+| `focus_offset` | 注视点在逻辑平面/地面上的偏移，用于避让 HUD 或强调场上区域 |
+| `follow_smoothing` | 跟随逻辑焦点时注视点的平滑速度，避免逐帧抖动 |
+| `base_view_distance` | 正常比赛取景距离，对应原基础取景缩放 |
+| `zoom_distance_scale` | 原逻辑 zoom 倍率换算为透视距离变化的系数，承接进球推近与开场推近 |
+| `overview_view_distance` | 准备/暂停概览与观察场的取景距离 |
+| `area_framing_margin` | 按区域等比取景（`_camera_framing_for_area`、`set_preview_view_area`、`set_observation_view_area`）时的留白边距 |
+
+**镜头节奏与时序（候选，未实现；挂在 `Pitch` 或透视相机上，沿用 3.9 的 `Pitch` 所有权）**
+
+| 参数名（候选） | 作用 |
+| --- | --- |
+| `intro_view_distance_start` | 开场推近的起始距离（直接打开球场/训练场时；正式流程按 D-172 从预览取景连续推近） |
+| `intro_zoom_duration` | 开场推近时长 |
+| `goal_view_distance_scale` | 进球反应的推近距离倍率（对应原 `goal_camera_zoom` 的透视语义） |
+| `goal_focus_offset` | 进球时注视点偏移，把球门与球放在画面合适位置 |
+| `goal_camera_return_duration` | 进球后回镜时长（与现有同名逻辑参数对齐或复用，确认后定） |
+| `goal_shake_translation` | 进球震动在相机位置上的平移幅度 |
+| `goal_shake_rotation` | 进球震动在相机旋转上的幅度 |
+| `goal_shake_duration` | 进球震动持续时间（与现有 `goal_hit_shake_duration` 对齐或复用，确认后定） |
+| `view_transition_duration` | 准备→比赛、暂停/恢复、回镜等镜头转场的统一时长（原 `pause_camera_transition_duration` 的透视对应或复用，确认后定） |
+| `view_transition_easing` | 镜头转场缓动曲线 |
+
+**其他映射候选（未实现）**
+
+> `PitchView`（`Node3D`）已作为 `Pitch` 的场景预置子节点（`Pitch/PitchView`，含 `PerspectiveCamera` 子节点）接入，已实现的映射与最小表现参数见上方表格。
+
+| 参数名（候选） | 作用 |
+| --- | --- |
+| `screen_to_plane_margin` | 屏幕射线与逻辑平面求交时的边界容差，用于拖放与点击的边缘判定；当前 `screen_to_plane` 对平行或反向射线直接返回 `null`，未设边距 |

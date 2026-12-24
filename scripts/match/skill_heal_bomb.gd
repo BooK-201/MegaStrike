@@ -28,6 +28,7 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	PitchDraw.register(self)
 	collision_layer = 0
 	collision_mask = 15
 	monitoring = true
@@ -116,12 +117,36 @@ func dismiss() -> void:
 
 
 func _draw() -> void:
-	if target_unit != null and is_instance_valid(target_unit):
-		var target_local := target_unit.global_position - global_position
-		draw_dashed_line(Vector2.ZERO, target_local, Color(TRACK_COLOR, 0.4), 1.5, 7.0, true)
-		draw_arc(target_local, target_unit.get_body_radius() + 7.0, 0.0, TAU, 28, TRACK_COLOR, 2.0, true)
+	_draw_ground_feedback()
+	_draw_body()
+
+
+func _draw_ground_feedback() -> void:
+	if target_unit == null or not is_instance_valid(target_unit):
+		return
+	var target_local := target_unit.global_position - global_position
+	PitchDraw.dashed_line(self, Vector2.ZERO, target_local, Color(TRACK_COLOR, 0.4), 1.5, 7.0, true)
+	PitchDraw.arc(
+		self, target_local, target_unit.get_body_radius() + 7.0,
+		0.0, TAU, 28, TRACK_COLOR, 2.0, true)
+
+
+func _draw_body() -> void:
 	var radius_resolved := maxf(radius, 1.0)
-	draw_circle(Vector2.ZERO, radius_resolved, BODY_COLOR)
-	draw_arc(Vector2.ZERO, radius_resolved + 2.0, 0.0, TAU, 20, Color(0.9, 1.0, 0.94, 0.9), 1.5, true)
-	draw_line(Vector2(-3.5, 0.0), Vector2(3.5, 0.0), Color.WHITE, 1.6, true)
-	draw_line(Vector2(0.0, -3.5), Vector2(0.0, 3.5), Color.WHITE, 1.6, true)
+	PitchDraw.circle(self, Vector2.ZERO, radius_resolved, BODY_COLOR)
+	PitchDraw.arc(
+		self, Vector2.ZERO, radius_resolved + 2.0,
+		0.0, TAU, 20, Color(0.9, 1.0, 0.94, 0.9), 1.5, true)
+	PitchDraw.line(self, Vector2(-3.5, 0.0), Vector2(3.5, 0.0), Color.WHITE, 1.6, true)
+	PitchDraw.line(self, Vector2(0.0, -3.5), Vector2(0.0, 3.5), Color.WHITE, 1.6, true)
+
+
+func get_perspective_visual_state() -> Dictionary:
+	return {
+		"kind": "heal_bomb",
+		"radius": maxf(radius, 1.0),
+		"body_color": BODY_COLOR,
+		"outline_color": Color.WHITE,
+		"highlight_color": Color.WHITE,
+		"direction": direction,
+	}

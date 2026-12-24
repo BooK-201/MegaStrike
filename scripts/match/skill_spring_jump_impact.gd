@@ -17,6 +17,7 @@ var _finished := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	PitchDraw.register(self)
 	z_index = 2
 	queue_redraw()
 
@@ -44,8 +45,11 @@ func _draw() -> void:
 	var ratio := clampf(_age / maxf(DURATION, 0.001), 0.0, 1.0)
 	var fade := 1.0 - ratio
 	var color := Color(1.0, 0.88, 0.48) if owner_unit == null else owner_unit.get_body_color().lightened(0.3)
-	draw_circle(Vector2.ZERO, radius, Color(color, 0.26 * fade))
-	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 40, Color(color, 0.95 * fade), 2.4, true)
-	draw_arc(Vector2.ZERO, radius * (0.35 + ratio * 0.75), 0.0, TAU, 32,
+	PitchDraw.circle(self, Vector2.ZERO, radius, Color(color, 0.26 * fade))
+	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 40,
+		Color(color, 0.95 * fade), 2.4, true)
+	PitchDraw.arc(self, Vector2.ZERO, radius * (0.35 + ratio * 0.75), 0.0, TAU, 32,
 		Color(color.lightened(0.25), 0.9 * fade), 3.8 * fade + 0.8, true)
-	draw_circle(Vector2.ZERO, radius * 0.18 * fade, Color(1.0, 0.97, 0.82, 0.75 * fade))
+	PitchDraw.circle(
+		self, Vector2.ZERO, radius * 0.18 * fade,
+		Color(1.0, 0.97, 0.82, 0.75 * fade))

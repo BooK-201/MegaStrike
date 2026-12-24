@@ -152,3 +152,14 @@ func _draw() -> void:
 	var outline := PackedVector2Array(points)
 	outline.append(points[0])
 	draw_polyline(outline, OUTLINE_COLOR, 1.5, true)
+
+
+func get_perspective_visual_state() -> Dictionary:
+	return {
+		"kind": "hook",
+		"length": maxf(projectile_length, 1.0),
+		"width": maxf(projectile_width, 1.0),
+		"body_color": BODY_COLOR,
+		"outline_color": OUTLINE_COLOR,
+		"direction": direction,
+	}

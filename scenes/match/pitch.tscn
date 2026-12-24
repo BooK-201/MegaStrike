@@ -1,11 +1,12 @@
 [gd_scene format=4 uid="uid://dabv4nr7rj1iq"]
 
 [ext_resource type="Texture2D" uid="uid://sixv1s4lu04w" path="res://assets/match/wall_black.png" id="1_wall"]
-[ext_resource type="PackedScene" path="res://scenes/match/ball_spawn.tscn" id="2_spawn"]
+[ext_resource type="PackedScene" uid="uid://7mv3ogq5jl7e" path="res://scenes/match/ball_spawn.tscn" id="2_spawn"]
 [ext_resource type="PackedScene" path="res://scenes/match/goal.tscn" id="5_goal"]
 [ext_resource type="Script" uid="uid://bnrjcewm7y8rv" path="res://scripts/match/pitch.gd" id="6_pitch"]
-[ext_resource type="Resource" path="res://scenes/match/character_table.tres" id="7_enemy_table"]
+[ext_resource type="Resource" uid="uid://vmw3i3truvn7" path="res://scenes/match/character_table.tres" id="7_enemy_table"]
 [ext_resource type="Script" uid="uid://dpbtud2rknn17" path="res://scripts/match/team_hud.gd" id="8_team_hud"]
+[ext_resource type="Script" uid="uid://0ie4847r7l4h" path="res://scripts/match/pitch_view.gd" id="9_pitch_view"]
 
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_wall"]
 texture = ExtResource("1_wall")
@@ -21,6 +22,7 @@ sources/0 = SubResource("TileSetAtlasSource_wall")
 [node name="Pitch" type="Node2D" unique_id=1505700819]
 script = ExtResource("6_pitch")
 enemy_table = ExtResource("7_enemy_table")
+use_perspective_view = true
 
 [node name="Camera2D" type="Camera2D" parent="." unique_id=424501693]
 
@@ -55,6 +57,11 @@ position = Vector2(64, -96)
 [node name="EnemyForwardBottomSpawn" type="Marker2D" parent="." unique_id=197731866]
 position = Vector2(64, 96)
 
+[node name="PitchView" type="Node3D" parent="."]
+script = ExtResource("9_pitch_view")
+
+[node name="PerspectiveCamera" type="Camera3D" parent="PitchView"]
+
 [node name="UILayer" type="CanvasLayer" parent="." unique_id=1485251059]
 
 [node name="Scoreboard" type="Label" parent="UILayer" unique_id=709522394]
@@ -72,25 +79,22 @@ text = "0:0"
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="OvertimeTimer" type="Label" parent="UILayer"]
+[node name="OvertimeTimer" type="Label" parent="UILayer" unique_id=2041678083]
 anchors_preset = 5
 anchor_left = 0.5
 anchor_right = 0.5
 offset_left = -160.0
-offset_top = 0.0
 offset_right = 160.0
 offset_bottom = 24.0
 grow_horizontal = 2
-mouse_filter = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 5
 theme_override_font_sizes/font_size = 20
-text = ""
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="Countdown" type="Label" parent="UILayer"]
+[node name="Countdown" type="Label" parent="UILayer" unique_id=376497805]
 visible = false
 anchors_preset = 8
 anchor_left = 0.5
@@ -103,16 +107,14 @@ offset_right = 200.0
 offset_bottom = 100.0
 grow_horizontal = 2
 grow_vertical = 2
-mouse_filter = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 16
 theme_override_font_sizes/font_size = 128
-text = ""
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="TeamList" type="VBoxContainer" parent="UILayer"]
+[node name="TeamList" type="VBoxContainer" parent="UILayer" unique_id=938409093]
 offset_left = 16.0
 offset_top = 16.0
 offset_right = 216.0

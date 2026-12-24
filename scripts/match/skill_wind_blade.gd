@@ -34,6 +34,7 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	PitchDraw.register(self)
 	collision_layer = 0
 	collision_mask = 15
 	monitoring = true
@@ -128,7 +129,7 @@ static func draw_crescent(
 		points.append(center + Vector2(
 			CRESCENT_INNER_OFFSET + cos(a) * CRESCENT_INNER_RADIUS,
 			sin(a) * CRESCENT_INNER_RADIUS).rotated(angle))
-	canvas.draw_colored_polygon(points, fill)
+	PitchDraw.colored_polygon(canvas, points, fill)
 	var outline_points := PackedVector2Array(points)
 	outline_points.append(points[0])
-	canvas.draw_polyline(outline_points, outline, line_width, true)
+	PitchDraw.polyline(canvas, outline_points, outline, line_width, true)

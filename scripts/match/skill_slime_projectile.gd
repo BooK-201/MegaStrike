@@ -136,3 +136,17 @@ func _draw() -> void:
 		Vector2(-direction.y, direction.x) * projectile_radius * 0.32,
 		projectile_radius * 0.28,
 		Color(1.0, 1.0, 1.0, 0.55))
+
+
+## 透视表现只读状态；落点生成与命中仍由原 2D 实体负责。
+func get_perspective_visual_state() -> Dictionary:
+	return {
+		"kind": "slime",
+		"radius": maxf(projectile_radius, 1.0),
+		"body_color": body_color,
+		"trail_color": Color(body_color.r, body_color.g, body_color.b, 0.45),
+		"trail_length": 14.0,
+		"trail_width": 4.0,
+		"direction": direction,
+		"highlight_color": Color(1.0, 1.0, 1.0, 0.55),
+	}

@@ -18,6 +18,7 @@ var _dismissed := false
 func _ready() -> void:
 	z_index = -1
 	add_to_group(EFFECT_GROUP_NAME)
+	PitchDraw.register(self)
 	queue_redraw()
 
 
@@ -44,9 +45,9 @@ func _draw() -> void:
 	var ratio := clampf(_elapsed / maxf(duration, 0.001), 0.0, 1.0)
 	var current_radius := maxf(radius, 0.0) * (0.35 + 0.65 * ratio)
 	var alpha := 1.0 - ratio
-	draw_circle(Vector2.ZERO, current_radius, Color(PULSE_COLOR, 0.10 * alpha))
-	draw_arc(Vector2.ZERO, current_radius, 0.0, TAU, 40, Color(PULSE_COLOR, 0.9 * alpha), 2.6, true)
+	PitchDraw.circle(self, Vector2.ZERO, current_radius, Color(PULSE_COLOR, 0.10 * alpha))
+	PitchDraw.arc(self, Vector2.ZERO, current_radius, 0.0, TAU, 40, Color(PULSE_COLOR, 0.9 * alpha), 2.6, true)
 	var inner := maxf(current_radius - 7.0, 0.0)
-	draw_arc(Vector2.ZERO, inner, 0.0, TAU, 36, Color(PULSE_COLOR, 0.45 * alpha), 1.2, true)
-	draw_line(Vector2(-5.0, 0.0), Vector2(5.0, 0.0), Color(PULSE_COLOR, alpha), 2.0, true)
-	draw_line(Vector2(0.0, -5.0), Vector2(0.0, 5.0), Color(PULSE_COLOR, alpha), 2.0, true)
+	PitchDraw.arc(self, Vector2.ZERO, inner, 0.0, TAU, 36, Color(PULSE_COLOR, 0.45 * alpha), 1.2, true)
+	PitchDraw.line(self, Vector2(-5.0, 0.0), Vector2(5.0, 0.0), Color(PULSE_COLOR, alpha), 2.0, true)
+	PitchDraw.line(self, Vector2(0.0, -5.0), Vector2(0.0, 5.0), Color(PULSE_COLOR, alpha), 2.0, true)

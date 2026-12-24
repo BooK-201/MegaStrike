@@ -1078,6 +1078,25 @@
 - 路由变更：`project_index.md` 第 5 节增加“主题 → 小节”路由表；主题路由引用的小节新增、改名或删除时同步改表。
 - 文档同步：`project_rules.md` 第 0/3/8/11 节、`AGENTS.md` 第 2/9 节、`project_index.md` 第 0/5/7 节、本文件。
 
+## 2026-12-24：确认逻辑 2D 平面与透视 3D 表现方向，补全迁移设计态方案
+
+- 起因：用户确认新的视觉方向——比赛逻辑、物理碰撞、AI、技能判定与交互继续严格使用原 2D 平面；画面迁移为透视 3D 表现、不采用正交；地图使用 3D，角色以 Blender 低模、像素贴图与骨骼动画为长期主路线；2D UI、关键地面提示与调试覆盖层可保留；3D 表现只读逻辑状态，不得反向驱动物理或玩法。本轮只做设计决策与迁移清单，不写代码、不改场景资源、不提交 Git。
+- 正式决策：`docs/design_decisions.md` 追加 D-180～D-184（`CONFIRMED`）；“视角与维度”未决项改写为已确认部分由 D-180～D-184 消解、仅透视镜头具体表现参数待定；“正式美术介入时间”未决项保留待定，长期路线归 D-182。
+- 草案同步：`docs/game_framework.md` 第 7.1 节去掉“基线提案”标记并指向正式决策，第 14/16 节维度与视觉方向条目同步，末句基线说明限定范围。
+- 设计态方案：`docs/match.md` 新增第 14 节（分层与硬性规则、接触点盘点、分批迁移清单与回归检查点、候选透视镜头参数名与节点）；`docs/flow.md` 新增第 10 节（准备页取景、`MapPreview` 投影、暂停只读与连续转场、内容缩放、释放清理）；`docs/core.md` 第 6 节补充透视 3D 迁移设计态条目（3D 表现子树挂 `World` 下、由 `match` 管理）。
+- 约定同步：`project_index.md` 第 5 节主题路由新增“透视 3D 表现迁移（设计态）”行、第 8 节“方向已确认，细则未定”条目更新；`project_rules.md` 第 6.2 节新增设计态条目、第 6.3 节新增逻辑与表现分层强制规则；`AGENTS.md` 第 3 节待定项与禁止改变方向条目更新、第 5 节新增逻辑与表现分层条目。
+- 核对范围：仅修改设计文档与约定文档；未改 `.gd`/`.tscn`/`.tres`；未运行 headless 或窗口验证；未提交 Git。
+
+## 2026-12-24：实现 match 局部 2D→透视 3D 投影基础与静态透视相机执行层（D-185）
+
+- 授权范围：用户明确授权实现 2D 逻辑坐标与透视 3D 表现之间的投影基础，暂不全量迁移地形与角色；仅改 match 必要脚本及必要接入，不新增 Autoload、事件总线或 `SubViewport`，不改物理位置、碰撞层、AI、技能判定、手感数值、输入映射与流程生命周期，不做窗口验证，不提交 Git。
+- 正式决策：`docs/design_decisions.md` 追加 D-185（`CONFIRMED`）；初始透视相机参数、映射参数与局部启用开关经用户确认（文档只记参数名、作用与归属，不记取值）。
+- 脚本：新增 `scripts/match/pitch_view.gd`（`PitchView`，运行时创建透视 `Camera3D`、逻辑↔3D 地面映射与视觉高度换算）与 `scripts/match/pitch_projection.gd`（`PitchProjection`，渲染视口/窗口/UI 坐标空间区分、透视射线与逻辑地面求交、2D `Canvas` 回退）；`scripts/match/pitch.gd` 增加默认关闭的 `use_perspective_view`、投影参数导出与统一接口；`scripts/match/player.gd` 三处鼠标读取与 `scripts/match/skill_ice_spike_volley.gd` 一处收口到 `get_mouse_plane_position()`。未改 `.tscn`、`.tres`、`project.godot`；`--import` 为新脚本生成 `.gd.uid` 文件。
+- 排查记录：`player.gd` 初版用 `as Pitch` 形成 `pitch.gd → player.tscn → player.gd → Pitch` 循环依赖，导致 `--import` 在 `pitch.gd:192` 报 `SKILL_TABLE` 类型错误并连带多个脚本编译失败；对照未改动的 `HEAD` 副本导入干净，改为父节点 `has_method()` / `call()` 动态调用后消除，2D 瞄准结果不变。
+- 只读验证（固定硬超时）：`--import`、`pitch.tscn` smoke load 与 5 个新增/大改脚本的 `--check-only` 均退出码 0 且无 `ERROR` / `SCRIPT ERROR`；未做窗口验证；未提交 Git。
+- 尚未人工验证：透视 3D 实际画面与取景、启用开关后 `Camera3D` 渲染与鼠标射线手感、关闭时 2D 瞄准逐像素等价、透视模式下窗口/UI 坐标换算与低分辨率 `SubViewport` 预留、启用后现有 `Camera2D` 转场/推近/震动尚未迁移、运行态性能与真实输入事件一致性。
+- 文档同步：`project_index.md`、`docs/design_decisions.md`、`docs/match.md` 第 0/13/14 节、`docs/flow.md`、`docs/core.md`、`docs/game_framework.md`、`project_rules.md`、`AGENTS.md`、本文件。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
