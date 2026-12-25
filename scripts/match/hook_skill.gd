@@ -15,18 +15,16 @@ const HOOK_SCENE: PackedScene = preload("res://scenes/match/skill_hook_projectil
 @export var max_distance: float = 420.0
 ## 最大存在时间，单位：秒；到时间后消失。
 @export var max_duration: float = 2.5
-## 命中角色时的拉动击退速度，单位：像素/秒。
-@export var pull_speed: float = 260.0
-## 拉动击退的持续时间，单位：秒。
+## 拉动击退的持续时间，单位：秒；拉动速度按技能击退公式计算。
 @export var pull_duration: float = 0.45
-## 命中球时赋予球的拉回速度，单位：像素/秒。
-@export var ball_pull_speed: float = 320.0
-## 命中角色时造成的伤害。
-@export var damage: float = 22.0
 ## 椭圆投射物的长轴尺寸，单位：像素。
 @export var projectile_length: float = 42.0
 ## 椭圆投射物的短轴尺寸，单位：像素。
 @export var projectile_width: float = 24.0
+
+
+func _init() -> void:
+	knockback_multiplier = 3.71
 
 
 ## 生成钩子投射物并立即开始冷却。
@@ -54,10 +52,10 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	hook.deceleration = maxf(deceleration, 0.0)
 	hook.max_distance = maxf(max_distance, 0.0)
 	hook.max_duration = maxf(max_duration, 0.0)
-	hook.pull_speed = maxf(pull_speed, 0.0)
+	hook.pull_speed = maxf(get_knockback_speed(unit), 0.0)
 	hook.pull_duration = maxf(pull_duration, 0.0)
-	hook.ball_pull_speed = maxf(ball_pull_speed, 0.0)
-	hook.damage = maxf(damage, 0.0)
+	hook.ball_pull_speed = maxf(get_ball_kick_speed(unit), 0.0)
+	hook.damage = maxf(get_damage(unit), 0.0)
 	hook.projectile_length = maxf(projectile_length, 1.0)
 	hook.projectile_width = maxf(projectile_width, 1.0)
 

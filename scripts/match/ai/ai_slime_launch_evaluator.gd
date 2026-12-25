@@ -25,9 +25,9 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		# 射弹部分的重攻击：球被直接命中时按击球收益评估，敌方目标按伤害/击退/球门威胁评估。
 		var heavy := ai._choose_projectile_target(
 			world, self_state, launch.projectile_speed, launch.max_distance,
-			maxf(launch.projectile_radius, 1.0), launch.damage,
+			maxf(launch.projectile_radius, 1.0), launch.get_damage(self_state.unit),
 			ai.missile_enemy_ball_range, launch.cooldown, 0.0, 1,
-			"史莱姆弹射|%d" % slot, launch.ball_kick_speed)
+			"史莱姆弹射|%d" % slot, launch.get_ball_kick_speed(self_state.unit))
 		if heavy.has("direction"):
 			offered = true
 			var heavy_value := float(heavy["score"])
@@ -110,7 +110,7 @@ func _choose_launch_option(
 	if hit.is_empty():
 		return {"reason_code": "no_hit", "reason_text": "预测射程内不会命中任何物体"}
 	var hit_kind := String(hit.get("kind", ""))
-	if hit_kind == "ball" and launch.ball_kick_speed > 0.0:
+	if hit_kind == "ball" and launch.get_ball_kick_speed(self_state.unit) > 0.0:
 		return {"reason_code": "ball_first", "reason_text": "球直接命中由重攻击候选处理"}
 	var hit_position: Vector2 = hit["position"]
 	if hit_position.distance_to(world.ball_position) > kick_reach + 0.01:

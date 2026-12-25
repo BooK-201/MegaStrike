@@ -21,6 +21,7 @@ var _stop_speed := 0.0
 var _stop_deceleration := 0.0
 var _wall_slam_damage := 0.0
 var _stop_knockback_duration := 0.0
+var _stop_knockback_speed := 0.0
 var _wall_slam_stun_duration := 0.0
 var _wall_slam_knockback_speed := 0.0
 var _wall_slam_knockback_duration := 0.0
@@ -89,7 +90,7 @@ func update(delta: float) -> void:
 
 ## 冲锋自然结束或主动停止时开始惯性减速；减速度由技能参数与初始冲锋速度换算。
 ## 手动停止传入 deal_carry_knockback 为真时，顶着目标会解除顶撞并对其施加击退：
-## 击退初速度等于本次冲撞速度，不造成伤害。
+## 击退初速度取技能击退公式算出的值，不造成伤害。
 func start_deceleration(deal_carry_knockback: bool = false) -> void:
 	if not is_active() or _stopping:
 		return
@@ -99,7 +100,7 @@ func start_deceleration(deal_carry_knockback: bool = false) -> void:
 	_release_carry()
 	_breaking_through_goal = false
 	if deal_carry_knockback and carried_target != null and is_instance_valid(carried_target):
-		carried_target.apply_knockback(_direction, _speed, _stop_knockback_duration)
+		carried_target.apply_knockback(_direction, _stop_knockback_speed, _stop_knockback_duration)
 	_stop_speed = _current_speed
 	if _stop_time > 0.0:
 		_stop_deceleration = _stop_speed / _stop_time
@@ -118,6 +119,7 @@ func start(
 	wall_slam_damage: float = 0.0,
 	capture_area_scale: float = 1.0,
 	stop_knockback_duration: float = 0.3,
+	stop_knockback_speed: float = 0.0,
 	wall_slam_stun_duration: float = 0.0,
 	wall_slam_knockback_speed: float = 0.0,
 	wall_slam_knockback_duration: float = 0.0
@@ -151,6 +153,7 @@ func start(
 	_stop_deceleration = 0.0
 	_wall_slam_damage = maxf(wall_slam_damage, 0.0)
 	_stop_knockback_duration = maxf(stop_knockback_duration, 0.0)
+	_stop_knockback_speed = maxf(stop_knockback_speed, 0.0)
 	_wall_slam_stun_duration = maxf(wall_slam_stun_duration, 0.0)
 	_wall_slam_knockback_speed = maxf(wall_slam_knockback_speed, 0.0)
 	_wall_slam_knockback_duration = maxf(wall_slam_knockback_duration, 0.0)
@@ -163,7 +166,7 @@ func start(
 
 
 ## 主动停止火箭冲撞：保留当前方向并进入快速惯性减速；未在冲撞时返回 false。
-## 顶着目标时解除顶撞并对目标施加一次方向沿冲撞、初速等于冲撞速度的击退，不造成伤害。
+## 顶着目标时解除顶撞并对目标施加一次方向沿冲撞、初速取技能击退公式的击退，不造成伤害。
 func request_stop() -> bool:
 	if not is_active() or _stopping:
 		return false
@@ -190,6 +193,7 @@ func finish() -> void:
 	_stop_deceleration = 0.0
 	_wall_slam_damage = 0.0
 	_stop_knockback_duration = 0.0
+	_stop_knockback_speed = 0.0
 	_wall_slam_stun_duration = 0.0
 	_wall_slam_knockback_speed = 0.0
 	_wall_slam_knockback_duration = 0.0

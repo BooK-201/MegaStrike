@@ -2,7 +2,7 @@ class_name SkillBalloon
 extends SkillTurret
 
 ## 礼花气球召唤物：缓慢直线飘行，只在墙、弹力墙与球门上按法线反弹，可穿过屏障。
-## 气球随时间变大；自然到时爆炸，爆炸范围等于当前气球大小、伤害随大小增长；不伤害队友。
+## 气球随时间变大；自然到时爆炸，爆炸范围等于当前气球大小；不伤害队友。
 ## 本体不阻挡角色与球，不与其他角色或球发生碰撞；拥有生命值与生命衰减，可被普通击打和技能攻击。
 ## 头顶血条使用固定宽度，不随气球长大而变宽。
 
@@ -18,8 +18,7 @@ var speed := 95.0
 var lifetime := 3.2
 var start_radius := 10.0
 var max_radius := 30.0
-var start_damage := 12.0
-var max_damage := 28.0
+var damage := 0.0
 var knockback_speed := 180.0
 var knockback_duration := 0.2
 var bounce_wall_speed_bonus := 60.0
@@ -150,15 +149,11 @@ func _wall_query_exclude() -> Array[RID]:
 	return excluded
 
 
-## 自然到时爆炸：范围等于当前气球大小，伤害随大小线性增长；对敌人轻攻击并把球从爆心向外击飞。
+## 自然到时爆炸：范围等于当前气球大小，对敌人轻攻击并把球从爆心向外击飞。
 func _explode() -> void:
 	if _removed:
 		return
 	var radius := maxf(_current_radius, 1.0)
-	var growth := 0.0
-	if max_radius > start_radius:
-		growth = clampf((_current_radius - start_radius) / (max_radius - start_radius), 0.0, 1.0)
-	var damage_now := lerpf(start_damage, max_damage, growth)
 	if owner_unit != null and is_instance_valid(owner_unit) and owner_unit.get_tree() != null:
 		for node in owner_unit.get_tree().get_nodes_in_group(Unit.GROUP_NAME):
 			var target := node as Unit
@@ -170,7 +165,7 @@ func _explode() -> void:
 			if knock_direction.is_zero_approx():
 				knock_direction = direction
 			target.take_light_hit(
-				damage_now, knock_direction, knockback_speed, knockback_duration, owner_unit)
+				damage, knock_direction, knockback_speed, knockback_duration, owner_unit)
 		var ball := owner_unit.get_tree().get_first_node_in_group(Ball.GROUP_NAME) as Ball
 		if ball != null and ball.global_position.distance_to(global_position) <= radius + ball.get_radius():
 			var kick_direction := ball.global_position - global_position

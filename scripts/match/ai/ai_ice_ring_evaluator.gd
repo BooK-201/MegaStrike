@@ -70,7 +70,7 @@ func _choose_ice_ring_option(
 			if predicted.distance_to(landing) > hit_radius + other.body_radius:
 				continue
 			var advantage := ai._evaluate_enemy_skill_advantage(
-				world, other, ring.landing_damage, false, ai.heavy_punch_ball_range)
+				world, other, ring.get_damage(self_state.unit), false, ai.heavy_punch_ball_range)
 			var target_value := 0.28 + float(advantage["value"]) * 0.6
 			target_value += 0.08 if not other.frozen else 0.03
 			value += target_value * (1.0 if hit_count == 0 else 0.65)
@@ -119,7 +119,7 @@ func _landing_ball_contact(
 	world: WorldView, self_state: WorldView.UnitSnapshot,
 	ring: IceRingSkill, landing: Vector2
 ) -> ActualBallContact:
-	if world.ball_attack_protected or ring.landing_ball_kick_speed <= 0.0:
+	if world.ball_attack_protected or ring.get_ball_kick_speed(self_state.unit) <= 0.0:
 		return null
 	var flight_time := landing.distance_to(self_state.position) / maxf(ring.throw_speed, 1.0)
 	var ball_point := world.predict_ball_position(flight_time, 1.0)
@@ -131,5 +131,5 @@ func _landing_ball_contact(
 	var confidence := clampf(0.68 - flight_time * 0.25, 0.4, 0.68)
 	return ActualBallContact.make(
 		true, confidence, ball_point, out_direction.normalized(),
-		ring.landing_ball_kick_speed, ActualBallContact.Kind.INCIDENTAL,
+		ring.get_ball_kick_speed(self_state.unit), ActualBallContact.Kind.INCIDENTAL,
 		ActualBallContact.Source.APPROXIMATION)

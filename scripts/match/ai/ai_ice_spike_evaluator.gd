@@ -163,7 +163,7 @@ func _choose_ice_spike_target(
 		# 蓄力与释放的实际朝向就是这里给出的方向（含瞄准误差与难度摆动），球路结算必须用同一方向，
 		# 否则会出现“评估认为安全、实际弹道却直指本门”的偏差。这里只叠一次，调用方不再重复叠。
 		var final_direction: Vector2 = ai._apply_aim_error(world, shot["direction"], 1.0)
-		var kick_speed := maxf(spike.ball_kick_speed, 0.0)
+		var kick_speed := maxf(spike.get_ball_kick_speed(self_state.unit), 0.0)
 		var ball_side := {}
 		if kick_speed > 0.0:
 			ball_side = ai._projectile_ball_side_effect(
@@ -218,7 +218,7 @@ func _choose_ice_spike_target(
 				"actual_ball_contact": contact,
 			}
 		else:
-			var effective_damage := spike.damage + (4.0 if other.frozen else 6.0)
+			var effective_damage := spike.get_damage(self_state.unit) + (4.0 if other.frozen else 6.0)
 			var advantage := ai._evaluate_enemy_skill_advantage(
 				world, other, effective_damage, true, ai.heavy_punch_ball_range)
 			var gross := float(advantage["value"])

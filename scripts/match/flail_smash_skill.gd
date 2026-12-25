@@ -15,26 +15,18 @@ extends Skill
 @export var offset_distance: float = 70.0
 ## 圆形范围半径，单位：像素。
 @export var radius: float = 15.0
-## 命中角色或炮台造成的伤害。
-@export var damage: float = 26.0
-## 重攻击的击退速度，单位：像素/秒。
-@export var knockback_speed: float = 330.0
 ## 重攻击的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.3
-## 命中球时赋予球的击飞速度，单位：像素/秒。
-@export var ball_kick_speed: float = 300.0
 ## 命中生效后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.14
 ## 连接角色与圆形的长条宽度，单位：像素；长条从角色中心沿指定方向延伸到圆形中心。
 @export var strip_width: float = 8.0
-## 长条轻攻击的伤害；目标有生命值时只扣血不击退。
-@export var strip_damage: float = 6.0
-## 长条轻攻击在目标没有生命值（含这一下打到 0）时的击退初速度，单位：像素/秒。
-@export var strip_knockback_speed: float = 200.0
-## 长条轻攻击击退的持续时间，单位：秒。
+## 长条轻攻击击退的持续时间，单位：秒；目标有生命值时只扣血不击退。
 @export var strip_knockback_duration: float = 0.2
-## 长条命中球时赋予球的击飞速度，单位：像素/秒；低于圆形的重攻击球速。
-@export var strip_ball_kick_speed: float = 100.0
+
+
+func _init() -> void:
+	knockback_multiplier = 2.86
 
 
 ## 进入前摇并立即开始冷却；前摇结束后在锁定的圆形与长条复合范围结算。
@@ -85,11 +77,13 @@ func _resolve_after_windup(unit: Unit, token: int, attack_direction: Vector2) ->
 		return
 
 	unit.end_skill_action(token)
+	var skill_damage := maxf(get_damage(unit), 0.0)
+	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
+	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
 	SkillArea.apply_directional_flail(
 		unit, unit.global_position, attack_direction, maxf(offset_distance, 0.0), maxf(radius, 0.0),
-		maxf(strip_width, 0.0), damage, knockback_speed, knockback_duration, ball_kick_speed,
-		strip_damage, maxf(strip_knockback_speed, 0.0), maxf(strip_knockback_duration, 0.0),
-		strip_ball_kick_speed)
+		maxf(strip_width, 0.0), skill_damage, skill_knockback, knockback_duration, skill_ball_speed,
+		skill_damage, skill_knockback, maxf(strip_knockback_duration, 0.0), skill_ball_speed)
 
 
 ## 圆形范围中心；与预览、AI 预估共用。

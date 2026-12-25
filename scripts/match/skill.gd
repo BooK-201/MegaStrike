@@ -29,12 +29,12 @@ extends Resource
 @export_group("伤害与击退")
 ## 技能伤害倍率：技能伤害 = 施放者攻击力 × 该倍率；对角色、炮台与球统一使用。
 @export var damage_multiplier: float = 1.0
-## 击退倍率：击退初速度 = 技能伤害 × 该倍率。
+## 击退倍率：击退初速度 = 技能伤害 × 该倍率 × 施放者基础击退参数。
 @export var knockback_multiplier: float = 1.0
 ## 吸血比例：技能对敌方实际造成伤害后按该比例回复施放者生命；0 表示不吸血。
 @export_range(0.0, 1.0, 0.01) var lifesteal_ratio: float = 0.0
 
-## 词条：向瞄准方向发射独立飞行的投射物（飞弹、爆裂飞弹、钩子、连射、蝙蝠群、风弹、闪电冲击）。
+## 词条：向瞄准方向发射独立飞行的投射物（飞弹、爆裂飞弹、钩子、连射）。
 const TAG_PROJECTILE: StringName = &"投射物"
 ## 词条：生成持续存在的召唤物（召唤炮台、史莱姆弹跳、史莱姆弹射）。
 const TAG_SUMMON: StringName = &"召唤"
@@ -65,22 +65,21 @@ func has_tag(tag: StringName) -> bool:
 func get_damage(caster: Unit) -> float:
 	if caster == null:
 		return 0.0
-	return maxf(caster.attack_power, 0.0) * maxf(damage_multiplier, 0.0)
+	return caster.get_skill_damage(damage_multiplier)
 
 
-## 本次技能对球初速：按普通击打规则用施放者攻击力换算。
+## 本次技能对球初速：按“攻击力 × 技能倍率”走与普通击打相同的换算规则。
 func get_ball_kick_speed(caster: Unit) -> float:
 	if caster == null:
 		return 0.0
-	return maxf(caster.get_kick_speed(damage_multiplier), 0.0)
+	return caster.get_skill_ball_kick_speed(damage_multiplier)
 
 
-## 本次技能的击退初速度：技能伤害 × knockback_multiplier。
+## 本次技能的击退初速度：技能伤害 × knockback_multiplier × 施放者基础击退参数。
 func get_knockback_speed(caster: Unit) -> float:
 	if caster == null:
 		return 0.0
-	return maxf(caster.attack_power, 0.0) * maxf(damage_multiplier, 0.0) \
-		* maxf(knockback_multiplier, 0.0)
+	return caster.get_skill_knockback_speed(damage_multiplier, knockback_multiplier)
 
 
 ## 产物是否为屏障（供特质按产物类别识别屏障技能，不依赖具体技能名）；基类默认 false。

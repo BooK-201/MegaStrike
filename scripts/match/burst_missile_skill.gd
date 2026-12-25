@@ -13,16 +13,14 @@ const MISSILE_SCENE: PackedScene = preload("res://scenes/match/skill_burst_missi
 @export var max_distance: float = 520.0
 ## 命中点爆炸半径，单位：像素。
 @export var explosion_radius: float = 44.0
-## 爆炸命中角色时造成的伤害。
-@export var damage: float = 14.0
-## 爆炸重攻击的击退速度，单位：像素/秒。
-@export var knockback_speed: float = 220.0
 ## 爆炸重攻击的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.22
-## 爆炸命中球时赋予球的击飞速度，单位：像素/秒。
-@export var ball_kick_speed: float = 260.0
 ## 爆炸范围视觉的持续时间，单位：秒。
 @export var visual_duration: float = 0.2
+
+
+func _init() -> void:
+	knockback_multiplier = 4.57
 
 
 ## 生成爆裂飞弹并立即开始冷却。
@@ -49,10 +47,10 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	missile.speed = maxf(projectile_speed, 0.0)
 	missile.max_distance = maxf(max_distance, 0.0)
 	missile.explosion_radius = maxf(explosion_radius, 0.0)
-	missile.damage = maxf(damage, 0.0)
-	missile.knockback_speed = maxf(knockback_speed, 0.0)
+	missile.damage = maxf(get_damage(unit), 0.0)
+	missile.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
 	missile.knockback_duration = maxf(knockback_duration, 0.0)
-	missile.ball_kick_speed = maxf(ball_kick_speed, 0.0)
+	missile.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	missile.visual_duration = maxf(visual_duration, 0.0)
 
 	field.add_child(missile)

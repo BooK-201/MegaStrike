@@ -31,7 +31,7 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var ball_contact := ai._line_ball_contact(
 			world, self_state.position, heading,
 			float(option.get("path_length", 0.0)), float(option.get("half_width", 0.0)),
-			blade.ball_kick_speed, float(option.get("lead", 0.0)),
+			blade.get_ball_kick_speed(self_state.unit), float(option.get("lead", 0.0)),
 			float(option.get("velocity_scale", 1.0)),
 			(ActualBallContact.Kind.PRIMARY if bool(option.get("ball_contact", false))
 				else ActualBallContact.Kind.INCIDENTAL),
@@ -100,7 +100,7 @@ func _choose_light_blade_option(
 			if not _in_rect_path(self_state.position, direction, predicted, other.body_radius, path_length, half_width):
 				continue
 			var advantage := ai._evaluate_enemy_skill_advantage(
-				world, other, blade.damage + (6.0 if other.frozen else 0.0), true,
+				world, other, blade.get_damage(self_state.unit) + (6.0 if other.frozen else 0.0), true,
 				ai.heavy_punch_ball_range)
 			gross += float(advantage["value"]) * (1.0 if enemy_count == 0 else 0.64)
 			if enemy_count == 0:

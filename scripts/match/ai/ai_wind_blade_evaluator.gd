@@ -84,7 +84,7 @@ func _choose_wind_blade_option(
 				other.body_radius + blade.projectile_radius):
 				continue
 			var advantage := ai._evaluate_enemy_skill_advantage(
-				world, other, blade.damage, true, ai.heavy_punch_ball_range)
+				world, other, blade.get_damage(self_state.unit), true, ai.heavy_punch_ball_range)
 			gross += float(advantage["value"]) * (1.0 if hit_count == 0 else 0.65)
 			if hit_count == 0:
 				purpose = String(advantage["purpose"])
@@ -101,7 +101,7 @@ func _choose_wind_blade_option(
 		var heading: Vector2 = assessment["direction"]
 		var ball_contact := ai._line_ball_contact(
 			world, self_state.position, heading, max_distance,
-			blade.projectile_radius, blade.ball_kick_speed, travel_time, velocity_scale,
+			blade.projectile_radius, blade.get_ball_kick_speed(self_state.unit), travel_time, velocity_scale,
 			ActualBallContact.Kind.INCIDENTAL, false)
 		if ball_contact != null:
 			var route := ai._evaluate_ball_skill_route(world, ball_contact.point, heading)

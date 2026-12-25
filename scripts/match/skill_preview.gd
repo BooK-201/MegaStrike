@@ -155,6 +155,18 @@ func _draw() -> void:
 		_draw_heavy_punch(skill as HeavyPunchSkill, fill, outline)
 	elif skill is CloudHandSkill:
 		_draw_cloud_hand(skill as CloudHandSkill, fill, outline)
+	elif skill is ButterflyDanceSkill:
+		_draw_butterfly_dance(skill as ButterflyDanceSkill, fill, outline)
+	elif skill is LaserSkill:
+		_draw_laser(skill as LaserSkill, fill, outline)
+	elif skill is LightningStrikeSkill:
+		_draw_lightning_strike(skill as LightningStrikeSkill, fill, outline)
+	elif skill is SummonDogSkill:
+		_draw_summon_dog(skill as SummonDogSkill, fill, outline)
+	elif skill is BatSwarmSkill:
+		_draw_bat_swarm(skill as BatSwarmSkill, fill, outline)
+	elif skill is WindBombSkill:
+		_draw_wind_bomb(skill as WindBombSkill, fill, outline)
 	elif skill is SpeedBoostSkill:
 		_draw_speed_boost(fill, outline)
 	elif skill is JumpSkill:
@@ -268,6 +280,74 @@ func _draw_sweep_leg(sweep: SweepLegSkill, fill: Color, outline: Color) -> void:
 		return
 	PitchDraw.circle(self, Vector2.ZERO, radius, fill)
 	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 48, outline, LINE_WIDTH, true)
+
+
+## 蝶舞预览：以自身为中心的大范围圆形增益区域。
+func _draw_butterfly_dance(dance: ButterflyDanceSkill, fill: Color, outline: Color) -> void:
+	var radius := maxf(dance.radius, 0.0)
+	if radius <= 0.0:
+		return
+	PitchDraw.circle(self, Vector2.ZERO, radius, fill)
+	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 48, outline, LINE_WIDTH, true)
+
+
+## 激光预览：与命中判定一致的细长矩形，起点在施放者中心。
+func _draw_laser(laser: LaserSkill, fill: Color, outline: Color) -> void:
+	var width := maxf(laser.width, 0.0)
+	var rect := Rect2(0.0, -width * 0.5, laser.get_max_reach(), width)
+	PitchDraw.set_transform(self, Vector2.ZERO, direction.angle(), Vector2.ONE)
+	PitchDraw.rect(self, rect, fill)
+	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
+	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 闪电冲击预览：到地形阻挡前的最大飞行路径与长方形弹体占位。
+func _draw_lightning_strike(strike: LightningStrikeSkill, fill: Color, outline: Color) -> void:
+	var reach := _clear_missile_distance(strike.get_max_travel_distance())
+	var end := direction * reach
+	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
+	var length := maxf(strike.projectile_length, 2.0)
+	var width := maxf(strike.projectile_width, 2.0)
+	var rect := Rect2(-length * 0.5, -width * 0.5, length, width)
+	PitchDraw.set_transform(self, end, direction.angle(), Vector2.ONE)
+	PitchDraw.rect(self, rect, fill)
+	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
+	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 召唤狗狗预览：在施放者原位显示狗狗体型的占位圈。
+func _draw_summon_dog(dog_skill: SummonDogSkill, fill: Color, outline: Color) -> void:
+	var radius := maxf(SummonDogSkill.BASE_BODY_RADIUS * maxf(dog_skill.dog_body_scale, 0.01), 1.0)
+	PitchDraw.circle(self, Vector2.ZERO, radius, fill)
+	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 24, outline, LINE_WIDTH, true)
+
+
+## 蝙蝠群预览：沿瞄准方向不被墙体与屏障截断的最大飞行虚线，末端为穿透矩形占位。
+func _draw_bat_swarm(bat: BatSwarmSkill, fill: Color, outline: Color) -> void:
+	var reach := bat.get_max_travel_distance()
+	var end := direction * reach
+	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
+	var length := maxf(bat.projectile_length, 2.0)
+	var width := maxf(bat.projectile_width, 2.0)
+	var rect := Rect2(-length * 0.5, -width * 0.5, length, width)
+	PitchDraw.set_transform(self, end, direction.angle(), Vector2.ONE)
+	PitchDraw.rect(self, rect, fill)
+	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
+	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 风弹预览：到首个墙壁或屏障阻挡的最大飞行虚线、圆形投射物占位与命中后的圆形范围。
+func _draw_wind_bomb(bomb: WindBombSkill, fill: Color, outline: Color) -> void:
+	var reach := _clear_missile_distance(bomb.get_max_travel_distance())
+	var end := direction * reach
+	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
+	var blast_radius := maxf(bomb.explosion_radius, 0.0)
+	if blast_radius > 0.0:
+		PitchDraw.circle(self, end, blast_radius, fill)
+		PitchDraw.arc(self, end, blast_radius, 0.0, TAU, 40, outline, LINE_WIDTH, true)
+	var projectile_radius := maxf(bomb.projectile_radius, 1.0)
+	PitchDraw.circle(self, end, projectile_radius, fill)
+	PitchDraw.arc(self, end, projectile_radius, 0.0, TAU, 18, outline, LINE_WIDTH, true)
 
 
 ## 加速预览：玩家身边的半透明自身范围圈。

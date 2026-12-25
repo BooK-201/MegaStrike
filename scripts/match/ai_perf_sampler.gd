@@ -29,10 +29,14 @@ const SECTION_LABELS := {
 	"intents": "意图施加",
 	"events": "技能事件收集",
 	"touch_estimate": "触球时间估计",
+	"intercept_estimate": "拦截点估计",
+	"walk_cost_cache_hit": "单位成本缓存命中",
 	"terrain_walk_line": "地形步行线路",
 	"terrain_ball_line": "地形球路线路",
 	"terrain_shape": "地形几何求交",
 	"terrain_path": "地形寻路",
+	"terrain_walk_cost": "地形步行成本",
+	"terrain_walk_cost_hit": "步行成本缓存命中",
 	"observation_entries": "观察数据构造",
 	"observation_panel": "观察面板刷新",
 }
@@ -61,6 +65,8 @@ var _windows: Array[Dictionary] = []
 
 ## key -> [累计微秒, 调用次数, 单次最大微秒]。
 var _run_sections: Dictionary = {}
+## 高频地形查询的逐次调用样本，用于完整报告计算 p95；其他阶段不额外收集。
+var _call_samples: Dictionary = {}
 
 var _peak_tick_us := 0
 var _peak_tick_index := -1
@@ -122,6 +128,20 @@ func record(key: String, elapsed_us: int) -> void:
 ## 高频共享查询由调用方在本地累加，每帧批量提交一次，避免每次查询都写 Dictionary。
 func record_batch(key: String, total_us: int, calls: int, max_us: int) -> void:
 	_record(key, total_us, calls, max_us)
+
+
+## 与 record_batch 相同，同时接收本帧每次调用的耗时样本，供完整报告统计次均/最大/p95。
+func record_batch_samples(
+	key: String, total_us: int, calls: int, max_us: int, samples: PackedInt64Array
+) -> void:
+	if not enabled or not _in_tick or total_us < 0:
+		return
+	_record(key, total_us, calls, max_us)
+	if samples.is_empty():
+		return
+	var target: PackedInt64Array = _call_samples.get(key, PackedInt64Array())
+	target.append_array(samples)
+	_call_samples[key] = target
 
 
 func _record(key: String, elapsed_us: int, calls: int, max_us: int) -> void:
@@ -309,12 +329,17 @@ func _section_rows(group: String) -> Array[Dictionary]:
 		elif not key.begins_with(group):
 			continue
 		var aggregate: Array = _run_sections[key_value]
-		rows.append({
+		var row := {
 			"key": key,
 			"total": int(aggregate[0]),
 			"calls": int(aggregate[1]),
 			"max": int(aggregate[2]),
-		})
+		}
+		if _call_samples.has(key_value):
+			var samples: PackedInt64Array = _call_samples[key_value]
+			if not samples.is_empty():
+				row["p95"] = _percentile_us(samples, 0.95)
+		rows.append(row)
 	rows.sort_custom(func(a, b): return int(a["total"]) > int(b["total"]))
 	if group == "eval|" or group == "charge|":
 		return rows.slice(0, mini(TOP_EVALUATOR_COUNT, rows.size()))
@@ -331,9 +356,12 @@ func _append_report_rows(lines: PackedStringArray, rows: Array[Dictionary], incl
 		var frame_part := ""
 		if include_frame_average:
 			frame_part = " 帧均=%s" % _format_ms(float(total_us) / maxi(_tick_index, 1))
-		lines.append("%-24s 总=%s%s 次均=%s 最大=%s ×%d" % [
+		var p95_part := ""
+		if row.has("p95"):
+			p95_part = " p95=%s" % _format_ms(int(row["p95"]))
+		lines.append("%-24s 总=%s%s 次均=%s%s 最大=%s ×%d" % [
 			_display_label(String(row["key"])), _format_ms(total_us), frame_part,
-			_format_ms(average_us), _format_ms(int(row["max"])), calls])
+			_format_ms(average_us), p95_part, _format_ms(int(row["max"])), calls])
 
 
 func _display_label(key: String) -> String:

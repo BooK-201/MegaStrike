@@ -13,16 +13,14 @@ extends Skill
 @export var reach: float = 82.0
 ## 扇形张角，单位：度；以瞄准方向为中线向两侧展开。
 @export var arc_degrees: float = 120.0
-## 命中角色或炮台造成的伤害。
-@export var damage: float = 28.0
-## 重攻击的击退速度，单位：像素/秒。
-@export var knockback_speed: float = 340.0
 ## 重攻击的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.45
-## 命中球时赋予球的击飞速度，单位：像素/秒。
-@export var ball_kick_speed: float = 310.0
 ## 命中生效后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.14
+
+
+func _init() -> void:
+	knockback_multiplier = 2.86
 
 
 ## 进入前摇并立即开始冷却；前摇结束后结算扇形重攻击。
@@ -73,8 +71,9 @@ func _resolve_after_windup(unit: Unit, token: int, attack_direction: Vector2) ->
 
 	unit.end_skill_action(token)
 	SkillArea.apply_fan(
-		unit, attack_direction, reach, deg_to_rad(arc_degrees), damage,
-		knockback_speed, knockback_duration, ball_kick_speed)
+		unit, attack_direction, reach, deg_to_rad(arc_degrees), maxf(get_damage(unit), 0.0),
+		maxf(get_knockback_speed(unit), 0.0), knockback_duration,
+		maxf(get_ball_kick_speed(unit), 0.0))
 
 
 ## 扇形半角；供 AI 预估命中。

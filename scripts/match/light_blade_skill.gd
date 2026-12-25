@@ -16,14 +16,14 @@ const TELEPORT_LANDING_STEP := 4.0
 @export var teleport_to_path_end: bool = true
 ## 路径宽度相对施放者体型直径的倍率。
 @export var width_scale: float = 0.9
-## 路径内敌人和炮台受到的重攻击伤害、击退速度与击退持续时间。
-@export var damage: float = 32.0
-@export var knockback_speed: float = 310.0
+## 路径内敌人和炮台受到的重攻击击退持续时间。
 @export var knockback_duration: float = 0.3
-## 命中球时赋予球的击飞速度。
-@export var ball_kick_speed: float = 310.0
 ## 命中后亮显的时长。
 @export var hit_visual_duration: float = 0.16
+
+
+func _init() -> void:
+	knockback_multiplier = 4.43
 
 
 func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
@@ -148,6 +148,9 @@ func _apply_hit(unit: Unit, origin: Vector2, attack_direction: Vector2, path_len
 	var side := attack_direction.orthogonal()
 	var half_width := get_path_width(unit) * 0.5
 	var attack_reach := maxf(path_length, 0.0)
+	var skill_damage := maxf(get_damage(unit), 0.0)
+	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
+	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
 	for node in unit.get_tree().get_nodes_in_group(Unit.GROUP_NAME):
 		var target := node as Unit
 		if target == null or target == unit or target.team == unit.team or target.is_invulnerable():
@@ -160,7 +163,7 @@ func _apply_hit(unit: Unit, origin: Vector2, attack_direction: Vector2, path_len
 		if absf(offset.dot(side)) - radius > half_width:
 			continue
 		target.take_heavy_hit(
-			damage, attack_direction, knockback_speed, knockback_duration, unit)
+			skill_damage, attack_direction, skill_knockback, knockback_duration, unit)
 	for node in unit.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 		var turret := node as SkillTurret
 		if turret == null or turret.team == unit.team or not turret.is_alive():
@@ -172,7 +175,7 @@ func _apply_hit(unit: Unit, origin: Vector2, attack_direction: Vector2, path_len
 			continue
 		if absf(offset.dot(side)) - radius > half_width:
 			continue
-		turret.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration)
+		turret.take_heavy_hit(skill_damage, attack_direction, skill_knockback, knockback_duration)
 	var ball: Ball = null
 	var field := unit.get_parent()
 	if field != null:
@@ -185,4 +188,4 @@ func _apply_hit(unit: Unit, origin: Vector2, attack_direction: Vector2, path_len
 		and ball_offset.dot(attack_direction) - ball.get_radius() <= attack_reach
 		and absf(ball_offset.dot(side)) - ball.get_radius() <= half_width
 	):
-		ball.redirect(ball_kick_speed, attack_direction, unit)
+		ball.redirect(skill_ball_speed, attack_direction, unit)

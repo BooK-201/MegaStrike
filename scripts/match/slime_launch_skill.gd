@@ -16,14 +16,8 @@ const PROJECTILE_SCENE: PackedScene = preload("res://scenes/match/skill_slime_pr
 @export var max_distance: float = 280.0
 ## 投射物碰撞半径，单位：像素。
 @export var projectile_radius: float = 8.0
-## 投射物重攻击命中敌方角色或敌方召唤物造成的伤害。
-@export var damage: float = 16.0
-## 投射物重攻击命中敌方目标时的击退初速度，单位：像素/秒。
-@export var knockback_speed: float = 220.0
 ## 投射物重攻击击退的持续时间，单位：秒。
 @export var knockback_duration: float = 0.22
-## 投射物重攻击命中球时沿飞行方向赋予球的速度，单位：像素/秒。
-@export var ball_kick_speed: float = 300.0
 
 @export_group("史莱姆召唤物")
 ## 共享的史莱姆召唤物定义；与史莱姆弹跳引用同一实例。
@@ -31,6 +25,7 @@ const PROJECTILE_SCENE: PackedScene = preload("res://scenes/match/skill_slime_pr
 
 
 func _init() -> void:
+	knockback_multiplier = 3.14
 	if summon_profile == null:
 		summon_profile = SlimeSummonProfile.new()
 
@@ -61,10 +56,10 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	projectile.speed = maxf(projectile_speed, 0.0)
 	projectile.max_distance = maxf(max_distance, 0.0)
 	projectile.projectile_radius = maxf(projectile_radius, 1.0)
-	projectile.damage = maxf(damage, 0.0)
-	projectile.knockback_speed = maxf(knockback_speed, 0.0)
+	projectile.damage = maxf(get_damage(unit), 0.0)
+	projectile.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
 	projectile.knockback_duration = maxf(knockback_duration, 0.0)
-	projectile.ball_kick_speed = maxf(ball_kick_speed, 0.0)
+	projectile.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	projectile.summon_profile = summon_profile.snapshot() if summon_profile != null else SlimeSummonProfile.new()
 	field.add_child(projectile)
 	projectile.global_position = unit.global_position + launch_direction * (

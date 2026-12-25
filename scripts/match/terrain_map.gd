@@ -6,15 +6,59 @@ extends RefCounted
 
 ## 球员路径规划考虑墙类与弹力墙（整格、斜面、圆角、圆柱）；屏障对球员可通行。
 ## 球路线检查同时考虑墙、屏障与弹力墙的所有形状。
-## AStarGrid2D 只用于球员寻路；含墙类曲面/斜面时使用细分导航网格。
-const NAV_SUBDIVISIONS := 4
+## 球员寻路使用静态细分网格 A*；含墙类曲面/斜面时使用细分导航网格，奇数细分让格中心也是导航节点。
+const NAV_SUBDIVISIONS := 5
 ## 跳跃落点卡墙时，沿跳跃方向向前/向后搜索可站立位置的步长（像素）。
 const JUMP_LANDING_SEARCH_STEP := 1.0
+## 接触容差：让贴着墙面的角色仍可站立与起步，不改变角色碰撞尺寸。
+const CONTACT_EPSILON := 0.01
+
+## 静态导航网格的八方向邻接；前四项为直线，后四项为斜向。反向下标成对。
+const _NAV_DIRS: Array[Vector2i] = [
+	Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1),
+	Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(1, 1),
+]
+const _NAV_DIR_COSTS: Array[float] = [
+	1.0, 1.0, 1.0, 1.0, 1.41421356, 1.41421356, 1.41421356, 1.41421356,
+]
+const _NAV_DIR_OPPOSITE: Array[int] = [1, 0, 3, 2, 7, 6, 5, 4]
 
 ## 高频地形查询的批量采样槽位；每帧由 Pitch 提交一次。
 const _PERF_KEYS := [
 	"terrain_walk_line", "terrain_ball_line", "terrain_shape", "terrain_path",
+	"terrain_walk_cost", "terrain_walk_cost_hit",
 ]
+## 步行成本路径查询的跨帧缓存上限；超出时整体清空，避免长期运行无限增长。
+const WALK_COST_CACHE_LIMIT := 2048
+const GRID_PATH_CACHE_LIMIT := 2048
+
+## 单个半径对应的惰性导航数据：节点通行状态、连通分量、边校验缓存与 A* 搜索缓冲。
+class NavData extends RefCounted:
+	var radius := 0.0
+	var subdivisions := 1
+	var size := Vector2i.ZERO
+	var subcell_size := 0.0
+	## 节点状态：0 未知，1 可通行，2 阻挡。
+	var node_state := PackedByteArray()
+	## 乐观连通分量编号（仅按自由节点八邻接，不含边胶囊校验）；0 未标记。
+	var components := PackedInt32Array()
+	var next_component := 1
+	## 相邻节点边状态：0 未知，1 可通行，2 阻挡；按 node*8+方向存储。
+	var edge_state := PackedByteArray()
+	var g_score := PackedFloat32Array()
+	var parent := PackedInt32Array()
+	var stamp := PackedInt32Array()
+	var closed_stamp := PackedInt32Array()
+	var search_id := 0
+	var heap_nodes := PackedInt32Array()
+	var heap_f := PackedFloat32Array()
+	## 障碍内目标的投影结果缓存：键为 (目标格.x, 目标格.y, 起点分量)，避免重复逐圈扫描。
+	var projection_cache := {}
+	## 同半径导航网格上起点/终点节点间的 A* 路线缓存，避免同一网格起终点重复搜索。
+	var grid_path_cache := {}
+
+	func node_count() -> int:
+		return size.x * size.y
 
 var field_bounds := Rect2(-240, -144, 480, 288)
 ## 球员可活动的场地边界；外围墙环与球门本体都紧贴这条边界，球门正面与场地内侧边缘齐平。
@@ -27,6 +71,8 @@ var perf: AiPerfSampler
 var _perf_us := PackedInt64Array([0, 0, 0, 0])
 var _perf_calls := PackedInt64Array([0, 0, 0, 0])
 var _perf_max_us := PackedInt64Array([0, 0, 0, 0])
+## 每次调用耗时样本（普通 Array 确保引用追加生效），帧末转交采样器。
+var _perf_samples: Array = []
 
 ## 整格形状：内部墙、外围墙、屏障、弹力墙。外围墙格坐标位于内部网格之外，并保留球门开口。
 var walls := {}
@@ -51,13 +97,26 @@ var _player_polygon_shapes: Array = []
 var _ball_polygon_shapes: Array = []
 var _player_cylinder_shapes: Array = []
 var _ball_cylinder_shapes: Array = []
+## 球员阻挡形状按格子索引，供带半径的圆/胶囊通行查询做局部宽相剔除。
+var _player_poly_cells := {}
+var _player_cyl_cells := {}
 
-var _astar := AStarGrid2D.new()
+## 按实际半径惰性生成并缓存的导航数据；键为精确半径，同体型共享，不同体型分开。
+var _nav_data_cache := {}
 var _nav_subdivisions := 1
 var _nav_size := Vector2i.ZERO
+## 地形版本：地图静态构建后固定；缓存键显式携带，未来若地形可变需递增。
+var revision := 1
+## 步行到达成本缓存：键覆盖地形版本、精确半径、起终导航网格格与位置量化值。
+var _walk_cost_cache := {}
 
 
 func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)) -> void:
+	_perf_us.resize(_PERF_KEYS.size())
+	_perf_calls.resize(_PERF_KEYS.size())
+	_perf_max_us.resize(_PERF_KEYS.size())
+	for index in range(_PERF_KEYS.size()):
+		_perf_samples.append([])
 	field_bounds = bounds
 	if preset != null:
 		grid_size = Vector2i(maxi(preset.width_cells, 1), maxi(preset.height_cells, 1))
@@ -106,24 +165,13 @@ func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)
 	)
 	_nav_size = Vector2i(grid_size.x * _nav_subdivisions, grid_size.y * _nav_subdivisions)
 	_build_shape_sources()
-	_astar.region = Rect2i(Vector2i.ZERO, _nav_size)
-	_astar.cell_size = Vector2.ONE
-	_astar.offset = Vector2.ZERO
-	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
-	_astar.update()
-
-	for y in range(_nav_size.y):
-		for x in range(_nav_size.x):
-			var nav_cell := Vector2i(x, y)
-			if _is_nav_point_blocked(nav_cell):
-				_astar.set_point_solid(nav_cell, true)
 
 
 func _build_shape_sources() -> void:
-	_append_polygon_source(_player_polygon_shapes, slopes, false, false)
-	_append_polygon_source(_player_polygon_shapes, bounce_slopes, false, true)
-	_append_polygon_source(_player_polygon_shapes, round_walls, true, false)
-	_append_polygon_source(_player_polygon_shapes, bounce_round_walls, true, true)
+	_append_polygon_source(_player_polygon_shapes, slopes, false, false, true)
+	_append_polygon_source(_player_polygon_shapes, bounce_slopes, false, true, true)
+	_append_polygon_source(_player_polygon_shapes, round_walls, true, false, true)
+	_append_polygon_source(_player_polygon_shapes, bounce_round_walls, true, true, true)
 
 	_append_polygon_source(_ball_polygon_shapes, slopes, false, false)
 	_append_polygon_source(_ball_polygon_shapes, bounce_slopes, false, true)
@@ -132,8 +180,8 @@ func _build_shape_sources() -> void:
 	_append_polygon_source(_ball_polygon_shapes, bounce_round_walls, true, true)
 	_append_polygon_source(_ball_polygon_shapes, barrier_round_walls, true, false)
 
-	_append_cylinder_source(_player_cylinder_shapes, cylinders, false)
-	_append_cylinder_source(_player_cylinder_shapes, bounce_cylinders, true)
+	_append_cylinder_source(_player_cylinder_shapes, cylinders, false, true)
+	_append_cylinder_source(_player_cylinder_shapes, bounce_cylinders, true, true)
 
 	_append_cylinder_source(_ball_cylinder_shapes, cylinders, false)
 	_append_cylinder_source(_ball_cylinder_shapes, bounce_cylinders, true)
@@ -141,7 +189,8 @@ func _build_shape_sources() -> void:
 
 
 func _append_polygon_source(
-	target: Array, cells: Dictionary, is_round: bool, is_bounce: bool
+	target: Array, cells: Dictionary, is_round: bool, is_bounce: bool,
+	index_for_player: bool = false
 ) -> void:
 	for cell in cells:
 		var cell_rect := _cell_rect_world(Vector2i(cell))
@@ -156,25 +205,41 @@ func _append_polygon_source(
 		var inside_center: Vector2 = points[0]
 		if not is_round:
 			inside_center = (points[0] + points[1] + points[2]) / 3.0
-		target.append({
+		var shape := {
+			"cell": Vector2i(cell),
 			"rect": cell_rect,
 			"points": points,
 			"orientation": orientation,
 			"round": is_round,
 			"bounce": is_bounce,
 			"inside_center": inside_center,
-		})
+		}
+		target.append(shape)
+		if index_for_player:
+			var key := Vector2i(cell)
+			if not _player_poly_cells.has(key):
+				_player_poly_cells[key] = []
+			_player_poly_cells[key].append(shape)
 
 
-func _append_cylinder_source(target: Array, cells: Dictionary, is_bounce: bool) -> void:
+func _append_cylinder_source(
+	target: Array, cells: Dictionary, is_bounce: bool, index_for_player: bool = false
+) -> void:
 	for cell in cells:
 		var cell_rect := _cell_rect_world(Vector2i(cell))
-		target.append({
+		var shape := {
+			"cell": Vector2i(cell),
 			"rect": cell_rect,
 			"center": cell_rect.get_center(),
 			"radius": cell_size * 0.5,
 			"bounce": is_bounce,
-		})
+		}
+		target.append(shape)
+		if index_for_player:
+			var key := Vector2i(cell)
+			if not _player_cyl_cells.has(key):
+				_player_cyl_cells[key] = []
+			_player_cyl_cells[key].append(shape)
 
 
 ## 格子是否在当前地图的内部网格内。
@@ -210,75 +275,151 @@ func is_bounce_wall_cell(cell: Vector2i) -> bool:
 
 
 ## 半径为 radius 的球员圆是否位于外围边界以内，且不与墙类或弹力墙形状相交；屏障不参与判断。
-## 球门本体占据外围墙环的开口格，球门正面与 outer_bounds 齐平。
+## 与移动线路查询共用同一套胶囊通行口径（同一半径、同一形状、同一接触容差）。
 func is_standable_circle(position: Vector2, radius: float) -> bool:
-	var safe_radius := maxf(radius, 0.0)
-	if (
-		position.x - safe_radius < outer_bounds.position.x
-		or position.x + safe_radius > outer_bounds.end.x
-		or position.y - safe_radius < outer_bounds.position.y
-		or position.y + safe_radius > outer_bounds.end.y
-	):
-		return false
+	return _has_walkable_clear_line(position, position, radius)
 
-	var min_cell := _point_to_cell(position - Vector2(safe_radius, safe_radius))
-	var max_cell := _point_to_cell(position + Vector2(safe_radius, safe_radius))
+
+## 半径为 radius 的球员从 from 到 to 的胶囊（圆心扫过的线段）是否全程可通行。
+func has_walkable_clear_line(from: Vector2, to: Vector2, radius: float) -> bool:
+	var started_us := _perf_start()
+	var clear := _has_walkable_clear_line(from, to, radius)
+	_perf_stop(0, started_us)
+	return clear
+
+
+func _effective_radius(radius: float) -> float:
+	return maxf(radius - CONTACT_EPSILON, 0.0)
+
+
+func _circle_in_outer_bounds(position: Vector2, safe_radius: float) -> bool:
+	return (
+		position.x - safe_radius >= outer_bounds.position.x
+		and position.x + safe_radius <= outer_bounds.end.x
+		and position.y - safe_radius >= outer_bounds.position.y
+		and position.y + safe_radius <= outer_bounds.end.y
+	)
+
+
+func _has_walkable_clear_line(from: Vector2, to: Vector2, radius: float) -> bool:
+	var safe_radius := _effective_radius(radius)
+	if not _circle_in_outer_bounds(from, safe_radius):
+		return false
+	if not _circle_in_outer_bounds(to, safe_radius):
+		return false
+	return not _segment_hits_player_shapes(from, to, safe_radius)
+
+
+## 线段（含两端半径 safe_radius 的圆）是否与任何墙类或弹力墙形状相交；屏障不参与。
+func _segment_hits_player_shapes(from: Vector2, to: Vector2, safe_radius: float) -> bool:
+	var aabb_min := Vector2(minf(from.x, to.x), minf(from.y, to.y)) - Vector2(safe_radius, safe_radius)
+	var aabb_max := Vector2(maxf(from.x, to.x), maxf(from.y, to.y)) + Vector2(safe_radius, safe_radius)
+	var min_cell := _point_to_cell(aabb_min)
+	var max_cell := _point_to_cell(aabb_max)
+	var max_x := grid_size.x - 1
+	var max_y := grid_size.y - 1
+	min_cell = Vector2i(clampi(min_cell.x, 0, max_x), clampi(min_cell.y, 0, max_y))
+	max_cell = Vector2i(clampi(max_cell.x, 0, max_x), clampi(max_cell.y, 0, max_y))
+	var safe_radius_sq := safe_radius * safe_radius
+	var blocking_walls := walls
+	var blocking_bounce := bounce_walls
 	for y in range(min_cell.y, max_cell.y + 1):
 		for x in range(min_cell.x, max_cell.x + 1):
 			var cell := Vector2i(x, y)
-			if walls.has(cell):
-				if _circle_intersects_rect(position, safe_radius, _cell_rect_world(cell)):
-					return false
-			if bounce_walls.has(cell):
-				if _circle_intersects_rect(position, safe_radius, _cell_rect_world(cell)):
-					return false
-			if slopes.has(cell) and _circle_intersects_corner_shape(
-				position,
-				safe_radius,
-				cell,
-				int(slopes[cell]),
-				false
-			):
-				return false
-			if bounce_slopes.has(cell) and _circle_intersects_corner_shape(
-				position,
-				safe_radius,
-				cell,
-				int(bounce_slopes[cell]),
-				false
-			):
-				return false
-			if round_walls.has(cell) and _circle_intersects_corner_shape(
-				position,
-				safe_radius,
-				cell,
-				int(round_walls[cell]),
-				true
-			):
-				return false
-			if bounce_round_walls.has(cell) and _circle_intersects_corner_shape(
-				position,
-				safe_radius,
-				cell,
-				int(bounce_round_walls[cell]),
-				true
-			):
-				return false
-			if cylinders.has(cell) and _circle_intersects_circle(
-				position,
-				safe_radius,
-				_cell_rect_world(cell).get_center(),
-				cell_size * 0.5
-			):
-				return false
-			if bounce_cylinders.has(cell) and _circle_intersects_circle(
-				position,
-				safe_radius,
-				_cell_rect_world(cell).get_center(),
-				cell_size * 0.5
-			):
-				return false
-	return true
+			if blocking_walls.has(cell) or blocking_bounce.has(cell):
+				if _segment_rect_distance_sq(from, to, _cell_rect_world(cell)) <= safe_radius_sq:
+					return true
+			if _player_poly_cells.has(cell):
+				for shape in _player_poly_cells[cell]:
+					if _segment_polygon_blocked(from, to, safe_radius, safe_radius_sq, shape):
+						return true
+			if _player_cyl_cells.has(cell):
+				for shape in _player_cyl_cells[cell]:
+					var radius_sum: float = safe_radius + float(shape["radius"])
+					if _point_segment_distance_sq(
+						shape["center"], from, to
+					) <= radius_sum * radius_sum:
+						return true
+	return false
+
+
+func _segment_polygon_blocked(
+	from: Vector2, to: Vector2, safe_radius: float, safe_radius_sq: float, shape: Dictionary
+) -> bool:
+	var cell_rect: Rect2 = shape["rect"]
+	var orientation := int(shape["orientation"])
+	var points: PackedVector2Array = shape["points"]
+	var point_inside := false
+	if bool(shape["round"]):
+		point_inside = (
+			MapPreset.point_in_round_wall(from, cell_rect, orientation)
+			or MapPreset.point_in_round_wall(to, cell_rect, orientation)
+		)
+	else:
+		point_inside = (
+			MapPreset.point_in_slope_triangle_points(from, points)
+			or MapPreset.point_in_slope_triangle_points(to, points)
+		)
+	if point_inside:
+		return true
+	for index in range(points.size()):
+		var edge_start: Vector2 = points[index]
+		var edge_end: Vector2 = points[(index + 1) % points.size()]
+		if Geometry2D.segment_intersects_segment(from, to, edge_start, edge_end) != null:
+			return true
+		if _point_segment_distance_sq(edge_start, from, to) <= safe_radius_sq:
+			return true
+		if _point_segment_distance_sq(edge_end, from, to) <= safe_radius_sq:
+			return true
+		if _point_segment_distance_sq(from, edge_start, edge_end) <= safe_radius_sq:
+			return true
+		if _point_segment_distance_sq(to, edge_start, edge_end) <= safe_radius_sq:
+			return true
+	return false
+
+
+## 线段与轴对齐矩形的最近距离平方；相交或在内部时为 0。
+func _segment_rect_distance_sq(from: Vector2, to: Vector2, rect: Rect2) -> float:
+	if _point_in_rect_inclusive(from, rect) or _point_in_rect_inclusive(to, rect):
+		return 0.0
+	var corners: Array[Vector2] = [
+		rect.position,
+		Vector2(rect.end.x, rect.position.y),
+		rect.end,
+		Vector2(rect.position.x, rect.end.y),
+	]
+	for index in range(4):
+		if Geometry2D.segment_intersects_segment(
+			from, to, corners[index], corners[(index + 1) % 4]
+		) != null:
+			return 0.0
+	var best := INF
+	for corner in corners:
+		best = minf(best, _point_segment_distance_sq(corner, from, to))
+	for point in [from, to]:
+		var closest := Vector2(
+			clampf(point.x, rect.position.x, rect.end.x),
+			clampf(point.y, rect.position.y, rect.end.y)
+		)
+		best = minf(best, point.distance_squared_to(closest))
+	return best
+
+
+func _point_in_rect_inclusive(point: Vector2, rect: Rect2) -> bool:
+	return (
+		point.x >= rect.position.x and point.x <= rect.end.x
+		and point.y >= rect.position.y and point.y <= rect.end.y
+	)
+
+
+## 点到线段的最短距离平方；退化线段退化为点到点。
+func _point_segment_distance_sq(point: Vector2, segment_start: Vector2, segment_end: Vector2) -> float:
+	var segment := segment_end - segment_start
+	var length_squared := segment.length_squared()
+	if length_squared <= 0.000001:
+		return point.distance_squared_to(segment_start)
+	var t := clampf((point - segment_start).dot(segment) / length_squared, 0.0, 1.0)
+	return point.distance_squared_to(segment_start + segment * t)
 
 
 ## 计算跳跃落点：目标可站立时直接使用；否则沿跳跃方向向前或向后搜索最近的可站立位置。
@@ -340,15 +481,28 @@ func _perf_stop(index: int, started_us: int) -> void:
 	_perf_us[index] += elapsed_us
 	_perf_calls[index] += 1
 	_perf_max_us[index] = maxi(int(_perf_max_us[index]), elapsed_us)
+	_perf_samples[index].append(elapsed_us)
+
+
+## 记录一次缓存命中计数（耗时为 0），用于观察路径成本缓存效果。
+func _perf_hit(index: int) -> void:
+	if perf == null or not perf.is_in_tick():
+		return
+	_perf_calls[index] += 1
+	_perf_samples[index].append(0)
 
 
 ## 在 AI 帧结束前一次性提交本地累计值；即使采样器已关闭也清空待提交数据。
 func flush_perf() -> void:
 	for index in range(_PERF_KEYS.size()):
 		var calls := int(_perf_calls[index])
+		var raw_samples: Array = _perf_samples[index]
+		_perf_samples[index] = []
 		if calls > 0 and perf != null:
-			perf.record_batch(
-				_PERF_KEYS[index], int(_perf_us[index]), calls, int(_perf_max_us[index]))
+			var samples := PackedInt64Array(raw_samples)
+			perf.record_batch_samples(
+				_PERF_KEYS[index], int(_perf_us[index]), calls,
+				int(_perf_max_us[index]), samples)
 		_perf_us[index] = 0
 		_perf_calls[index] = 0
 		_perf_max_us[index] = 0
@@ -396,36 +550,542 @@ func has_ball_line(from: Vector2, to: Vector2) -> bool:
 	return has_clear_line(from, to, true)
 
 
-## 返回从起点到终点的球员寻路点（世界坐标，包含起点格中心与终点格中心）。
-## 含墙类曲面/斜面的地图使用细分导航网格；终点在阻挡子格内时会改去最近的可走子格；
-## 不可达时返回空数组。
-func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
+## 带实际体型的路径规划。返回字典：ok、path（平滑路点，不含起点）、
+## raw_path（原始网格路线，含起点）、goal（实际终点）、projected（目标是否被投影）、
+## reason / reason_text（失败原因或 ok）与 radius。
+## 直线胶囊可达时直接返回直达路径；否则按该半径惰性生成/复用导航数据，
+## 用带边胶囊校验的静态细分网格 A* 寻路，再按同一半径做视线捷径平滑。
+func find_walk_path(from_world: Vector2, to_world: Vector2, radius: float) -> Dictionary:
 	var started_us := _perf_start()
-	var path := _find_path(from_world, to_world)
+	var result := _find_walk_path(from_world, to_world, radius)
 	_perf_stop(3, started_us)
-	return path
-
-
-func _find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
-	var start := _world_to_nav(from_world)
-	var goal := _world_to_nav(to_world)
-	if _is_nav_point_blocked(start):
-		start = _nearest_walkable_nav(start)
-	if _is_nav_point_blocked(goal):
-		goal = _nearest_walkable_nav(goal)
-
-	if start == goal:
-		return PackedVector2Array([_nav_to_world(goal)])
-
-	var grid_path := _astar.get_point_path(start, goal)
-	if grid_path.is_empty():
-		return PackedVector2Array()
-
-	var result := PackedVector2Array()
-	for point in grid_path:
-		var nav_cell := Vector2i(roundi(point.x), roundi(point.y))
-		result.append(_nav_to_world(nav_cell))
 	return result
+
+
+func _find_walk_path(
+	from_world: Vector2, to_world: Vector2, radius: float, skip_direct: bool = false
+) -> Dictionary:
+	if not skip_direct and _has_walkable_clear_line(from_world, to_world, radius):
+		return {
+			"ok": true,
+			"path": PackedVector2Array([to_world]),
+			"raw_path": PackedVector2Array([from_world, to_world]),
+			"goal": to_world,
+			"projected": false,
+			"reason": "ok",
+			"reason_text": "",
+			"radius": radius,
+			"direct": true,
+			"path_length": from_world.distance_to(to_world),
+			"used_astar": false,
+		}
+	if not is_standable_circle(from_world, radius):
+		return _walk_path_failure("start_blocked", "起点被墙体阻挡", radius)
+
+	var data := _get_nav_data(radius)
+	var start_index := _find_start_nav_node(data, from_world, radius)
+	if start_index < 0:
+		return _walk_path_failure("start_blocked", "起点附近没有可接入的导航节点", radius)
+	var goal_result := _select_goal_nav_node(data, start_index, to_world, radius)
+	if not bool(goal_result.get("ok", false)):
+		return _walk_path_failure(
+			String(goal_result.get("reason", "goal_blocked")),
+			String(goal_result.get("reason_text", "没有可达终点")),
+			radius)
+	var goal_index: int = int(goal_result["node"])
+	var indices := _find_grid_path(data, start_index, goal_index)
+	if indices.is_empty():
+		return _walk_path_failure("no_path", "起点与目标之间没有满足体型的通路", radius)
+
+	var final_goal: Vector2 = goal_result["goal"]
+	var projected: bool = bool(goal_result["projected"])
+	var route: Array[Vector2] = [from_world]
+	for node_index in indices:
+		var point := _nav_index_to_world(data, node_index)
+		if route[route.size() - 1].distance_to(point) > 0.001:
+			route.append(point)
+	if route[route.size() - 1].distance_to(final_goal) > 0.001:
+		route.append(final_goal)
+	var path := _smooth_walk_route(route, radius)
+	var raw := PackedVector2Array()
+	raw.resize(route.size())
+	for index in range(route.size()):
+		raw[index] = route[index]
+	var path_length := 0.0
+	var previous := from_world
+	for point in path:
+		path_length += previous.distance_to(point)
+		previous = point
+	return {
+		"ok": true,
+		"path": path,
+		"raw_path": raw,
+		"goal": final_goal,
+		"projected": projected,
+		"reason": "ok",
+		"reason_text": "",
+		"radius": radius,
+		"direct": false,
+		"path_length": path_length,
+		"used_astar": true,
+	}
+
+
+func _walk_path_failure(reason: String, reason_text: String, radius: float) -> Dictionary:
+	return {
+		"ok": false,
+		"path": PackedVector2Array(),
+		"raw_path": PackedVector2Array(),
+		"goal": Vector2.ZERO,
+		"projected": false,
+		"reason": reason,
+		"reason_text": reason_text,
+		"radius": radius,
+		"direct": false,
+		"path_length": INF,
+		"used_astar": false,
+	}
+
+
+## 步行到达成本查询：直线胶囊可通时返回直达距离；被挡时用同一半径的路径长度。
+## 结果字典字段：ok、distance / path_length、direct、projected、goal、goal_gap、reason、used_astar。
+## 被挡查询按地形版本、精确半径、起终导航网格格与量化位置缓存，跨帧/跨调用共享。
+func find_walk_cost(
+	from_world: Vector2, to_world: Vector2, radius: float, assume_blocked: bool = false
+) -> Dictionary:
+	var key := _walk_cost_cache_key(from_world, to_world, radius)
+	if _walk_cost_cache.has(key):
+		_perf_hit(5)
+		return _walk_cost_cache[key]
+	var started_us := _perf_start()
+	var result := _compute_walk_cost(from_world, to_world, radius, assume_blocked)
+	_perf_stop(4, started_us)
+	if _walk_cost_cache.size() >= WALK_COST_CACHE_LIMIT:
+		_walk_cost_cache.clear()
+	_walk_cost_cache[key] = result
+	return result
+
+
+## 导航网格格坐标；供缓存键与调用方标识起终网格。
+func nav_cell_at(position: Vector2) -> Vector2i:
+	var subcell_size := cell_size / float(_nav_subdivisions)
+	var local := position - field_bounds.position
+	var cell := Vector2i(
+		int(floor(local.x / subcell_size)),
+		int(floor(local.y / subcell_size)))
+	return Vector2i(
+		clampi(cell.x, 0, _nav_size.x - 1),
+		clampi(cell.y, 0, _nav_size.y - 1))
+
+
+func _walk_cost_cache_key(from_world: Vector2, to_world: Vector2, radius: float) -> String:
+	var start_cell := nav_cell_at(from_world)
+	var goal_cell := nav_cell_at(to_world)
+	return "v%d|r%s|s%d,%d|e%d,%d|f%.2f,%.2f|t%.2f,%.2f" % [
+		revision, var_to_str(radius), start_cell.x, start_cell.y, goal_cell.x, goal_cell.y,
+		snappedf(from_world.x, 0.01), snappedf(from_world.y, 0.01),
+		snappedf(to_world.x, 0.01), snappedf(to_world.y, 0.01)]
+
+
+func _compute_walk_cost(
+	from_world: Vector2, to_world: Vector2, radius: float, assume_blocked: bool
+) -> Dictionary:
+	var path_result := _find_walk_path(from_world, to_world, radius, assume_blocked)
+	if not bool(path_result.get("ok", false)):
+		return {
+			"ok": false,
+			"distance": INF,
+			"path_length": INF,
+			"direct": false,
+			"projected": false,
+			"goal": from_world,
+			"goal_gap": INF,
+			"reason": String(path_result.get("reason", "no_path")),
+			"reason_text": String(path_result.get("reason_text", "没有可达路径")),
+			"used_astar": false,
+		}
+	var goal: Vector2 = path_result["goal"]
+	var path_length := float(path_result.get("path_length", INF))
+	return {
+		"ok": true,
+		"distance": path_length,
+		"path_length": path_length,
+		"direct": bool(path_result.get("direct", false)),
+		"projected": bool(path_result.get("projected", false)),
+		"goal": goal,
+		"goal_gap": goal.distance_to(to_world),
+		"reason": "ok",
+		"reason_text": "",
+		"used_astar": bool(path_result.get("used_astar", false)),
+	}
+
+
+## 按同一半径对原始路线做贪心视线捷径平滑；每段捷径都用胶囊通行查询验证。
+func _smooth_walk_route(route: Array[Vector2], radius: float) -> PackedVector2Array:
+	var result := PackedVector2Array()
+	if route.size() <= 1:
+		return result
+	var last := route.size() - 1
+	var anchor := 0
+	while anchor < last:
+		var next := anchor + 1
+		for candidate in range(last, anchor, -1):
+			if _has_walkable_clear_line(route[anchor], route[candidate], radius):
+				next = candidate
+				break
+		result.append(route[next])
+		anchor = next
+	return result
+
+
+## 按精确半径取导航数据；首次使用时只建立空的节点/边缓存，节点状态与连通分量继续按需计算。
+func _get_nav_data(radius: float) -> NavData:
+	var key := radius
+	if _nav_data_cache.has(key):
+		return _nav_data_cache[key]
+	var data := NavData.new()
+	data.radius = radius
+	data.subdivisions = _nav_subdivisions
+	data.size = _nav_size
+	data.subcell_size = cell_size / float(_nav_subdivisions)
+	var count := data.node_count()
+	data.node_state.resize(count)
+	data.components.resize(count)
+	data.edge_state.resize(count * 8)
+	data.g_score.resize(count)
+	data.parent.resize(count)
+	data.stamp.resize(count)
+	data.closed_stamp.resize(count)
+	_nav_data_cache[key] = data
+	return data
+
+
+func _nav_index(data: NavData, cell: Vector2i) -> int:
+	return cell.y * data.size.x + cell.x
+
+
+func _nav_index_to_cell(data: NavData, index: int) -> Vector2i:
+	return Vector2i(index % data.size.x, index / data.size.x)
+
+
+func _nav_index_to_world(data: NavData, index: int) -> Vector2:
+	return _nav_cell_to_world(data, _nav_index_to_cell(data, index))
+
+
+func _nav_cell_to_world(data: NavData, cell: Vector2i) -> Vector2:
+	return field_bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * data.subcell_size
+
+
+func _world_to_nav_cell(data: NavData, position: Vector2) -> Vector2i:
+	var local := position - field_bounds.position
+	var cell := Vector2i(
+		int(floor(local.x / data.subcell_size)),
+		int(floor(local.y / data.subcell_size)))
+	return Vector2i(
+		clampi(cell.x, 0, data.size.x - 1),
+		clampi(cell.y, 0, data.size.y - 1))
+
+
+func _nav_cell_in_bounds(data: NavData, cell: Vector2i) -> bool:
+	return cell.x >= 0 and cell.y >= 0 and cell.x < data.size.x and cell.y < data.size.y
+
+
+func _nav_node_state(data: NavData, index: int) -> int:
+	var state := int(data.node_state[index])
+	if state != 0:
+		return state
+	var cell := _nav_index_to_cell(data, index)
+	var blocked := not _has_walkable_clear_line(
+		_nav_cell_to_world(data, cell), _nav_cell_to_world(data, cell), data.radius)
+	state = 2 if blocked else 1
+	data.node_state[index] = state
+	return state
+
+
+## 乐观连通分量：只按自由节点八邻接标记，不校验边胶囊；用于在 A* 前尽早拒绝分属不同自由区域的查询。
+func _ensure_nav_component(data: NavData, index: int) -> int:
+	if int(data.components[index]) > 0:
+		return int(data.components[index])
+	if _nav_node_state(data, index) != 1:
+		return 0
+	var component := data.next_component
+	data.next_component += 1
+	data.components[index] = component
+	var stack: Array[int] = [index]
+	while not stack.is_empty():
+		var current: int = stack.pop_back()
+		var cell := _nav_index_to_cell(data, current)
+		for dir in _NAV_DIRS:
+			var neighbor_cell := cell + dir
+			if not _nav_cell_in_bounds(data, neighbor_cell):
+				continue
+			var neighbor := _nav_index(data, neighbor_cell)
+			if int(data.components[neighbor]) != 0:
+				continue
+			if _nav_node_state(data, neighbor) != 1:
+				continue
+			data.components[neighbor] = component
+			stack.append(neighbor)
+	return component
+
+
+## 以中心格向外逐圈枚举格子；同一圈内不再全图线性扫描。
+func _ring_cells(center: Vector2i, ring: int, size: Vector2i) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	if ring == 0:
+		if center.x >= 0 and center.y >= 0 and center.x < size.x and center.y < size.y:
+			cells.append(center)
+		return cells
+	for x in range(center.x - ring, center.x + ring + 1):
+		var top := Vector2i(x, center.y - ring)
+		if top.x >= 0 and top.y >= 0 and top.x < size.x and top.y < size.y:
+			cells.append(top)
+		var bottom := Vector2i(x, center.y + ring)
+		if bottom.x >= 0 and bottom.y >= 0 and bottom.x < size.x and bottom.y < size.y:
+			cells.append(bottom)
+	for y in range(center.y - ring + 1, center.y + ring):
+		var left := Vector2i(center.x - ring, y)
+		if left.x >= 0 and left.y >= 0 and left.x < size.x and left.y < size.y:
+			cells.append(left)
+		var right := Vector2i(center.x + ring, y)
+		if right.x >= 0 and right.y >= 0 and right.x < size.x and right.y < size.y:
+			cells.append(right)
+	return cells
+
+
+func _max_ring_around(center: Vector2i, size: Vector2i) -> int:
+	return maxi(
+		maxi(center.x, size.x - 1 - center.x),
+		maxi(center.y, size.y - 1 - center.y))
+
+
+## 找到能从实际位置直接（胶囊）接入且可通行的最近导航节点；不盲目退回起点格中心。
+func _find_start_nav_node(data: NavData, from_world: Vector2, radius: float) -> int:
+	var center := _world_to_nav_cell(data, from_world)
+	var max_ring := _max_ring_around(center, data.size)
+	for ring in range(0, max_ring + 1):
+		var best_index := -1
+		var best_distance := INF
+		for cell in _ring_cells(center, ring, data.size):
+			var index := _nav_index(data, cell)
+			if _nav_node_state(data, index) != 1:
+				continue
+			var node_world := _nav_cell_to_world(data, cell)
+			var distance := node_world.distance_squared_to(from_world)
+			if distance >= best_distance:
+				continue
+			if not _has_walkable_clear_line(from_world, node_world, radius):
+				continue
+			best_distance = distance
+			best_index = index
+		if best_index >= 0:
+			return best_index
+	return -1
+
+
+## 选择终点导航节点：目标可站立时尽量保留精确终点；目标在障碍内时投影到与起点同分量的最近可用节点。
+func _select_goal_nav_node(
+	data: NavData, start_index: int, target_world: Vector2, radius: float
+) -> Dictionary:
+	var start_component := _ensure_nav_component(data, start_index)
+	var center := _world_to_nav_cell(data, target_world)
+	var target_standable := is_standable_circle(target_world, radius)
+	var projection_key := Vector3i(center.x, center.y, start_component)
+	if not target_standable and data.projection_cache.has(projection_key):
+		return data.projection_cache[projection_key]
+	if target_standable:
+		var center_index := _nav_index(data, center)
+		if _nav_node_state(data, center_index) == 1:
+			var center_component := _ensure_nav_component(data, center_index)
+			if center_component != start_component:
+				return {
+					"ok": false,
+					"reason": "disconnected",
+					"reason_text": "目标所在区域与起点不连通",
+				}
+			if _has_walkable_clear_line(
+				_nav_cell_to_world(data, center), target_world, radius):
+				return {"ok": true, "node": center_index, "goal": target_world, "projected": false}
+
+	var max_ring := _max_ring_around(center, data.size)
+	var saw_free := false
+	var fallback_index := -1
+	var fallback_distance := INF
+	for ring in range(0, max_ring + 1):
+		for cell in _ring_cells(center, ring, data.size):
+			var index := _nav_index(data, cell)
+			if _nav_node_state(data, index) != 1:
+				continue
+			saw_free = true
+			if _ensure_nav_component(data, index) != start_component:
+				continue
+			var node_world := _nav_cell_to_world(data, cell)
+			if not target_standable:
+				var projected_result := {
+					"ok": true, "node": index, "goal": node_world, "projected": true,
+				}
+				data.projection_cache[projection_key] = projected_result
+				return projected_result
+			if _has_walkable_clear_line(node_world, target_world, radius):
+				return {"ok": true, "node": index, "goal": target_world, "projected": false}
+			var distance := node_world.distance_squared_to(target_world)
+			if distance < fallback_distance:
+				fallback_distance = distance
+				fallback_index = index
+	if target_standable and fallback_index >= 0:
+		return {
+			"ok": true,
+			"node": fallback_index,
+			"goal": _nav_index_to_world(data, fallback_index),
+			"projected": true,
+		}
+	if not saw_free:
+		var blocked_result := {
+			"ok": false,
+			"reason": "goal_blocked",
+			"reason_text": "目标位于障碍内且附近没有可站立位置",
+		}
+		if not target_standable:
+			data.projection_cache[projection_key] = blocked_result
+		return blocked_result
+	var disconnected_result := {
+		"ok": false,
+		"reason": "disconnected",
+		"reason_text": "目标所在区域与起点不连通",
+	}
+	if not target_standable:
+		data.projection_cache[projection_key] = disconnected_result
+	return disconnected_result
+
+
+func _nav_heuristic(data: NavData, index: int, goal_index: int) -> float:
+	var cell := _nav_index_to_cell(data, index)
+	var goal := _nav_index_to_cell(data, goal_index)
+	var dx := absi(cell.x - goal.x)
+	var dy := absi(cell.y - goal.y)
+	return float(dx + dy) + (1.41421356 - 2.0) * float(mini(dx, dy))
+
+
+func _heap_push_nav(data: NavData, node: int, score: float) -> void:
+	data.heap_nodes.append(node)
+	data.heap_f.append(score)
+	var index := data.heap_nodes.size() - 1
+	while index > 0:
+		var parent_index := (index - 1) / 2
+		if data.heap_f[parent_index] <= score:
+			break
+		data.heap_nodes[index] = data.heap_nodes[parent_index]
+		data.heap_f[index] = data.heap_f[parent_index]
+		index = parent_index
+	data.heap_nodes[index] = node
+	data.heap_f[index] = score
+
+
+func _heap_pop_nav(data: NavData) -> int:
+	var count := data.heap_nodes.size()
+	var top := int(data.heap_nodes[0])
+	var last_node := int(data.heap_nodes[count - 1])
+	var last_score := data.heap_f[count - 1]
+	data.heap_nodes.resize(count - 1)
+	data.heap_f.resize(count - 1)
+	count -= 1
+	if count > 0:
+		var index := 0
+		while true:
+			var left := index * 2 + 1
+			if left >= count:
+				break
+			var right := left + 1
+			var child := left
+			if right < count and data.heap_f[right] < data.heap_f[left]:
+				child = right
+			if data.heap_f[child] >= last_score:
+				break
+			data.heap_nodes[index] = data.heap_nodes[child]
+			data.heap_f[index] = data.heap_f[child]
+			index = child
+		data.heap_nodes[index] = last_node
+		data.heap_f[index] = last_score
+	return top
+
+
+func _nav_edge_clear(
+	data: NavData, from_index: int, to_index: int, from_cell: Vector2i, dir_index: int
+) -> bool:
+	var key := from_index * 8 + dir_index
+	var state := int(data.edge_state[key])
+	if state == 0:
+		var to_cell := from_cell + _NAV_DIRS[dir_index]
+		var clear := _has_walkable_clear_line(
+			_nav_cell_to_world(data, from_cell), _nav_cell_to_world(data, to_cell), data.radius)
+		state = 1 if clear else 2
+		data.edge_state[key] = state
+		data.edge_state[to_index * 8 + _NAV_DIR_OPPOSITE[dir_index]] = state
+	return state == 1
+
+
+func _find_grid_path(data: NavData, start_index: int, goal_index: int) -> PackedInt32Array:
+	if start_index == goal_index:
+		return PackedInt32Array([start_index])
+	var cache_key := start_index * data.node_count() + goal_index
+	if data.grid_path_cache.has(cache_key):
+		return data.grid_path_cache[cache_key]
+	data.search_id += 1
+	var search_id := data.search_id
+	data.heap_nodes.resize(0)
+	data.heap_f.resize(0)
+	data.stamp[start_index] = search_id
+	data.g_score[start_index] = 0.0
+	data.parent[start_index] = -1
+	_heap_push_nav(data, start_index, _nav_heuristic(data, start_index, goal_index))
+	while data.heap_nodes.size() > 0:
+		var current := _heap_pop_nav(data)
+		if int(data.closed_stamp[current]) == search_id:
+			continue
+		data.closed_stamp[current] = search_id
+		if current == goal_index:
+			var result := PackedInt32Array()
+			var back := current
+			while back >= 0:
+				result.append(back)
+				back = int(data.parent[back])
+			result.reverse()
+			if data.grid_path_cache.size() >= GRID_PATH_CACHE_LIMIT:
+				data.grid_path_cache.clear()
+			data.grid_path_cache[cache_key] = result
+			return result
+		var cell := _nav_index_to_cell(data, current)
+		for dir_index in range(_NAV_DIRS.size()):
+			var dir := _NAV_DIRS[dir_index]
+			var next_cell := cell + dir
+			if not _nav_cell_in_bounds(data, next_cell):
+				continue
+			var next_index := _nav_index(data, next_cell)
+			if _nav_node_state(data, next_index) != 1:
+				continue
+			if dir.x != 0 and dir.y != 0:
+				var side_a_cell := Vector2i(cell.x + dir.x, cell.y)
+				var side_b_cell := Vector2i(cell.x, cell.y + dir.y)
+				if not _nav_cell_in_bounds(data, side_a_cell) or not _nav_cell_in_bounds(data, side_b_cell):
+					continue
+				if _nav_node_state(data, _nav_index(data, side_a_cell)) != 1:
+					continue
+				if _nav_node_state(data, _nav_index(data, side_b_cell)) != 1:
+					continue
+			if not _nav_edge_clear(data, current, next_index, cell, dir_index):
+				continue
+			var tentative := data.g_score[current] + float(_NAV_DIR_COSTS[dir_index])
+			if int(data.stamp[next_index]) != search_id or tentative + 0.0001 < data.g_score[next_index]:
+				data.stamp[next_index] = search_id
+				data.g_score[next_index] = tentative
+				data.parent[next_index] = current
+				_heap_push_nav(
+					data, next_index, tentative + _nav_heuristic(data, next_index, goal_index))
+	var empty_path := PackedInt32Array()
+	if data.grid_path_cache.size() >= GRID_PATH_CACHE_LIMIT:
+		data.grid_path_cache.clear()
+	data.grid_path_cache[cache_key] = empty_path
+	return empty_path
 
 
 ## 找到线段与墙类或弹力墙形状的最早碰撞；没有碰撞时返回空字典。
@@ -671,89 +1331,3 @@ func _is_point_in_outer_bounds(point: Vector2) -> bool:
 func _cell_rect_world(cell: Vector2i) -> Rect2:
 	var origin := field_bounds.position + Vector2(cell) * cell_size
 	return Rect2(origin, Vector2(cell_size, cell_size))
-
-
-func _world_to_nav(position: Vector2) -> Vector2i:
-	var subcell_size := cell_size / float(_nav_subdivisions)
-	var local := position - field_bounds.position
-	var nav_cell := Vector2i(
-		int(floor(local.x / subcell_size)),
-		int(floor(local.y / subcell_size))
-	)
-	return Vector2i(
-		clampi(nav_cell.x, 0, _nav_size.x - 1),
-		clampi(nav_cell.y, 0, _nav_size.y - 1)
-	)
-
-
-func _nav_to_world(nav_cell: Vector2i) -> Vector2:
-	var subcell_size := cell_size / float(_nav_subdivisions)
-	return field_bounds.position + (Vector2(nav_cell) + Vector2(0.5, 0.5)) * subcell_size
-
-
-func _is_nav_point_blocked(nav_cell: Vector2i) -> bool:
-	if (
-		nav_cell.x < 0
-		or nav_cell.y < 0
-		or nav_cell.x >= _nav_size.x
-		or nav_cell.y >= _nav_size.y
-	):
-		return true
-
-	var subcell_size := cell_size / float(_nav_subdivisions)
-	var local_center := (Vector2(nav_cell) + Vector2(0.5, 0.5)) * subcell_size
-	var cell := Vector2i(
-		int(floor(local_center.x / cell_size)),
-		int(floor(local_center.y / cell_size))
-	)
-	if walls.has(cell) or bounce_walls.has(cell):
-		return true
-	var cell_rect := Rect2(Vector2(cell) * cell_size, Vector2(cell_size, cell_size))
-	if slopes.has(cell) and MapPreset.point_in_slope_triangle(
-		local_center,
-		cell_rect,
-		int(slopes[cell])
-	):
-		return true
-	if bounce_slopes.has(cell) and MapPreset.point_in_slope_triangle(
-		local_center,
-		cell_rect,
-		int(bounce_slopes[cell])
-	):
-		return true
-	if round_walls.has(cell) and MapPreset.point_in_round_wall(
-		local_center,
-		cell_rect,
-		int(round_walls[cell])
-	):
-		return true
-	if bounce_round_walls.has(cell) and MapPreset.point_in_round_wall(
-		local_center,
-		cell_rect,
-		int(bounce_round_walls[cell])
-	):
-		return true
-	if cylinders.has(cell) and local_center.distance_squared_to(cell_rect.get_center()) <= (
-		cell_size * 0.5 * cell_size * 0.5
-	):
-		return true
-	if bounce_cylinders.has(cell) and local_center.distance_squared_to(cell_rect.get_center()) <= (
-		cell_size * 0.5 * cell_size * 0.5
-	):
-		return true
-	return false
-
-
-func _nearest_walkable_nav(nav_cell: Vector2i) -> Vector2i:
-	var best := nav_cell
-	var best_distance := INF
-	for y in range(_nav_size.y):
-		for x in range(_nav_size.x):
-			var candidate := Vector2i(x, y)
-			if _is_nav_point_blocked(candidate):
-				continue
-			var distance := Vector2(candidate - nav_cell).length_squared()
-			if distance < best_distance:
-				best_distance = distance
-				best = candidate
-	return best

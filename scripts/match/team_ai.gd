@@ -27,6 +27,9 @@ func update(world: WorldView, delta: float) -> void:
 	if reaction_time > 0.0:
 		_decision_timer -= delta
 		if _decision_timer > 0.0:
+			# 刷新间隔内保持既有目标与技能意图，只让路径跟随安全推进，不再读取新局面做目标决策。
+			for controller in controllers:
+				controller.hold_movement(world, delta, false)
 			return
 		_decision_timer = reaction_time
 
@@ -99,7 +102,8 @@ func _find_best(world: WorldView) -> AiController:
 
 ## 认领评分：完成第一次有效普通击打的有效触球成本，越小越适合去争球；不可触球返回 INF。
 ## 成本按共享触球时间模型换算成移速距离（秒 × 最大移速），保留原有 chaser_switch_margin 的像素语义。
-## 门将沿用自身主动接球条件并把接球点交给同一套比较；前锋按球路预测与击打冷却共同计算。
+## 前锋与门将都使用带体型的路径到达成本：前锋走 estimate_normal_touch，门将走主动接球估算的
+## effective_distance；门将的接球条件、出击范围、时间竞速与路径不可达共用同一口径。
 func _claim_distance(world: WorldView, controller: AiController) -> float:
 	var snapshot := world.find_unit(controller.unit)
 	if snapshot == null or snapshot.stunned:
@@ -107,10 +111,12 @@ func _claim_distance(world: WorldView, controller: AiController) -> float:
 	var velocity_scale := clampf(1.0 - controller.prediction_error, 0.0, 1.0)
 	var touch_time := INF
 	if controller.role == AiController.Role.GOALKEEPER:
-		var keeper_target := controller.get_keeper_claim_target(world, snapshot)
-		if keeper_target == Vector2.INF:
+		var keeper := controller.get_keeper_claim_estimate(world, snapshot)
+		if not bool(keeper.get("ok", false)):
 			return INF
-		var travel := snapshot.position.distance_to(keeper_target) / maxf(snapshot.move_speed, 0.001)
+		var travel := float(keeper.get("effective_distance", INF)) / maxf(snapshot.move_speed, 0.001)
+		if travel == INF:
+			return INF
 		touch_time = maxf(snapshot.strike_cooldown_left, travel)
 	else:
 		var touch := world.estimate_normal_touch(snapshot, velocity_scale)

@@ -142,7 +142,7 @@ func _choose_rocket_charge_hit_option(
 			continue
 
 		var advantage := ai._evaluate_enemy_skill_advantage(
-			world, other, charge.wall_slam_damage, true, ai.heavy_punch_ball_range)
+			world, other, charge.get_damage(self_state.unit), true, ai.heavy_punch_ball_range)
 		var score := float(advantage["value"])
 		score += 0.25 * (1.0 - clampf(contact_travel / maxf(full_distance, 0.001), 0.0, 1.0))
 		if score <= best_score:

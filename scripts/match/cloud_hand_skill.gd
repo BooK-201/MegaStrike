@@ -10,16 +10,14 @@ extends Skill
 @export var reach: float = 64.0
 ## 矩形垂直于攻击方向的宽度，单位：像素。
 @export var width: float = 44.0
-## 每个目标受到的伤害。
-@export var damage: float = 18.0
-## 轻攻击在目标生命值归零或这一下打到零时使用的击退速度，单位：像素/秒。
-@export var knockback_speed: float = 220.0
 ## 致命轻攻击的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.25
-## 命中球时赋予球的击飞速度，方向沿施放方向，单位：像素/秒。
-@export var ball_kick_speed: float = 280.0
 ## 命中后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.1
+
+
+func _init() -> void:
+	knockback_multiplier = 1.43
 
 
 ## 瞬间结算一次矩形轻攻击，并显示短暂的通用矩形范围。
@@ -63,6 +61,9 @@ func _spawn_range_visual(unit: Unit, slot: int, attack_direction: Vector2) -> vo
 func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 	var attack_reach := maxf(reach, 0.0)
 	var half_width := maxf(width, 0.0) * 0.5
+	var skill_damage := maxf(get_damage(unit), 0.0)
+	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
+	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
 
 	for node in unit.get_tree().get_nodes_in_group(Unit.GROUP_NAME):
 		var target := node as Unit
@@ -71,7 +72,7 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 		var offset := target.global_position - unit.global_position
 		if not _point_in_rect(offset, attack_direction, target.get_body_radius(), attack_reach, half_width):
 			continue
-		target.take_light_hit(damage, attack_direction, knockback_speed, knockback_duration, unit)
+		target.take_light_hit(skill_damage, attack_direction, skill_knockback, knockback_duration, unit)
 
 	for node in unit.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 		var turret := node as SkillTurret
@@ -80,7 +81,7 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 		var offset := turret.global_position - unit.global_position
 		if not _point_in_rect(offset, attack_direction, turret.get_body_radius(), attack_reach, half_width):
 			continue
-		turret.take_damage(damage)
+		turret.take_damage(skill_damage)
 
 	var ball := SkillArea._find_ball_in_region(
 		unit, unit.global_position, sqrt(attack_reach * attack_reach + half_width * half_width) + 32.0)
@@ -89,7 +90,7 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 	var ball_offset := ball.global_position - unit.global_position
 	if not _point_in_rect(ball_offset, attack_direction, ball.get_radius(), attack_reach, half_width):
 		return
-	ball.redirect(maxf(ball_kick_speed, 0.0), attack_direction, unit)
+	ball.redirect(skill_ball_speed, attack_direction, unit)
 
 
 ## 目标圆是否进入从施放者中心向前延伸的矩形；与重拳使用相同的体型边缘容差。

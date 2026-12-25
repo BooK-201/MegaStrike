@@ -88,7 +88,7 @@ func _choose_balloon_option(
 			if other.position.distance_to(predicted_end) > balloon.max_radius + other.body_radius:
 				continue
 			var advantage := ai._evaluate_enemy_skill_advantage(
-				world, other, balloon.max_damage, false, ai.heavy_punch_ball_range)
+				world, other, balloon.get_damage(self_state.unit), false, ai.heavy_punch_ball_range)
 			value += maxf(float(advantage["value"]), 0.25) * (1.0 if hit_count == 0 else 0.7)
 			if hit_count == 0:
 				purpose = String(advantage["purpose"])
@@ -134,7 +134,7 @@ func _explosion_ball_contact(
 	world: WorldView, self_state: WorldView.UnitSnapshot, balloon: BalloonSkill,
 	aim_direction: Vector2, predicted_end: Vector2
 ) -> ActualBallContact:
-	if world.ball_attack_protected or balloon.ball_kick_speed <= 0.0:
+	if world.ball_attack_protected or balloon.get_ball_kick_speed(self_state.unit) <= 0.0:
 		return null
 	var ball_point := world.predict_ball_position(balloon.lifetime, 1.0)
 	if predicted_end.distance_to(ball_point) > balloon.max_radius + world.ball_radius:
@@ -146,5 +146,5 @@ func _explosion_ball_contact(
 			out_direction = self_state.unit.facing
 	return ActualBallContact.make(
 		true, 0.45, ball_point, out_direction.normalized(),
-		balloon.ball_kick_speed, ActualBallContact.Kind.INCIDENTAL,
+		balloon.get_ball_kick_speed(self_state.unit), ActualBallContact.Kind.INCIDENTAL,
 		ActualBallContact.Source.APPROXIMATION)

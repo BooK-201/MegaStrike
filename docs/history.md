@@ -1104,6 +1104,12 @@
 - 技能（D-188、D-189）：新增 6 个技能脚本、3 个效果脚本与 6 个 AI 评估器；为让新技能在 GitHub 基底的旧接口上工作，`Skill` 增加 `damage_multiplier`/`knockback_multiplier`/`lifesteal_ratio` 与 `get_damage()`/`get_ball_kick_speed()`/`get_knockback_speed()`（既有技能数值不变），`Unit` 与 `SpeedBoostRuntime` 增加不绑定栏位的外部加速（蝶舞），`WorldView.UnitSnapshot`/`Pitch` 增加 `active_dog_count` 与 `get_unit_reaction_time()`（适配控制器 `reaction_time`），狗狗追球寻路改用现有 `TerrainMap.find_path()`/`has_walkable_line()` 与 `is_standable_circle()`；共享技能表新增六个技能，`AiController` 注册新评估器并加入狗狗数量上限检查。
 - 文档同步：`docs/design_decisions.md` 顺延追加 D-187～D-189；`docs/match.md` 更新第 0 节、3.3.2、3.5.2、3.10 与新增 7.31、7.32；`project_index.md` 更新 match 摘要、目录树与主题路由；本文件。`docs/design_decisions.md` 原 D-185/D-186 透视决策保持不变。
 - 只读验证：`--headless --import`、`pitch.tscn` 120 帧 smoke、`map_editor.tscn` 10 帧 smoke 退出码均为 0 且无项目 `ERROR` / `SCRIPT ERROR`；未做窗口验证，技能实际命中/治疗/连锁、狗狗追球踢球与 AI 决策、地图编辑器交互和透视画面表现仍需窗口运行确认。
+## 2026-12-25：恢复本地 D-180～D-184 实现并顺延为 D-190～D-193
+
+- 起因：用户明确此前丢弃的本地 D-180～D-184 必须实际实现并保留记录；`origin/main` 的 D-180～D-186 已用于透视 3D 决策，故按新编号顺延记录：原 D-180→D-190（伤害与击退公式、技能试验场参数）、原 D-182→D-191（AI 能力分层与淘汰赛种子强度）、原 D-183→D-192（AI 寻路阶段一）、原 D-184→D-193（AI 寻路阶段二）；原 D-181 的三个技能并入既有 D-188。
+- 代码恢复：从本地备份 `backup/local-2026-12-24-work` 恢复 D-180～D-184 的全部实现并保留 GitHub 最新的透视 3D 改动；`unit.gd` 合并攻击力球速收缩、技能伤害/击退换算与外部加速，`pitch.gd` 合并 AI 能力解析、对手种子、寻路观测与反应延迟并保留透视相机导演，`game_flow.gd` 合并对手种子传递与内容缩放投影刷新，`skill_balloon.gd` 合并统一伤害公式与透视绘制；`terrain_map.gd`、`world_view.gd`、`ai_move_policy.gd`、`team_ai.gd`、`ai_controller.gd`、`ai_jump_evaluator.gd`、`ai_perf_sampler.gd`、`tournament_state.gd`、`ai_observation.gd`、`skill_lab.gd`、全部技能脚本与 AI 评估器、共享技能表及 `skill_preview.gd` 的新技能预览均已恢复（预览改用 `PitchDraw`，兼容透视覆盖层）。
+- 文档同步：`docs/design_decisions.md` 将原本地 D-180～D-186 决策行顺延/合并为 D-187～D-193；`docs/match.md` 合并本地完整实现文档与透视 3D 文档并统一新编号；`docs/flow.md`、`docs/run.md` 同步 AI 能力与对手种子（D-191）；`project_index.md` 更新匹配摘要与 AI 主题路由；本文件。
+- 只读验证：`--headless --import`、`pitch.tscn`、`map_editor.tscn`、`ai_observation.tscn`、`skill_lab.tscn` 单场景 smoke 退出码均为 0 且无项目 `ERROR` / `SCRIPT ERROR`；未做窗口验证，伤害/击退手感、AI 能力差异、寻路行为、技能预览与实际命中仍需运行观察。
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

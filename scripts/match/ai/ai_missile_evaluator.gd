@@ -21,8 +21,9 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			continue
 		var option := ai._choose_projectile_target(
 			world, self_state, missile.projectile_speed, missile.max_distance,
-			SkillMissile.RADIUS, missile.damage, ai.missile_enemy_ball_range,
-			missile.cooldown, 0.0, 1, "飞弹|%d" % slot, missile.ball_kick_speed)
+			SkillMissile.RADIUS, missile.get_damage(self_state.unit), ai.missile_enemy_ball_range,
+			missile.cooldown, 0.0, 1, "飞弹|%d" % slot,
+			missile.get_ball_kick_speed(self_state.unit))
 		if not option.has("direction"):
 			reason_code = String(option.get("reason_code", "no_target"))
 			reason_text = String(option.get("reason_text", "没有合适目标"))

@@ -13,16 +13,14 @@ extends Skill
 @export var reach: float = 72.0
 ## 矩形垂直于攻击方向的宽度，单位：像素。
 @export var width: float = 46.0
-## 每个目标受到的伤害。
-@export var damage: float = 30.0
-## 重攻击的击退速度，单位：像素/秒。
-@export var knockback_speed: float = 300.0
 ## 重攻击的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.3
-## 重攻击命中球时赋予球的击飞速度，方向沿施放方向，单位：像素/秒。
-@export var ball_kick_speed: float = 300.0
 ## 命中生效后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.12
+
+
+func _init() -> void:
+	knockback_multiplier = 4.29
 
 
 ## 进入站定前摇并开始冷却；前摇结束时由延迟回调结算命中。
@@ -81,6 +79,9 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 	var side := attack_direction.orthogonal()
 	var half_width := maxf(width, 0.0) * 0.5
 	var attack_reach := maxf(reach, 0.0)
+	var skill_damage := maxf(get_damage(unit), 0.0)
+	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
+	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
 
 	for node in unit.get_tree().get_nodes_in_group(Unit.GROUP_NAME):
 		var target := node as Unit
@@ -95,7 +96,7 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 		if absf(offset.dot(side)) - radius > half_width:
 			continue
 
-		target.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration, unit)
+		target.take_heavy_hit(skill_damage, attack_direction, skill_knockback, knockback_duration, unit)
 
 	for node in unit.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 		var turret := node as SkillTurret
@@ -108,7 +109,7 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 			continue
 		if absf(turret_offset.dot(side)) - turret_radius > half_width:
 			continue
-		turret.take_heavy_hit(damage, attack_direction, knockback_speed, knockback_duration)
+		turret.take_heavy_hit(skill_damage, attack_direction, skill_knockback, knockback_duration)
 
 	var ball := SkillArea._find_ball_in_region(
 		unit, unit.global_position, sqrt(attack_reach * attack_reach + half_width * half_width) + 32.0)
@@ -121,4 +122,4 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 		return
 	if absf(ball_offset.dot(side)) - ball_radius > half_width:
 		return
-	ball.redirect(maxf(ball_kick_speed, 0.0), attack_direction, unit)
+	ball.redirect(skill_ball_speed, attack_direction, unit)

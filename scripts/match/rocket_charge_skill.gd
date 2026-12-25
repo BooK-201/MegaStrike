@@ -20,18 +20,18 @@ const WINDUP_PREVIEW_NAME := "RocketChargeWindupPreview"
 @export var charge_duration: float = 3
 ## 主动停止或自然结束后的惯性减速时长，单位：秒。
 @export var stop_time: float = 1.5
-## 把顶住的目标撞到墙上时造成的伤害。
-@export var wall_slam_damage: float = 80.0
-## 提前停止时对被顶住目标的击退持续时间，单位：秒；击退初速度等于冲撞最高速度。
+## 提前停止时对被顶住目标的击退持续时间，单位：秒；击退初速度按技能击退公式计算。
 @export var stop_knockback_duration: float = 0.3
 ## 被顶住的目标撞墙或撞门结算后进入眩晕的持续时间，单位：秒。
 @export var wall_slam_stun_duration: float = 0.5
-## 撞墙/撞门伤害是轻攻击；目标没有生命值（含这一下打到 0）时的击退初速度，单位：像素/秒。
-@export var wall_slam_knockback_speed: float = 220.0
 ## 轻攻击击退的持续时间，单位：秒。
 @export var wall_slam_knockback_duration: float = 0.24
 ## 撞人判定矩形相对体型直径的倍率；同时放大矩形的宽度与长度。
 @export var capture_area_scale: float = 1.2
+
+
+func _init() -> void:
+	knockback_multiplier = 3.14
 
 
 ## 进入前摇并立即开始冷却；前摇结束后沿锁定方向开始冲锋。
@@ -81,11 +81,13 @@ func _begin_charge_after_windup(unit: Unit, token: int, direction: Vector2, slot
 	unit.end_skill_action(token)
 	var acceleration := maxf(acceleration_time, 0.0)
 	var total_duration := acceleration + maxf(charge_duration, 0.0)
+	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
 	unit.start_rocket_charge(
 		direction, maxf(charge_speed, 0.0), total_duration, maxf(stop_time, 0.0), slot,
-		acceleration, maxf(wall_slam_damage, 0.0), maxf(capture_area_scale, 0.01),
-		maxf(stop_knockback_duration, 0.0), maxf(wall_slam_stun_duration, 0.0),
-		maxf(wall_slam_knockback_speed, 0.0), maxf(wall_slam_knockback_duration, 0.0))
+		acceleration, maxf(get_damage(unit), 0.0), maxf(capture_area_scale, 0.01),
+		maxf(stop_knockback_duration, 0.0), skill_knockback,
+		maxf(wall_slam_stun_duration, 0.0), skill_knockback,
+		maxf(wall_slam_knockback_duration, 0.0))
 
 
 ## 最大冲撞距离（含逐渐加速阶段，不计惯性）；供 AI 与预览判断。

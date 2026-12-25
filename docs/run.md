@@ -23,7 +23,7 @@
 ## 0. 当前实现（部分）
 
 - `scripts/run/run_state.gd`：`RunState`（`RefCounted`）持有 `run_seed`、`map_pool_tag`、`roster`、`lineup`、`tournament`、金币 `coins`、最近奖金 `last_prize_awarded`、队伍种子随机流与独立地图随机流；`map_pool_tag` 由外部指定，为空时地图抽取退回全部地图；`start_new_run()` 生成玩家个体，再按种子抽取队友并清空上一届赛事；`start_tournament()` 启动 16 队赛事；`record_tournament_result(own_score, enemy_score, round_index)` 只结算当前轮的第一次玩家赛果，首次结算时发放本场奖金（D-173）与本场结束经验（D-179，记入 `last_experience_awarded`）并返回结算文案；`roll_next_map_index()` 供流程层每场准备前抽取地图索引；不再持有对手队伍随机流。
-- `scripts/run/tournament_state.gd`：`TournamentState`（`RefCounted`）保存 16 个参赛签位与四轮对局（每场 `a`、`b`、`winner`），提供当前轮次、玩家对手、逐场对阵、冠军与终局查询。`start()` 按 `BRACKET_SEED_ORDER` 与 `SEED_TEAM_PATHS` 建立对阵：玩家为 1 号种子，其余 15 席按队伍资源路径认队、复用现有预设队伍并用种子编号区分，因此设计工具里改队伍 id 不影响签表（D-146）；`record_player_result(player_won, round_index)` 只接受当前轮的第一次结算，同轮其他对局与玩家止步后的剩余轮次按种子序号较小者自动晋级（D-139）。8 号种子签位使用马戏团 `circus`，原烈焰队仍保留在 12 号种子（D-145）。
+- `scripts/run/tournament_state.gd`：`TournamentState`（`RefCounted`）保存 16 个参赛签位与四轮对局（每场 `a`、`b`、`winner`），提供当前轮次、玩家对手、逐场对阵、冠军与终局查询。`start()` 按 `BRACKET_SEED_ORDER` 与 `SEED_TEAM_PATHS` 建立对阵：玩家为 1 号种子，其余 15 席按队伍资源路径认队、复用现有预设队伍并用种子编号区分，因此设计工具里改队伍 id 不影响签表（D-146）；`record_player_result(player_won, round_index)` 只接受当前轮的第一次结算，同轮其他对局与玩家止步后的剩余轮次按种子序号较小者自动晋级（D-139）。8 号种子签位使用马戏团 `circus`，原烈焰队仍保留在 12 号种子（D-145）。`get_player_opponent_seed()` 从当前对手 `Entrant.seed` 返回种子序号（没有对手时为 0），供 `flow` 传给 `match` 作为敌方 AI 能力强度的唯一赛事来源（D-191）；本模块不计算 AI 能力数值，也不向 `match` 暴露赛事内部状态。
 - `scripts/run/unit_profile.gd`：`UnitProfile`（`RefCounted`）保存个体快照，字段为 `id`、`display_name`、`preset_id`、`tag`、AI 性格四轴（`ai_aggression`、`ai_showmanship`、`ai_teamwork`、`ai_composure`）、数值（含最大生命值 `max_health`）、已学会技能 `learned_skill_ids`、两个已装备技能 id（`skill_ids`）、各技能栏位的强化等级 `skill_enhancement_levels`（与 `skill_ids` 对齐）、`is_user`、等级 `level` 与当前等级经验 `experience`；AI 性格随模板拷贝且只影响 AI 决策偏好。
 - 等级与经验（D-070、D-179）：玩家与队友初始 `level = 1`、`experience = 0`；`get_experience_to_next_level()` 给出 1 级的 100 与之后每级多 50 的升级需求；`gain_experience()` 只累加经验，不自动升级、不扣除阈值，经验可超过当前等级阈值并无限保留溢出；经验在比赛中写回，随 Run 跨比赛保留，新 Run 从 1 级重新开始；经验本身不改变个体数值。升级由基地手动执行（`train_level_up()`，消耗当前等级经验阈值与奖金，提升等级、移动速度、攻击力与最大生命值），见第 0 节。
 - 个体数值在生成时从 `CharacterTemplate` 拷贝；模板只读，调整模板不影响已生成个体（D-019）。
@@ -241,10 +241,9 @@
 
 ### 8.2 难度
 
-- 主要由 `matches_played` 驱动。
-- 可调维度：对手属性、AI 反应、战术倾向、球速/场地参数。
-- 不通过直接削弱玩家守门员来提升难度。
-- 难度曲线与奖励曲线必须一起看，避免“越打越穷”。
+- 已实现（D-191）：赛事对局的敌方 AI 能力强度以当前对手的 `Entrant.seed` 为主要来源，`TournamentState.get_player_opponent_seed()` 只提供种子，具体的中性基底、种子修正与个体差异由 `match` 的 `Pitch.configure_opponent_seed()` 解析为四项 AI 能力修正；不接任何属性缩放（`ai_enemy_stat_scale` 保持现状且不被本机制读取）。
+- 首版只覆盖赛事对手种子的 AI 能力分层，不含站位质量、团队默契、复杂传球网络，也不按 `matches_played` 或轮次另造强度曲线。
+- 完整难度曲线、战术倾向与奖励曲线仍为后续设计/未实现：主要由 `matches_played` 驱动，可调维度包含对手属性、战术倾向、球速/场地参数等；不通过直接削弱玩家守门员来提升难度，难度曲线与奖励曲线必须一起看，避免“越打越穷”。
 
 ## 9. 接口契约
 

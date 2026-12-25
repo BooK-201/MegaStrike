@@ -25,14 +25,12 @@ const WALL_COLLISION_MASK: int = 1
 @export var travel_speed: float = 220.0
 ## 投射物与屏障从生成到消失的存在时间，单位：秒。
 @export var lifetime: float = 5.0
-## 投射物命中敌方角色或敌方炮台时造成的重攻击伤害。
-@export var damage: float = 18.0
-## 重攻击击退初速度，单位：像素/秒。
-@export var knockback_speed: float = 240.0
 ## 重攻击击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.25
-## 投射物命中球时把球击飞的速度，单位：像素/秒。
-@export var ball_kick_speed: float = 240.0
+
+
+func _init() -> void:
+	knockback_multiplier = 3.43
 
 
 ## 沿圆弧生成一排投射物，每枚落地后成为一块圆形屏障；所有屏障共用冷却。
@@ -53,6 +51,9 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 		return false
 	var barriers: Array[TofuBarrier] = []
 	var barrier_lifetime := unit.query_barrier_duration(lifetime, self)
+	var skill_damage := maxf(get_damage(unit), 0.0)
+	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
+	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
 	for placement in placements:
 		var radial_direction: Vector2 = placement["direction"]
 		var barrier := BARRIER_SCENE.instantiate() as TofuBarrier
@@ -62,7 +63,7 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 			return false
 		barrier.configure(
 			unit, slot, barrier_radius, travel_speed, barrier_lifetime,
-			damage, knockback_speed, knockback_duration, ball_kick_speed,
+			skill_damage, skill_knockback, knockback_duration, skill_ball_speed,
 			unit.global_position + radial_direction * float(placement["start_radius"]),
 			unit.global_position + radial_direction * float(placement["stop_radius"]))
 		field.add_child(barrier)

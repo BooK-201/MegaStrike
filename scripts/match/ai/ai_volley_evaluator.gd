@@ -16,12 +16,12 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			reason_code = "unavailable"
 			reason_text = block_reason
 			continue
-		var volley_damage := volley.damage * float(maxi(volley.shot_count, 1)) * 0.6
+		var volley_damage := volley.get_damage(self_state.unit) * float(maxi(volley.shot_count, 1)) * 0.6
 		var option := ai._choose_projectile_target(
 			world, self_state, volley.projectile_speed, volley.max_distance,
 			SkillMissile.RADIUS, volley_damage, ai.missile_enemy_ball_range,
 			volley.cooldown, 0.0, maxi(volley.shot_count, 1), "连射|%d" % slot,
-			volley.ball_kick_speed)
+			volley.get_ball_kick_speed(self_state.unit))
 		if not option.has("direction"):
 			reason_code = String(option.get("reason_code", "no_target"))
 			reason_text = String(option.get("reason_text", "没有合适目标"))

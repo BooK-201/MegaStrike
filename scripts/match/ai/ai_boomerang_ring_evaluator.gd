@@ -26,7 +26,7 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var heading: Vector2 = ai._apply_aim_error(world, option["direction"], 0.85)
 		var ball_contact := ai._line_ball_contact(
 			world, self_state.position, heading, float(option.get("travel", 0.0)),
-			ring.ring_radius, ring.ball_kick_speed, 0.0, 1.0,
+			ring.ring_radius, ring.get_ball_kick_speed(self_state.unit), 0.0, 1.0,
 			(ActualBallContact.Kind.INCIDENTAL if bool(option.get("enemy_hit", false))
 				else ActualBallContact.Kind.PRIMARY),
 			bool(option.get("ball_on_line", false)))
@@ -85,7 +85,7 @@ func _choose_ring_option(
 			if ai._distance_point_to_segment(other.position, self_state.position, end) > radius + other.body_radius:
 				continue
 			var advantage := ai._evaluate_enemy_skill_advantage(
-				world, other, ring.damage, false, ai.heavy_punch_ball_range)
+				world, other, ring.get_damage(self_state.unit), false, ai.heavy_punch_ball_range)
 			value += maxf(float(advantage["value"]), 0.25) * (1.0 if hit_count == 0 else 0.7)
 			if hit_count == 0:
 				purpose = String(advantage["purpose"])

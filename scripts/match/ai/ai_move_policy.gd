@@ -7,6 +7,17 @@ extends RefCounted
 enum SupportMode { RUN, REBOUND, COVER }
 enum Role { GOALKEEPER, FORWARD }
 
+## 目标明显变化的判定：按当前体型半径放大，并保留最小像素阈值。
+const PATH_RETARGET_RADIUS_SCALE := 1.5
+const PATH_RETARGET_MIN_DISTANCE := 16.0
+## 无实际位移判定与中间路点到达条件（结构性常量，不是玩法参数）。
+const PATH_STUCK_TIME := 0.35
+const PATH_PROGRESS_DISTANCE := 1.0
+const PATH_WAYPOINT_REACH_SCALE := 0.5
+const PATH_WAYPOINT_REACH_MIN := 4.0
+const PATH_PROBE_RADIUS_SCALE := 0.75
+const PATH_PROBE_MOVE_TIME_SCALE := 2.0
+
 var _ai_ref: WeakRef
 var ai: AiController:
 	get:
@@ -18,6 +29,29 @@ var _support_hold_left := 0.0
 var _keeper_target := Vector2.ZERO
 var _keeper_debug := "守位"
 
+## 路径跟随状态：最终目标、平滑/原始路径、当前路点、路径对应半径、失败原因与无进展记录。
+var _path_target := Vector2.ZERO
+var _path_goal := Vector2.ZERO
+var _path_raw := PackedVector2Array()
+var _path_points := PackedVector2Array()
+var _path_index := 0
+var _path_radius := -1.0
+var _path_status := "idle"
+var _path_reason := ""
+var _path_reason_text := ""
+var _path_projected := false
+var _path_planned_target := Vector2.ZERO
+var _path_planned_origin := Vector2.ZERO
+var _path_has_target := false
+var _steer_separation_weight := 0.0
+var _steer_arrival_radius := 0.0
+var _no_progress_time := 0.0
+var _no_progress_anchor := Vector2.ZERO
+var _no_progress_active := false
+var _no_progress_recoveries := 0
+var _progress_initialized := false
+var _holding_move := false
+
 
 func bind(controller) -> void:
 	_ai_ref = weakref(controller)
@@ -27,23 +61,76 @@ func reset() -> void:
 	_support_mode = SupportMode.RUN
 	_support_hold_left = 0.0
 	_keeper_debug = "守位"
+	_path_target = Vector2.ZERO
+	_path_goal = Vector2.ZERO
+	_path_raw = PackedVector2Array()
+	_path_points = PackedVector2Array()
+	_path_index = 0
+	_path_radius = -1.0
+	_path_status = "idle"
+	_path_reason = ""
+	_path_reason_text = ""
+	_path_projected = false
+	_path_planned_target = Vector2.ZERO
+	_path_planned_origin = Vector2.ZERO
+	_path_has_target = false
+	_steer_separation_weight = 0.0
+	_steer_arrival_radius = 0.0
+	_no_progress_time = 0.0
+	_no_progress_anchor = Vector2.ZERO
+	_no_progress_active = false
+	_no_progress_recoveries = 0
+	_progress_initialized = false
+	_holding_move = false
 	if ai != null and ai.unit != null:
 		_support_target = ai.unit.global_position
 		_keeper_target = ai.unit.global_position
+		_no_progress_anchor = ai.unit.global_position
+		_progress_initialized = true
 
 
 ## 按当前职责更新走位；每帧只产生移动意图，不直接移动单位。
 func update(world: WorldView, self_state: WorldView.UnitSnapshot, delta: float) -> void:
+	_holding_move = false
 	if ai.role == Role.GOALKEEPER:
-		_update_goalkeeper(world, self_state)
+		_update_goalkeeper(world, self_state, delta)
 	elif ai.is_primary_chaser:
-		_update_chaser(world, self_state)
+		_update_chaser(world, self_state, delta)
 	else:
 		_update_support(world, self_state, delta)
 
+
+## 反应延迟或队伍刷新间隔内沿既有路径继续移动：不重新读取新局面做目标决策，也不重算目标，
+## 但每帧检查路径与方向安全；路径失效或持续无位移时按同一目标恢复，无法安全前进时停下。
+func update_held(
+	world: WorldView, self_state: WorldView.UnitSnapshot, delta: float,
+	track_progress: bool = true
+) -> void:
+	_holding_move = true
+	ai.intent.move_direction = Vector2.ZERO
+	if (
+		not _path_has_target
+		or _path_status == "idle"
+		or _path_status == "unreachable"
+		or _path_points.is_empty()
+	):
+		if track_progress:
+			_reset_progress(self_state)
+		return
+	if track_progress and _track_no_progress(self_state, delta):
+		_no_progress_recoveries += 1
+		_update_path_plan(world, self_state, _path_target, self_state.body_radius, true)
+		if _path_status == "unreachable" or _path_points.is_empty():
+			ai.intent.move_direction = Vector2.ZERO
+			return
+	_steer_path(
+		world, self_state, delta, _steer_separation_weight, _steer_arrival_radius, true)
+
 ## 门将：按球距本方球门的距离选择纵深，站在球门到球的连线上；球到身后或朝球门飞来时回收封门。
 ## 目标每帧重算并平滑接近，避免球离得远时在最大前压边界附近反复起步、停步。
-func _update_goalkeeper(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+func _update_goalkeeper(
+	world: WorldView, self_state: WorldView.UnitSnapshot, delta: float
+) -> void:
 	var attack_sign := ai._attack_sign()
 	var goal_x := _own_goal_line_x(world, attack_sign)
 	_keeper_target = _choose_keeper_target(world, self_state, goal_x)
@@ -51,7 +138,7 @@ func _update_goalkeeper(world: WorldView, self_state: WorldView.UnitSnapshot) ->
 	ai.debug_state = _keeper_debug
 	# 只在常规站位时平滑接近；接球与退到门线拦截点时要保持全速。
 	var arrival_radius := ai.KEEPER_ARRIVE_RADIUS if _keeper_debug == "出击" or _keeper_debug == "守位" else 0.0
-	_set_move_target(world, self_state, _keeper_target, 0.7, arrival_radius)
+	_set_move_target(world, self_state, _keeper_target, 0.7, arrival_radius, delta)
 
 
 ## 门将选点：纵深由球到门线的距离决定；横向取球门到球连线在当前纵深的交点。
@@ -75,12 +162,11 @@ func _choose_keeper_target(world: WorldView, self_state: WorldView.UnitSnapshot,
 	var ball_behind := (self_state.position.x - world.ball_position.x) * attack_sign > 0.0
 	_keeper_debug = "出击" if depth > home_depth + 1.0 else "守位"
 
-	var challenge_target := Vector2.INF
 	if ai.is_primary_chaser:
-		challenge_target = _keeper_challenge_target(world, self_state, goal_x)
-	if challenge_target != Vector2.INF:
-		_keeper_debug = "接球"
-		return world.clamp_to_field(challenge_target, ai.EDGE_MARGIN)
+		var challenge := _keeper_challenge_estimate(world, self_state, goal_x)
+		if bool(challenge.get("ok", false)):
+			_keeper_debug = "接球"
+			return world.clamp_to_field(challenge["target"], ai.EDGE_MARGIN)
 
 	if ball_behind:
 		depth = min_depth
@@ -99,36 +185,55 @@ func _choose_keeper_target(world: WorldView, self_state: WorldView.UnitSnapshot,
 	return world.clamp_to_field(Vector2(goal_x + attack_sign * depth, target_y), ai.EDGE_MARGIN)
 
 
-## 门将短距离可接的球：预测能赶到、且不会离开球门太远时，直接去接球位置。
-## 球在门将身后朝本方球门运动时，只有赶在球越过门线前能触到才去接；
-## 来不及就直接交给门线退防，不沿球路倒追射门。
-func _keeper_challenge_target(world: WorldView, self_state: WorldView.UnitSnapshot, goal_x: float) -> Vector2:
-	var reach := self_state.attack_radius + world.ball_radius
+## 门将短距离可接的球：拦截点与到达成本都走路径模型；预测能赶到、且不会离开球门太远时去接球。
+## 球在门将身后朝本方球门运动时，只有按路径到达成本赶在球越过门线前能触到才去接；
+## 路径不可达、预算未能验证或来不及就直接交给门线退防，不沿球路倒追射门。
+## 返回 {ok, target, effective_distance, reason, intercept}；不要求已经是认领者，供 TeamAI 比较。
+func _keeper_challenge_estimate(
+	world: WorldView, self_state: WorldView.UnitSnapshot, goal_x: float
+) -> Dictionary:
 	var velocity_scale := clampf(1.0 - ai.prediction_error, 0.0, 1.0)
-	var intercept := world.find_intercept_position(self_state.position, self_state.move_speed, reach, velocity_scale)
-	if intercept.distance_to(self_state.position) > maxf(ai.keeper_challenge_range, 0.0):
-		return Vector2.INF
+	var intercept := world.find_intercept_estimate(self_state, velocity_scale)
+	if not bool(intercept.get("ok", false)):
+		return {"ok": false, "reason": String(intercept.get("reason", "unreachable"))}
+	var effective_distance := float(intercept.get("effective_distance", INF))
+	if effective_distance > maxf(ai.keeper_challenge_range, 0.0):
+		return {"ok": false, "reason": "out_of_range"}
+	var intercept_point: Vector2 = intercept["position"]
 	var attack_sign := ai._attack_sign()
-	var depth := (intercept.x - goal_x) * attack_sign
+	var depth := (intercept_point.x - goal_x) * attack_sign
 	if depth < 0.0 or depth > maxf(ai.keeper_challenge_depth, 0.0):
-		return Vector2.INF
+		return {"ok": false, "reason": "out_of_depth"}
 	var toward_goal_speed := -world.ball_velocity.x * attack_sign
 	var keeper_depth := (self_state.position.x - goal_x) * attack_sign
 	if toward_goal_speed > 0.0 and depth < keeper_depth:
 		var time_to_goal := _ball_time_to_goal_line(world, goal_x, velocity_scale)
-		var reach_time := maxf(intercept.distance_to(self_state.position) - reach, 0.0) / maxf(self_state.move_speed, 0.001)
+		var reach_time := effective_distance / maxf(self_state.move_speed, 0.001)
 		if time_to_goal >= 0.0 and reach_time > time_to_goal:
-			return Vector2.INF
-	return intercept
+			return {"ok": false, "reason": "outpaced"}
+	return {
+		"ok": true,
+		"target": intercept_point,
+		"effective_distance": effective_distance,
+		"reason": "ok",
+		"intercept": intercept,
+	}
+
+
+func keeper_claim_estimate(world: WorldView, self_state: WorldView.UnitSnapshot) -> Dictionary:
+	if ai.role != Role.GOALKEEPER:
+		return {"ok": false, "reason": "not_keeper"}
+	var attack_sign := ai._attack_sign()
+	var goal_x := _own_goal_line_x(world, attack_sign)
+	return _keeper_challenge_estimate(world, self_state, goal_x)
 
 
 ## 门将当前符合主动接球条件时返回接球点，否则返回 Vector2.INF；不要求已经是认领者，供 TeamAI 比较。
 func keeper_claim_target(world: WorldView, self_state: WorldView.UnitSnapshot) -> Vector2:
-	if ai.role != Role.GOALKEEPER:
-		return Vector2.INF
-	var attack_sign := ai._attack_sign()
-	var goal_x := _own_goal_line_x(world, attack_sign)
-	return _keeper_challenge_target(world, self_state, goal_x)
+	var estimate := keeper_claim_estimate(world, self_state)
+	if bool(estimate.get("ok", false)):
+		return estimate["target"]
+	return Vector2.INF
 
 
 ## 本方球门线所在的 x：我方进攻向右时是场地左边界，敌方进攻向左时是场地右边界。
@@ -191,12 +296,14 @@ func _predict_goal_line_shot_y(world: WorldView, goal_x: float) -> float:
 
 
 ## 主追球者：按球路预测选拦截点并移动，进入攻击范围后按局面选择踢球方向。
-func _update_chaser(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
-	var reach := self_state.attack_radius + world.ball_radius
+func _update_chaser(
+	world: WorldView, self_state: WorldView.UnitSnapshot, delta: float
+) -> void:
 	var velocity_scale := clampf(1.0 - ai.prediction_error, 0.0, 1.0)
-	var target := world.find_intercept_position(self_state.position, self_state.move_speed, reach, velocity_scale)
+	var intercept := world.find_intercept_estimate(self_state, velocity_scale)
+	var target: Vector2 = intercept.get("position", world.ball_position)
 	ai.debug_state = "追球"
-	_set_move_target(world, self_state, target, 0.35)
+	_set_move_target(world, self_state, target, 0.35, 0.0, delta)
 
 
 ## 非主追球者前锋：按局面在前插接应、抢二点/抢点、回收保护之间切换选位。
@@ -208,7 +315,7 @@ func _update_support(world: WorldView, self_state: WorldView.UnitSnapshot, delta
 
 	ai.debug_state = _support_mode_label(_support_mode)
 	# 球到脚边时按击球者门槛正常接球；站位目标不再被球或主追球者推开，避免“球过来人躲开”。
-	_set_move_target(world, self_state, _support_target, 0.8)
+	_set_move_target(world, self_state, _support_target, 0.8, 0.0, delta)
 
 
 ## 重新评估副前锋职责并选择目标点；目标保持由 _update_support 控制。
@@ -350,36 +457,320 @@ func _support_mode_label(mode: int) -> String:
 			return "前插"
 
 
-## 设置移动目标：把目标约束到场地内，叠加队友/对手避让后输出意图。
-## arrival_radius 大于 0 时按距离比例降低移动速度，用于门将平滑接近会缓慢移动的目标。
+## 设置移动目标：把目标约束到场地内，按当前实际体型维护路径跟随状态，
+## 叠加队友/对手避让并在修改方向后校验同体型安全通行；只产生移动意图，不直接移动单位。
+## arrival_radius 大于 0 时只对最终目标按距离比例降低移动速度，中间路点不触发到站减速。
 func _set_move_target(
 	world: WorldView,
 	self_state: WorldView.UnitSnapshot,
 	target: Vector2,
 	separation_weight: float,
-	arrival_radius: float = 0.0
+	arrival_radius: float = 0.0,
+	delta: float = 0.0
 ) -> void:
 	var clamped := world.clamp_to_field(target, ai.EDGE_MARGIN)
 	ai.target_position = clamped
-
-	var move_target := world.find_next_move_target(self_state.position, clamped)
-	var to_target := move_target - self_state.position
-	var distance := to_target.length()
-	var desired := Vector2.ZERO
-	if arrival_radius > 0.0:
-		if distance > 0.01:
-			desired = to_target / distance * clampf(distance / arrival_radius, 0.0, 1.0)
-	elif distance > ai.STOP_DISTANCE:
-		desired = to_target / distance
-
-	var steering := desired + _separation(world, self_state) * separation_weight
-	if steering.length() > 0.01:
-		if arrival_radius > 0.0:
-			ai.intent.move_direction = steering.limit_length(1.0)
-		else:
-			ai.intent.move_direction = steering.normalized()
-	else:
+	_steer_separation_weight = separation_weight
+	_steer_arrival_radius = arrival_radius
+	var radius := self_state.body_radius
+	var stuck := _track_no_progress(self_state, delta)
+	if stuck:
+		_no_progress_recoveries += 1
+	_update_path_plan(world, self_state, clamped, radius, stuck)
+	if _path_status == "unreachable" or _path_points.is_empty():
 		ai.intent.move_direction = Vector2.ZERO
+		return
+	_steer_path(world, self_state, delta, separation_weight, arrival_radius, true)
+
+
+## 维护路径状态：直线胶囊可达时用廉价直达；否则仅在目标明显变化、路径失效或强制恢复时重规划。
+func _update_path_plan(
+	world: WorldView,
+	self_state: WorldView.UnitSnapshot,
+	goal: Vector2,
+	radius: float,
+	force_replan: bool
+) -> void:
+	var position := self_state.position
+	if world.has_walkable_clear_line(position, goal, radius):
+		_apply_direct_path(position, goal, radius)
+		return
+	var tolerance := maxf(radius * PATH_RETARGET_RADIUS_SCALE, PATH_RETARGET_MIN_DISTANCE)
+	if (
+		not force_replan
+		and _path_has_target
+		and absf(_path_radius - radius) <= 0.001
+	):
+		if (
+			_path_status == "following"
+			and _path_points.size() > 0
+			and goal.distance_to(_path_planned_target) <= tolerance
+		):
+			var waypoint_index := clampi(_path_index, 0, _path_points.size() - 1)
+			var waypoint := _path_points[waypoint_index]
+			var at_end := (
+				waypoint_index == _path_points.size() - 1
+				and position.distance_to(waypoint) <= _arrival_stop_distance()
+			)
+			var end_gap := goal.distance_to(_path_goal)
+			var reusable := not (at_end and not _path_projected and end_gap > ai.STOP_DISTANCE)
+			if reusable and world.has_walkable_clear_line(position, waypoint, radius):
+				_path_target = goal
+				return
+		elif (
+			_path_status == "unreachable"
+			and goal.distance_to(_path_planned_target) <= tolerance
+			and position.distance_to(_path_planned_origin) <= tolerance
+		):
+			_path_target = goal
+			return
+	var result := world.find_walk_path(position, goal, radius)
+	_apply_plan_result(result, position, goal, radius)
+
+
+func _apply_direct_path(position: Vector2, goal: Vector2, radius: float) -> void:
+	var was_direct := _path_status == "direct"
+	_path_status = "direct"
+	_path_target = goal
+	_path_goal = goal
+	_path_planned_target = goal
+	_path_planned_origin = position
+	_path_radius = radius
+	_path_projected = false
+	_path_reason = "ok"
+	_path_reason_text = ""
+	_path_has_target = true
+	_path_index = 0
+	_path_points = PackedVector2Array([goal])
+	_path_raw = PackedVector2Array([position, goal])
+	if not was_direct:
+		_no_progress_time = 0.0
+		_no_progress_anchor = position
+
+
+func _apply_plan_result(result: Dictionary, position: Vector2, goal: Vector2, radius: float) -> void:
+	_path_target = goal
+	_path_planned_target = goal
+	_path_planned_origin = position
+	_path_radius = radius
+	_path_has_target = true
+	if bool(result.get("ok", false)):
+		_path_status = "following"
+		_path_points = result.get("path", PackedVector2Array())
+		_path_raw = result.get("raw_path", PackedVector2Array())
+		_path_index = 0
+		_path_goal = result.get("goal", goal)
+		_path_projected = bool(result.get("projected", false))
+		_path_reason = "ok"
+		_path_reason_text = ""
+		if _path_points.is_empty():
+			_path_status = "unreachable"
+			_path_reason = "no_path"
+			_path_reason_text = "没有可跟随的路点"
+			_no_progress_time = 0.0
+			_no_progress_anchor = position
+			_no_progress_active = false
+		return
+	_path_status = "unreachable"
+	_path_points = PackedVector2Array()
+	_path_raw = PackedVector2Array()
+	_path_index = 0
+	_path_goal = Vector2.ZERO
+	_path_projected = false
+	_path_reason = String(result.get("reason", "no_path"))
+	_path_reason_text = String(result.get("reason_text", "没有可达路径"))
+	_no_progress_time = 0.0
+	_no_progress_anchor = position
+	_no_progress_active = false
+
+
+## 沿当前路径生成移动意图；中间路点按到达条件切换，最终路点才使用 STOP_DISTANCE 或到站减速。
+func _steer_path(
+	world: WorldView,
+	self_state: WorldView.UnitSnapshot,
+	delta: float,
+	separation_weight: float,
+	arrival_radius: float,
+	allow_replan: bool
+) -> void:
+	if _path_status == "unreachable" or _path_points.is_empty():
+		ai.intent.move_direction = Vector2.ZERO
+		return
+	var radius := self_state.body_radius
+	var reach := maxf(radius * PATH_WAYPOINT_REACH_SCALE, PATH_WAYPOINT_REACH_MIN)
+	while _path_index < _path_points.size() - 1:
+		if self_state.position.distance_to(_path_points[_path_index]) > reach:
+			break
+		var next_waypoint := _path_points[_path_index + 1]
+		# 到达半径内且下一路段从实际位置直接可通时才推进，避免提前切路点导致切角。
+		if not world.has_walkable_clear_line(self_state.position, next_waypoint, radius):
+			break
+		_path_index += 1
+	_path_index = clampi(_path_index, 0, _path_points.size() - 1)
+	var waypoint := _path_points[_path_index]
+	var is_final := _path_index == _path_points.size() - 1
+	var offset := waypoint - self_state.position
+	var distance := offset.length()
+	var desired := Vector2.ZERO
+	var arrived := false
+	if is_final:
+		if arrival_radius > 0.0:
+			if distance > 0.01:
+				desired = offset / distance * clampf(distance / arrival_radius, 0.0, 1.0)
+			else:
+				arrived = true
+		elif distance > ai.STOP_DISTANCE:
+			desired = offset / distance
+		else:
+			arrived = true
+	else:
+		if distance > 0.001:
+			desired = offset / distance
+		else:
+			arrived = true
+	var separation := _separation(world, self_state) * separation_weight
+	var steering := desired + separation
+	var use_arrival_limit := is_final and arrival_radius > 0.0
+	var candidate := Vector2.ZERO
+	if steering.length() > 0.01:
+		candidate = steering.limit_length(1.0) if use_arrival_limit else steering.normalized()
+	var max_probe := maxf(
+		radius * PATH_PROBE_RADIUS_SCALE,
+		maxf(self_state.move_speed, 0.0) * maxf(delta, 0.0) * PATH_PROBE_MOVE_TIME_SCALE)
+	var probe_length := minf(max_probe, maxf(distance, 0.01))
+	if candidate.length() > 0.01:
+		var candidate_unit := candidate.normalized()
+		if not _is_direction_safe(world, self_state.position, candidate_unit, probe_length, radius):
+			var fallback := Vector2.ZERO
+			if desired.length() > 0.01:
+				fallback = desired if use_arrival_limit else desired.normalized()
+			if (
+				fallback.length() > 0.01
+				and _is_direction_safe(
+					world, self_state.position, fallback.normalized(), probe_length, radius)
+			):
+				# 避让修正会贴墙或穿墙时放弃避让，优先沿路径方向继续。
+				candidate = fallback
+			elif not arrived and allow_replan:
+				# 路径方向本身不安全：从实际位置重新接入/重规划同一目标后只重试一次。
+				_update_path_plan(world, self_state, _path_target, radius, true)
+				if _path_status != "unreachable" and not _path_points.is_empty():
+					_steer_path(
+						world, self_state, delta, separation_weight, arrival_radius, false)
+					return
+				candidate = Vector2.ZERO
+			else:
+				candidate = Vector2.ZERO
+	else:
+		candidate = Vector2.ZERO
+	ai.intent.move_direction = candidate
+
+
+func _is_direction_safe(
+	world: WorldView, position: Vector2, direction: Vector2, probe_length: float, radius: float
+) -> bool:
+	if direction.is_zero_approx():
+		return true
+	var endpoint := position + direction.normalized() * maxf(probe_length, 0.01)
+	return world.has_walkable_clear_line(position, endpoint, radius)
+
+
+## 实际位移无进展判定：眩晕、行动锁、击退、技能锁、跳跃、冲撞等正常无法移动的状态不计入。
+func _track_no_progress(self_state: WorldView.UnitSnapshot, delta: float) -> bool:
+	if not _progress_initialized:
+		_no_progress_anchor = self_state.position
+		_progress_initialized = true
+	if (
+		_movement_suppressed(self_state)
+		or _path_status == "idle"
+		or _path_status == "unreachable"
+		or _path_points.is_empty()
+		or _is_at_final_target(self_state)
+	):
+		_reset_progress(self_state)
+		return false
+	if self_state.position.distance_to(_no_progress_anchor) >= PATH_PROGRESS_DISTANCE:
+		_no_progress_anchor = self_state.position
+		_no_progress_time = 0.0
+		_no_progress_active = false
+		return false
+	_no_progress_time += maxf(delta, 0.0)
+	if _no_progress_time >= PATH_STUCK_TIME:
+		_no_progress_time = 0.0
+		_no_progress_anchor = self_state.position
+		_no_progress_active = true
+		return true
+	return false
+
+
+func _reset_progress(self_state: WorldView.UnitSnapshot) -> void:
+	_no_progress_anchor = self_state.position
+	_no_progress_time = 0.0
+	_no_progress_active = false
+
+
+func _movement_suppressed(self_state: WorldView.UnitSnapshot) -> bool:
+	return (
+		self_state.stunned
+		or self_state.action_locked
+		or self_state.skill_use_blocked
+		or self_state.invulnerable
+		or self_state.rocket_charge_active
+	)
+
+
+func _is_at_final_target(self_state: WorldView.UnitSnapshot) -> bool:
+	if _path_points.is_empty():
+		return false
+	var endpoint := _path_points[_path_points.size() - 1]
+	var distance := self_state.position.distance_to(endpoint)
+	if _steer_arrival_radius > 0.0:
+		return distance <= maxf(0.5, _steer_arrival_radius * 0.25)
+	return distance <= ai.STOP_DISTANCE
+
+
+func _arrival_stop_distance() -> float:
+	if _steer_arrival_radius > 0.0:
+		return maxf(0.5, _steer_arrival_radius * 0.25)
+	return ai.STOP_DISTANCE
+
+
+## 路径调试信息：供现有 AI 观察场显示原始/平滑路径、当前路点、投影、不可达原因与无进展状态。
+func get_path_debug() -> Dictionary:
+	var waypoint := Vector2.ZERO
+	if not _path_points.is_empty():
+		waypoint = _path_points[clampi(_path_index, 0, _path_points.size() - 1)]
+	return {
+		"status": _path_status,
+		"status_text": _path_status_text(_path_status),
+		"target": _path_target,
+		"goal": _path_goal,
+		"projected": _path_projected,
+		"projected_goal": _path_goal if _path_projected else Vector2.ZERO,
+		"radius": _path_radius,
+		"raw_path": _path_raw.duplicate(),
+		"smooth_path": _path_points.duplicate(),
+		"waypoint_index": _path_index,
+		"waypoint": waypoint,
+		"unreachable_reason": _path_reason if _path_status == "unreachable" else "",
+		"unreachable_text": _path_reason_text if _path_status == "unreachable" else "",
+		"no_progress_active": _no_progress_active,
+		"no_progress_time": _no_progress_time,
+		"no_progress_recoveries": _no_progress_recoveries,
+		"holding": _holding_move,
+	}
+
+
+func _path_status_text(status: String) -> String:
+	match status:
+		"direct":
+			return "直达"
+		"following":
+			return "跟随"
+		"unreachable":
+			return "不可达"
+		_:
+			return "空闲"
 
 
 ## 与附近单位保持间距；单位之间没有实体碰撞，由 AI 自己避让。

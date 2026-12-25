@@ -93,7 +93,7 @@ func _pulse_ball_contact(
 	world: WorldView, self_state: WorldView.UnitSnapshot, bomb: HealBombSkill,
 	impact_center: Vector2, flight_time: float, target_speed: float
 ) -> ActualBallContact:
-	if world.ball_attack_protected or bomb.pulse_ball_speed <= 0.0 or bomb.pulse_radius <= 0.0:
+	if world.ball_attack_protected or bomb.get_ball_kick_speed(self_state.unit) <= 0.0 or bomb.pulse_radius <= 0.0:
 		return null
 	var ball_point := world.predict_ball_position(maxf(flight_time, 0.0), 1.0)
 	if impact_center.distance_to(ball_point) > bomb.pulse_radius + world.ball_radius:
@@ -104,7 +104,7 @@ func _pulse_ball_contact(
 	var confidence := clampf(0.7 - target_speed / 400.0, 0.35, 0.7)
 	return ActualBallContact.make(
 		true, confidence, ball_point, out_direction.normalized(),
-		bomb.pulse_ball_speed, ActualBallContact.Kind.INCIDENTAL,
+		bomb.get_ball_kick_speed(self_state.unit), ActualBallContact.Kind.INCIDENTAL,
 		ActualBallContact.Source.APPROXIMATION)
 
 

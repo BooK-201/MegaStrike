@@ -10,12 +10,13 @@ extends Skill
 @export var throw_speed: float = 260.0
 @export var return_speed: float = 320.0
 @export var max_distance: float = 210.0
-## 彩圈圆形攻击范围与轻攻击伤害、击退、击球参数。
+## 彩圈圆形攻击范围与轻攻击击退持续时间。
 @export var ring_radius: float = 26.0
-@export var damage: float = 12.0
-@export var knockback_speed: float = 130.0
 @export var knockback_duration: float = 0.16
-@export var ball_kick_speed: float = 170.0
+
+
+func _init() -> void:
+	knockback_multiplier = 1.86
 
 
 func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
@@ -38,10 +39,10 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	ring.return_speed = maxf(return_speed, 0.0)
 	ring.max_distance = maxf(max_distance, 0.0)
 	ring.ring_radius = maxf(ring_radius, 1.0)
-	ring.damage = maxf(damage, 0.0)
-	ring.knockback_speed = maxf(knockback_speed, 0.0)
+	ring.damage = maxf(get_damage(unit), 0.0)
+	ring.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
 	ring.knockback_duration = maxf(knockback_duration, 0.0)
-	ring.ball_kick_speed = maxf(ball_kick_speed, 0.0)
+	ring.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	field.add_child(ring)
 	ring.global_position = unit.global_position
 	unit.set_skill_active(slot, true)

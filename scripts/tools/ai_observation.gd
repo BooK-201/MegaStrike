@@ -738,21 +738,32 @@ func _role_text(role: int) -> String:
 ## 全员模式：名称 + 决定决策的动态属性变量。
 func _format_all_entry(entry: Dictionary) -> String:
 	var attributes: Dictionary = entry["attributes"]
+	var abilities: Dictionary = entry["abilities"]
+	var estimate: Dictionary = entry["decision_estimate"]
 	var primary := " · 主追" if bool(entry["primary_chaser"]) else ""
 	var target: Vector2 = entry["target_position"]
-	return "%s · 血 %.0f/%.0f · %s%s\n  技能 %s · 温度 %.2f · 意愿 %s · 还手 %.1fs\n  %s · 目标(%.0f, %.0f)" % [
+	var path: Dictionary = entry.get("path", {})
+	return "%s · 血 %.0f/%.0f · %s%s\n  技能 %s · 温度 %.2f · 意愿 %s · 还手 %.1fs\n  能力 反应%.2f 预判%.2f 决策%.2f 执行%.2f · 决策σ%.2f 估计偏差%s%%\n  %s · 目标(%.0f, %.0f)\n  路径 %s" % [
 		_entry_label(entry), float(attributes["health"]), float(attributes["max_health"]),
 		_format_status(entry), primary,
 		_format_skills_compact(entry), float(entry["decision_temperature"]),
 		_format_intent(entry), float(entry["retaliation_left"]),
-		String(entry["state"]), target.x, target.y]
+		float(abilities["reaction_speed"]), float(abilities["observation"]),
+		float(abilities["decision"]), float(abilities["execution_stability"]),
+		float(estimate["sigma"]), _signed_text(float(estimate["error_ratio"]) * 100.0, 0),
+		String(entry["state"]), target.x, target.y,
+		_format_path_summary(path)]
 
 
-## 单人模式：详细属性、性格、技能栏位与当前决策。
+## 单人模式：详细属性、性格、能力、技能栏位与当前决策。
 func _format_single_entry(entry: Dictionary) -> String:
 	var attributes: Dictionary = entry["attributes"]
 	var personality: Dictionary = entry["personality"]
 	var flags: Dictionary = entry["flags"]
+	var abilities: Dictionary = entry["abilities"]
+	var modifiers: Dictionary = entry["ability_modifiers"]
+	var effects: Dictionary = entry["ability_effects"]
+	var estimate: Dictionary = entry["decision_estimate"]
 	var target: Vector2 = entry["target_position"]
 	var lines := PackedStringArray()
 	lines.append(_entry_label(entry))
@@ -774,9 +785,63 @@ func _format_single_entry(entry: Dictionary) -> String:
 	lines.append("决策温度 %.2f · 意愿 %s · 还手 %.1fs" % [
 		float(entry["decision_temperature"]), _format_intent(entry),
 		float(entry["retaliation_left"])])
+	lines.append("能力 反应 %.2f · 预判 %.2f · 决策 %.2f · 执行 %.2f" % [
+		float(abilities["reaction_speed"]), float(abilities["observation"]),
+		float(abilities["decision"]), float(abilities["execution_stability"])])
+	lines.append("赛事 对手种子 %s · 本单位修正种子 %s" % [
+		_format_seed(int(entry["opponent_seed"])), _format_seed(int(modifiers["opponent_seed"]))])
+	lines.append("赛事修正 反应%s 预判%s 决策%s 执行%s" % [
+		_signed_text(float(modifiers["seed_modifier"]["reaction_speed"])),
+		_signed_text(float(modifiers["seed_modifier"]["observation"])),
+		_signed_text(float(modifiers["seed_modifier"]["decision"])),
+		_signed_text(float(modifiers["seed_modifier"]["execution_stability"]))])
+	lines.append("个体差异 反应%s 预判%s 决策%s 执行%s" % [
+		_signed_text(float(modifiers["individual_offset"]["reaction_speed"])),
+		_signed_text(float(modifiers["individual_offset"]["observation"])),
+		_signed_text(float(modifiers["individual_offset"]["decision"])),
+		_signed_text(float(modifiers["individual_offset"]["execution_stability"]))])
+	lines.append("能力结果 个人反应 %.3fs · 预测误差 %.2f · 瞄准误差 %.3f · 触球误差倍率 %.2f" % [
+		float(effects["personal_reaction_delay"]), float(effects["prediction_error"]),
+		float(effects["aim_error_radians"]), float(effects["contact_error_scale"])])
+	lines.append("决策估计 σ %.2f · 本帧偏差 %s%% · 基础 %.2f → 估计 %.2f · 加权 %.2f" % [
+		float(estimate["sigma"]), _signed_text(float(estimate["error_ratio"]) * 100.0, 0),
+		float(estimate["base_score"]), float(estimate["estimated_score"]),
+		float(estimate["weighted_score"])])
 	lines.append("目标(%.0f, %.0f) · 主追 %s" % [
 		target.x, target.y, "是" if bool(entry["primary_chaser"]) else "否"])
 	lines.append("当前状态：%s" % String(entry["state"]))
+	var path: Dictionary = entry.get("path", {})
+	lines.append("路径跟随：%s" % _format_path_summary(path))
+	if not path.is_empty():
+		var path_target: Vector2 = path.get("target", Vector2.ZERO)
+		var path_goal: Vector2 = path.get("goal", Vector2.ZERO)
+		lines.append("  半径 %.1f · 目标 %s · 实际终点 %s" % [
+			float(path.get("radius", -1.0)), _format_point(path_target), _format_point(path_goal)])
+		if bool(path.get("projected", false)):
+			lines.append("  目标投影：%s" % _format_point(path.get("projected_goal", Vector2.ZERO)))
+		else:
+			lines.append("  目标投影：无")
+		lines.append("  原始路径：%s" % _format_path_points(path.get("raw_path", PackedVector2Array())))
+		lines.append("  平滑路径：%s" % _format_path_points(path.get("smooth_path", PackedVector2Array())))
+		var smooth: PackedVector2Array = path.get("smooth_path", PackedVector2Array())
+		if smooth.is_empty():
+			lines.append("  当前路点：—")
+		else:
+			var waypoint_index := clampi(
+				int(path.get("waypoint_index", 0)), 0, smooth.size() - 1)
+			lines.append("  当前路点：#%d/%d %s" % [
+				waypoint_index + 1, smooth.size(),
+				_format_point(path.get("waypoint", smooth[waypoint_index]))])
+		var reason_code := String(path.get("unreachable_reason", ""))
+		if reason_code.is_empty():
+			lines.append("  不可达原因：无")
+		else:
+			lines.append("  不可达原因：%s（%s）" % [
+				String(path.get("unreachable_text", reason_code)), reason_code])
+		var progress_text := "恢复中" if bool(path.get("no_progress_active", false)) else "正常"
+		lines.append("  无进展：%s · 计时 %.2fs · 恢复次数 %d" % [
+			progress_text, float(path.get("no_progress_time", 0.0)),
+			int(path.get("no_progress_recoveries", 0))])
 	lines.append("当前技能：%s" % String(entry["skill_state"]))
 	var decision := String(entry["skill_decision"])
 	lines.append("当前决策：%s" % (decision if not decision.is_empty() else "—"))
@@ -816,6 +881,61 @@ func _format_intent(entry: Dictionary) -> String:
 	if hold <= 0.0:
 		return "无"
 	return "%s %.1fs" % [String(entry["intent_purpose"]), hold]
+
+
+## 路径调试摘要：状态、体型半径、路点数、投影、不可达原因与无进展记录。
+func _format_path_summary(path: Dictionary) -> String:
+	if path.is_empty():
+		return "无路径状态"
+	var parts := PackedStringArray()
+	var status := String(path.get("status_text", "空闲"))
+	if bool(path.get("holding", false)):
+		status += "·保持"
+	parts.append(status)
+	parts.append("半径%.1f" % float(path.get("radius", -1.0)))
+	var smooth: PackedVector2Array = path.get("smooth_path", PackedVector2Array())
+	if not smooth.is_empty():
+		parts.append("路点%d/%d" % [
+			clampi(int(path.get("waypoint_index", 0)), 0, smooth.size() - 1) + 1,
+			smooth.size()])
+	if bool(path.get("projected", false)):
+		parts.append("投影%s" % _format_point(path.get("projected_goal", Vector2.ZERO)))
+	if bool(path.get("no_progress_active", false)):
+		parts.append("无进展恢复中(%.2fs/恢复%d)" % [
+			float(path.get("no_progress_time", 0.0)),
+			int(path.get("no_progress_recoveries", 0))])
+	elif int(path.get("no_progress_recoveries", 0)) > 0:
+		parts.append("无进展恢复%d" % int(path.get("no_progress_recoveries", 0)))
+	if String(path.get("status", "")) == "unreachable":
+		parts.append("原因 %s" % String(path.get(
+			"unreachable_text", path.get("unreachable_reason", ""))))
+	return " · ".join(parts)
+
+
+func _format_path_points(points: Variant) -> String:
+	var path: PackedVector2Array = points
+	if path.is_empty():
+		return "—"
+	var parts := PackedStringArray()
+	for point in path:
+		parts.append(_format_point(point))
+	return " → ".join(parts)
+
+
+func _format_point(point: Vector2) -> String:
+	return "(%.0f, %.0f)" % [point.x, point.y]
+
+
+## 带符号小数文本；正数与零显示 +，负数显示 -。
+func _signed_text(value: float, decimals: int = 2) -> String:
+	var spec := "%." + str(decimals) + "f"
+	var text := spec % absf(value)
+	return ("+" if value >= 0.0 else "-") + text
+
+
+## 种子编号的显示文本；0 表示无赛事种子。
+func _format_seed(seed_number: int) -> String:
+	return "无（中性）" if seed_number <= 0 else "%d号" % seed_number
 
 
 ## 技能栏位紧凑摘要：技能名后跟当前状态与热量。

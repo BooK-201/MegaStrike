@@ -109,11 +109,18 @@ var terrain_map: TerrainMap
 ## 移动速度，单位：像素/秒。
 @export var move_speed: float = 90.0
 
-## 攻击力：决定击球初速，数值越大球速越快。
+## 攻击力：决定技能伤害与击球初速，数值越大伤害越高、球速越快。
 @export var attack_power: float = 50.0
 
 ## 攻击力基准值；攻击力等于该值时击球初速为 base_kick_speed。
 @export var base_attack_power: float = 50.0
+
+## 攻击力对击球速度的影响系数：0 表示忽略攻击力差异，1 表示完全按攻击力比例换算；
+## 取值介于 0 与 1 时把攻击力相对基准的比例向 1 收缩，使高低攻击力的球速更接近。
+@export_range(0.0, 1.0, 0.01) var attack_power_speed_influence: float = 0.5
+
+## 基础击退参数：把“技能伤害 × 击退倍率”换算为击退初速度（像素/秒）的公共系数。
+@export var base_knockback_strength: float = 1.0
 
 ## 体型倍率：缩放角色外观与碰撞体；攻击范围由体型决定，随体型同步。
 @export var body_scale: float = 1.0
@@ -133,7 +140,7 @@ var skill_cooldown_multipliers: PackedFloat32Array = PackedFloat32Array()
 ## 普通击打对范围内敌方炮台造成的伤害；炮台不承受击退。
 @export var turret_strike_damage: float = 8.0
 
-## 攻击力等于基准值时的击球初速；攻击力部分按 base_kick_speed × attack_power / base_attack_power 换算。
+## 攻击力等于基准值时的击球初速；攻击力部分按基准比例经 attack_power_speed_influence 收缩后换算。
 @export var base_kick_speed: float = 200.0
 
 ## 普通击打最终初速的绝对下限；只约束球速，不读取角色移动速度或加速倍率；0 表示不设下限。
@@ -470,6 +477,7 @@ func start_rocket_charge(
 	wall_slam_damage: float = 0.0,
 	capture_area_scale: float = 1.0,
 	stop_knockback_duration: float = 0.3,
+	stop_knockback_speed: float = 0.0,
 	wall_slam_stun_duration: float = 0.0,
 	wall_slam_knockback_speed: float = 0.0,
 	wall_slam_knockback_duration: float = 0.0
@@ -477,7 +485,8 @@ func start_rocket_charge(
 	return _rocket_charge.start(
 		direction, speed, duration, stop_time, slot,
 		acceleration_time, wall_slam_damage, capture_area_scale, stop_knockback_duration,
-		wall_slam_stun_duration, wall_slam_knockback_speed, wall_slam_knockback_duration)
+		stop_knockback_speed, wall_slam_stun_duration, wall_slam_knockback_speed,
+		wall_slam_knockback_duration)
 
 ## 主动停止火箭冲撞：保留当前方向并进入快速惯性减速。
 func request_stop_rocket_charge() -> bool:
@@ -1637,13 +1646,34 @@ func _kick(ball: Ball, direction: Vector2 = Vector2.ZERO, power_scale: float = 1
 		kick_direction = facing
 	ball.redirect(get_kick_speed(power_scale), kick_direction, self)
 
-## 换算普通击打初速：攻击力部分按 power_scale 缩放，再与绝对球速下限取较大值，不关联移动速度。
-func get_kick_speed(power_scale: float = 1.0) -> float:
+## 把指定攻击力按当前攻击力—球速规则换算为击球初速；普通击打与技能对球共用。
+## 攻击力相对 base_attack_power 的比例先按 attack_power_speed_influence 向 1 收缩，
+## 再乘以 base_kick_speed 与 power_scale，最后与绝对球速下限取较大值；不关联移动速度。
+func get_kick_speed_for_attack_power(effective_attack_power: float, power_scale: float = 1.0) -> float:
 	var attack_speed := 0.0
 	if base_attack_power > 0.0:
-		attack_speed = base_kick_speed * maxf(attack_power, 0.0) / base_attack_power
+		var ratio := maxf(effective_attack_power, 0.0) / base_attack_power
+		var softened_ratio := 1.0 + (ratio - 1.0) * clampf(attack_power_speed_influence, 0.0, 1.0)
+		attack_speed = base_kick_speed * maxf(softened_ratio, 0.0)
 		attack_speed *= maxf(power_scale, 0.0)
 	return maxf(attack_speed, maxf(min_kick_speed, 0.0))
+
+## 换算普通击打初速：攻击力部分按 power_scale 缩放，再与绝对球速下限取较大值，不关联移动速度。
+func get_kick_speed(power_scale: float = 1.0) -> float:
+	return get_kick_speed_for_attack_power(attack_power, power_scale)
+
+## 技能伤害 = 攻击力 × 技能倍率；对角色、炮台与球统一按此计算。
+func get_skill_damage(multiplier: float = 1.0) -> float:
+	return maxf(attack_power, 0.0) * maxf(multiplier, 0.0)
+
+## 技能对球初速：把“攻击力 × 技能倍率”作为攻击力，按与普通击打相同的规则换算。
+func get_skill_ball_kick_speed(multiplier: float = 1.0) -> float:
+	return get_kick_speed_for_attack_power(maxf(attack_power, 0.0) * maxf(multiplier, 0.0))
+
+## 技能击退初速 = 技能伤害 × 击退倍率 × 基础击退参数。
+func get_skill_knockback_speed(damage_multiplier: float = 1.0, knockback_multiplier: float = 1.0) -> float:
+	return get_skill_damage(damage_multiplier) * maxf(knockback_multiplier, 0.0) \
+		* maxf(base_knockback_strength, 0.0)
 
 ## 击球方向；默认从自身指向球，子类可覆盖（如玩家改为指向鼠标）。
 func _get_kick_direction(ball: Ball) -> Vector2:

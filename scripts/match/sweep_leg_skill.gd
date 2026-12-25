@@ -12,16 +12,14 @@ extends Skill
 @export var windup_move_speed_multiplier: float = 0.25
 ## 自身周围的攻击半径，单位：像素。
 @export var reach: float = 66.0
-## 每个目标受到的伤害。
-@export var damage: float = 24.0
-## 重攻击的击退速度，单位：像素/秒。
-@export var knockback_speed: float = 260.0
 ## 重攻击的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.35
-## 命中球时赋予球的击飞速度，方向沿离开施放点的径向，单位：像素/秒。
-@export var ball_kick_speed: float = 300.0
 ## 命中生效后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.12
+
+
+func _init() -> void:
+	knockback_multiplier = 3.71
 
 
 ## 进入前摇并立即开始冷却；前摇结束后结算 360 度圆形重攻击。
@@ -71,5 +69,6 @@ func _resolve_after_windup(unit: Unit, token: int) -> void:
 
 	unit.end_skill_action(token)
 	SkillArea.apply_blast(
-		unit, unit.global_position, reach, damage,
-		knockback_speed, knockback_duration, ball_kick_speed)
+		unit, unit.global_position, reach, maxf(get_damage(unit), 0.0),
+		maxf(get_knockback_speed(unit), 0.0), knockback_duration,
+		maxf(get_ball_kick_speed(unit), 0.0))

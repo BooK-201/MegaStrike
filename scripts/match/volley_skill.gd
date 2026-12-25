@@ -13,14 +13,12 @@ extends Skill
 @export var projectile_speed: float = 340.0
 ## 单枚飞弹的最大飞行距离，单位：像素。
 @export var max_distance: float = 300.0
-## 单枚飞弹命中角色时造成的伤害。
-@export var damage: float = 8.0
-## 单枚飞弹作为轻攻击、在目标没有生命值时的击退速度，单位：像素/秒。
-@export var knockback_speed: float = 160.0
 ## 单枚飞弹作为轻攻击、在目标没有生命值时的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.15
-## 单枚飞弹命中球时赋予球的击飞速度，单位：像素/秒。
-@export var ball_kick_speed: float = 220.0
+
+
+func _init() -> void:
+	knockback_multiplier = 1.43
 
 
 ## 创建连射发射器并立即开始冷却。
@@ -48,10 +46,10 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	volley.shot_interval = maxf(shot_interval, 0.0)
 	volley.projectile_speed = maxf(projectile_speed, 0.0)
 	volley.max_distance = maxf(max_distance, 0.0)
-	volley.damage = maxf(damage, 0.0)
-	volley.knockback_speed = maxf(knockback_speed, 0.0)
+	volley.damage = maxf(get_damage(unit), 0.0)
+	volley.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
 	volley.knockback_duration = maxf(knockback_duration, 0.0)
-	volley.ball_kick_speed = maxf(ball_kick_speed, 0.0)
+	volley.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 
 	field.add_child(volley)
 	volley.global_position = unit.global_position

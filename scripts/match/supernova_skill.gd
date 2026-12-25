@@ -14,16 +14,14 @@ const CHARGE_PREVIEW_NAME := "SupernovaChargePreview"
 @export var min_radius: float = 28.0
 ## 蓄满后的爆炸半径，单位：像素。
 @export var max_radius: float = 130.0
-## 命中角色时造成的伤害。
-@export var damage: float = 35.0
-## 重攻击的击退速度，单位：像素/秒。
-@export var knockback_speed: float = 280.0
 ## 重攻击的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.3
-## 命中球时赋予球的击飞速度，单位：像素/秒。
-@export var ball_kick_speed: float = 300.0
 ## 爆炸范围视觉的持续时间，单位：秒。
 @export var visual_duration: float = 0.25
+
+
+func _init() -> void:
+	knockback_multiplier = 5.71
 
 
 ## 超新星只能通过按住蓄力释放，不响应普通激活。
@@ -68,7 +66,9 @@ func release_hold(caster: Node2D, slot: int, _direction: Vector2, elapsed: float
 		visual.global_position = unit.global_position
 
 	SkillArea.apply_blast(
-		unit, unit.global_position, radius, damage, knockback_speed, knockback_duration, ball_kick_speed)
+		unit, unit.global_position, radius, maxf(get_damage(unit), 0.0),
+		maxf(get_knockback_speed(unit), 0.0), knockback_duration,
+		maxf(get_ball_kick_speed(unit), 0.0))
 	unit.start_skill_cooldown(slot, cooldown)
 	return true
 

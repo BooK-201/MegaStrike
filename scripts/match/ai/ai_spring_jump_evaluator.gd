@@ -147,7 +147,7 @@ func _landing_attack_score(
 		if landing.distance_to(other.position) > spring.landing_radius + other.body_radius:
 			continue
 		var enemy_advantage := ai._evaluate_enemy_skill_advantage(
-			world, other, spring.damage, false, ai.heavy_punch_ball_range)
+			world, other, spring.get_damage(_self_state.unit), false, ai.heavy_punch_ball_range)
 		value += maxf(float(enemy_advantage["value"]), 0.2) * 0.45
 	var ball_point := world.predict_ball_position(spring.hop_duration, 1.0)
 	if not world.ball_attack_protected \
@@ -165,7 +165,7 @@ func _landing_ball_contact(
 	world: WorldView, self_state: WorldView.UnitSnapshot,
 	spring: SpringJumpSkill, landing: Vector2
 ) -> ActualBallContact:
-	if world.ball_attack_protected or spring.ball_kick_speed <= 0.0:
+	if world.ball_attack_protected or spring.get_ball_kick_speed(self_state.unit) <= 0.0:
 		return null
 	var ball_point := world.predict_ball_position(spring.hop_duration, 1.0)
 	if landing.distance_to(ball_point) > spring.landing_radius + world.ball_radius:
@@ -177,7 +177,7 @@ func _landing_ball_contact(
 	var confidence := clampf(0.7 - spring.hop_duration * 0.35, 0.4, 0.7)
 	var contact := ActualBallContact.make(
 		true, confidence, ball_point, out_direction,
-		spring.ball_kick_speed, ActualBallContact.Kind.INCIDENTAL,
+		spring.get_ball_kick_speed(self_state.unit), ActualBallContact.Kind.INCIDENTAL,
 		ActualBallContact.Source.APPROXIMATION, true)
 	# 只把径向出球的方向目的带进诊断；落地收益仍按 _landing_attack_score 的近似计分。
 	var route := ai._evaluate_ball_skill_route(world, ball_point, out_direction)

@@ -81,7 +81,7 @@ func _evaluate_supernova_charge(
 		if distance > max_radius + other.body_radius:
 			continue
 		var advantage := ai._evaluate_enemy_skill_advantage(
-			world, other, nova.damage, true, ai.heavy_punch_ball_range)
+			world, other, nova.get_damage(self_state.unit), true, ai.heavy_punch_ball_range)
 		value += float(advantage["value"]) * (1.0 if enemy_count == 0 else 0.6)
 		if enemy_count == 0:
 			purpose = String(advantage["purpose"])
@@ -103,7 +103,7 @@ func _evaluate_supernova_charge(
 			# 爆炸按“施放者位置→球”径向出球；球路收益已算入 value，交给共享风险只扣分。
 			ball_contact = ai._projectile_ball_contact(
 				world, self_state.position, world.ball_position, Vector2.ZERO, 1.0,
-				nova.ball_kick_speed, true,
+				nova.get_ball_kick_speed(self_state.unit), true,
 				(ActualBallContact.Kind.INCIDENTAL if enemy_count > 0
 					else ActualBallContact.Kind.PRIMARY), true)
 			if ball_contact != null:
@@ -143,7 +143,7 @@ func _release_ball_contact(
 			break
 	return ai._projectile_ball_contact(
 		world, self_state.position, world.ball_position, Vector2.ZERO, 1.0,
-		nova.ball_kick_speed, true, kind, false)
+		nova.get_ball_kick_speed(self_state.unit), true, kind, false)
 
 
 ## 在超新星最大范围内选择最近的有效目标（球或敌方角色），返回距离与目标半径；用于判断能否提前松开。

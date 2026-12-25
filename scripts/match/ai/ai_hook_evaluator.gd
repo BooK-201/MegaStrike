@@ -101,7 +101,8 @@ func _choose_hook_option(
 							"floor": ball_floor,
 							"ball_contact": true,
 							"actual_ball_contact": _primary_contact(
-								hit_point, ball_direction, hook.ball_pull_speed, route),
+								hit_point, ball_direction,
+								hook.get_ball_kick_speed(self_state.unit), route),
 						}
 						best_value = route_value
 				else:
@@ -144,7 +145,7 @@ func _choose_hook_option(
 			continue
 		saw_target = true
 		var advantage := ai._evaluate_enemy_skill_advantage(
-			world, other, hook.damage, true, ai.missile_enemy_ball_range)
+			world, other, hook.get_damage(self_state.unit), true, ai.missile_enemy_ball_range)
 		var value := float(advantage["value"])
 		if value < AiController.SKILL_MIN_ADVANTAGE or value <= best_value:
 			continue

@@ -71,7 +71,7 @@ func _choose_ignite_target(
 		var direction := offset / distance
 		if not world.has_ball_line(self_state.position, predicted):
 			continue
-		var gross_damage := ignite.damage + ignite.get_damage_over_time() * 0.7
+		var gross_damage := ignite.get_damage(self_state.unit) + ignite.get_damage_over_time() * 0.7
 		var advantage := ai._evaluate_enemy_skill_advantage(
 			world, other, gross_damage, true, ai.heavy_punch_ball_range)
 		var gross := float(advantage["value"])
@@ -85,7 +85,7 @@ func _choose_ignite_target(
 		var heading: Vector2 = assessment["direction"]
 		var ball_contact := ai._line_ball_contact(
 			world, self_state.position, heading, max_travel,
-			ignite.projectile_radius, ignite.ball_kick_speed,
+			ignite.projectile_radius, ignite.get_ball_kick_speed(self_state.unit),
 			maxf(travel_time, 0.05), velocity_scale,
 			ActualBallContact.Kind.INCIDENTAL, false)
 		if ball_contact != null:

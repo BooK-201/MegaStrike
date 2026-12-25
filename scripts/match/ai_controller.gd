@@ -89,10 +89,33 @@ var personality_aggression := 0.5
 var personality_showmanship := 0.5
 var personality_teamwork := 0.5
 var personality_composure := 0.5
+## AI 能力四轴，取值 0..1（中性默认见 ABILITY_NEUTRAL）；与性格四轴、单位属性相互独立。
+## 由 Pitch 在比赛侧解析后注入，控制器不读取 RunState 或 TournamentState。
+var ability_reaction_speed := 0.5
+var ability_observation := 0.5
+var ability_decision := 0.5
+var ability_execution_stability := 0.5
+## 对手种子与赛事修正（仅观测；已合入上面的能力四轴；0 表示无赛事来源）。
+var ability_opponent_seed := 0
+var _ability_seed_modifier := Vector4.ZERO
+var _ability_individual_offset := Vector4.ZERO
+## 基础误差参数（由 Pitch 注入的原有敌方难度参数）；能力修正只在此基础上合并，重复应用不叠加。
+var _base_prediction_error := 0.0
+var _base_aim_error_radians := 0.0
+## 能力解析后的派生倍率与决策误差幅度；只随能力/基础参数重算。
+var _reaction_delay_scale := 1.0
+var _contact_error_scale := 1.0
+var _projectile_error_scale := 1.0
+var _decision_error_sigma := 0.0
 ## 动态球权认领的主动性倍率；越低，队伍越倾向让其他队友去追球。
 var chase_priority := 1.0
 ## 当前帧决策温度（供观察调试）；温度越高，越可能在接近的方案中选择非最高收益者。
 var debug_decision_temperature := 0.0
+## 本帧选中的候选在决策能力收益估计误差下的记录（只读观测；与性格权重、温度分开）。
+var debug_decision_error_ratio := 0.0
+var debug_decision_base_score := 0.0
+var debug_decision_estimated_score := 0.0
+var debug_decision_weighted_score := 0.0
 ## 短期意愿：上一技能目的与剩余的保持时间（秒）。
 var _last_action_purpose := ""
 var _intent_hold_left := 0.0
@@ -131,9 +154,9 @@ var team_primary_chaser: AiController
 var support_ball_dead_zone := 64.0
 ## 副前锋临时接管普通击球时，允许比主追球者离球更远的容差，单位：像素。
 var support_takeover_margin := 24.0
-## 预测球速时按比例低估的幅度；0 表示完全准确。
+## 预测球速时按比例低估的幅度；0 表示完全准确。由能力与基础预测误差合并后的最终值。
 var prediction_error := 0.0
-## 瞄准方向上的摆动误差，单位：弧度；0 表示无误差。
+## 瞄准方向上的摆动误差，单位：弧度；0 表示无误差。由能力与基础瞄准误差合并后的最终值。
 var aim_error_radians := 0.0
 ## 射门判定的最大球到对方球门距离，单位：像素。
 var shot_range := 220.0
@@ -184,6 +207,26 @@ var reaction_spread := 0.08
 const AIM_ERROR_FREQUENCY := 2.3
 ## 触球质量误差的确定性摆动频率；与敌方难度误差错开。
 const CONTACT_ERROR_FREQUENCY := 3.7
+## 能力四轴中性值；中性默认沿用既有基础误差与反应参数，只保留很低的决策估计残余。
+const ABILITY_NEUTRAL := 0.5
+## 观察预判不足时额外增加的球速低估上限，以及高能力对基础预测误差的减免比例。
+const ABILITY_MAX_PREDICTION_ERROR := 0.24
+const ABILITY_PREDICTION_HIGH_RELIEF := 0.5
+## 执行稳定不足时额外增加的瞄准摆动上限（弧度），以及高能力对基础瞄准误差的减免比例。
+const ABILITY_MAX_AIM_ERROR_RADIANS := 0.10
+const ABILITY_AIM_HIGH_RELIEF := 0.55
+## 个人反应延迟倍率范围：低能力更慢、高能力更快；中性为 1。
+const ABILITY_REACTION_SCALE_LOW := 1.7
+const ABILITY_REACTION_SCALE_HIGH := 0.55
+## 触球质量误差与投射物执行误差因子的倍率范围；中性为 1。
+const ABILITY_CONTACT_ERROR_SCALE_LOW := 1.35
+const ABILITY_CONTACT_ERROR_SCALE_HIGH := 0.75
+const ABILITY_PROJECTILE_ERROR_SCALE_LOW := 1.3
+const ABILITY_PROJECTILE_ERROR_SCALE_HIGH := 0.75
+## 决策收益估计误差：低能力时的相对标准差上限与保留的残余下限，以及单候选最大偏差比例。
+const ABILITY_DECISION_ERROR_SIGMA_MAX := 0.24
+const ABILITY_DECISION_ERROR_SIGMA_MIN := 0.008
+const ABILITY_DECISION_ERROR_MAX_RATIO := 0.35
 ## 飞弹瞄准固定点迭代次数；少量迭代即可覆盖常见球速与目标移动。
 const MISSILE_AIM_ITERATIONS := 6
 
@@ -279,11 +322,116 @@ func configure_personality(
 	chase_priority = clampf(claim_priority, 0.05, 1.0)
 
 
+## 注入基础预测/瞄准误差（原有敌方难度参数）；与能力修正分开保存，重复调用不叠加。
+func configure_error_bases(prediction_error_base: float, aim_error_base: float) -> void:
+	_base_prediction_error = clampf(prediction_error_base, 0.0, 1.0)
+	_base_aim_error_radians = maxf(aim_error_base, 0.0)
+	refresh_ability_effects()
+
+
+## 注入四轴能力与赛事修正；能力已由 Pitch 解析，本方法只合并到统一误差链路，不读取 Run/赛事状态。
+func configure_abilities(
+	reaction_speed: float, observation: float, decision: float, execution_stability: float,
+	opponent_seed: int = 0, seed_modifier: Vector4 = Vector4.ZERO,
+	individual_offset: Vector4 = Vector4.ZERO
+) -> void:
+	ability_reaction_speed = clampf(reaction_speed, 0.0, 1.0)
+	ability_observation = clampf(observation, 0.0, 1.0)
+	ability_decision = clampf(decision, 0.0, 1.0)
+	ability_execution_stability = clampf(execution_stability, 0.0, 1.0)
+	ability_opponent_seed = maxi(opponent_seed, 0)
+	_ability_seed_modifier = seed_modifier
+	_ability_individual_offset = individual_offset
+	refresh_ability_effects()
+
+
+## 由基础参数与能力四轴重新计算最终个人反应/预测/瞄准/触球/决策误差。
+## 始终从基础值重算，避免同一能力修正被重复叠加。
+func refresh_ability_effects() -> void:
+	var observation := clampf(ability_observation, 0.0, 1.0)
+	var observation_low := clampf((ABILITY_NEUTRAL - observation) * 2.0, 0.0, 1.0)
+	var observation_high := clampf((observation - ABILITY_NEUTRAL) * 2.0, 0.0, 1.0)
+	prediction_error = clampf(
+		_base_prediction_error * (1.0 - observation_high * ABILITY_PREDICTION_HIGH_RELIEF)
+		+ observation_low * ABILITY_MAX_PREDICTION_ERROR,
+		0.0, 1.0)
+
+	var execution := clampf(ability_execution_stability, 0.0, 1.0)
+	var execution_low := clampf((ABILITY_NEUTRAL - execution) * 2.0, 0.0, 1.0)
+	var execution_high := clampf((execution - ABILITY_NEUTRAL) * 2.0, 0.0, 1.0)
+	aim_error_radians = clampf(
+		_base_aim_error_radians * (1.0 - execution_high * ABILITY_AIM_HIGH_RELIEF)
+		+ execution_low * ABILITY_MAX_AIM_ERROR_RADIANS,
+		0.0, 1.5)
+	_contact_error_scale = (
+		1.0
+		+ execution_low * (ABILITY_CONTACT_ERROR_SCALE_LOW - 1.0)
+		+ execution_high * (ABILITY_CONTACT_ERROR_SCALE_HIGH - 1.0))
+	_projectile_error_scale = (
+		1.0
+		+ execution_low * (ABILITY_PROJECTILE_ERROR_SCALE_LOW - 1.0)
+		+ execution_high * (ABILITY_PROJECTILE_ERROR_SCALE_HIGH - 1.0))
+
+	var reaction := clampf(ability_reaction_speed, 0.0, 1.0)
+	var reaction_low := clampf((ABILITY_NEUTRAL - reaction) * 2.0, 0.0, 1.0)
+	var reaction_high := clampf((reaction - ABILITY_NEUTRAL) * 2.0, 0.0, 1.0)
+	_reaction_delay_scale = (
+		1.0
+		+ reaction_low * (ABILITY_REACTION_SCALE_LOW - 1.0)
+		+ reaction_high * (ABILITY_REACTION_SCALE_HIGH - 1.0))
+
+	var decision := clampf(ability_decision, 0.0, 1.0)
+	_decision_error_sigma = (
+		ABILITY_DECISION_ERROR_SIGMA_MIN
+		+ (ABILITY_DECISION_ERROR_SIGMA_MAX - ABILITY_DECISION_ERROR_SIGMA_MIN)
+		* pow(1.0 - decision, 4.0))
+
+
+## 最终个人反应延迟：基础反应时间与确定性错开量按能力倍率缩放；中性默认等于原值。
+func get_personal_reaction_delay() -> float:
+	return maxf((maxf(reaction_time, 0.0) + _reaction_offset) * _reaction_delay_scale, 0.0)
+
+
+## 执行稳定性对触球质量误差的缩放倍率；只读观测。
+func get_contact_error_scale() -> float:
+	return _contact_error_scale
+
+
+## 决策能力对应的收益估计误差幅度（相对标准差）；与冷静温度独立。
+func get_decision_error_sigma() -> float:
+	return _decision_error_sigma
+
+
+func get_ability_seed_modifier_dict() -> Dictionary:
+	return {
+		"reaction_speed": _ability_seed_modifier.x,
+		"observation": _ability_seed_modifier.y,
+		"decision": _ability_seed_modifier.z,
+		"execution_stability": _ability_seed_modifier.w,
+	}
+
+
+func get_ability_individual_offset_dict() -> Dictionary:
+	return {
+		"reaction_speed": _ability_individual_offset.x,
+		"observation": _ability_individual_offset.y,
+		"decision": _ability_individual_offset.z,
+		"execution_stability": _ability_individual_offset.w,
+	}
+
+
 ## 供 AI 调试与观察场读取的性格/当前温度摘要；只读，不参与决策。
 func get_personality_debug_text() -> String:
 	return "性格 好斗%.2f 表现%.2f 团队%.2f 冷静%.2f · 温度%.2f" % [
 		personality_aggression, personality_showmanship,
 		personality_teamwork, personality_composure, debug_decision_temperature]
+
+
+## 供 AI 调试与观察场读取的能力与最终误差摘要；只读，不参与决策。
+func get_ability_debug_text() -> String:
+	return "能力 反应%.2f 预判%.2f 决策%.2f 执行%.2f · 反应延迟%.3fs 预测误差%.2f 瞄准误差%.3f 决策σ%.2f" % [
+		ability_reaction_speed, ability_observation, ability_decision, ability_execution_stability,
+		get_personal_reaction_delay(), prediction_error, aim_error_radians, _decision_error_sigma]
 
 
 ## 供观察场读取的短期决策状态；只读，不参与决策。
@@ -306,6 +454,33 @@ func get_keeper_claim_target(world: WorldView, self_state: WorldView.UnitSnapsho
 	return _move_policy.keeper_claim_target(world, self_state)
 
 
+## 门将主动接球估算：包含路径到达成本 effective_distance 与不可达/预算/范围原因，供 TeamAI 认领统一比较。
+func get_keeper_claim_estimate(world: WorldView, self_state: WorldView.UnitSnapshot) -> Dictionary:
+	return _move_policy.keeper_claim_estimate(world, self_state)
+
+
+## 当前路径跟随状态的只读调试信息；供 AI 观察场显示，不参与决策。
+func get_path_debug() -> Dictionary:
+	return _move_policy.get_path_debug()
+
+
+## 队伍刷新间隔等决策保持帧：不重新选择目标、技能或击打，只沿既有路径安全推进移动意图。
+func hold_movement(world: WorldView, delta: float, track_progress: bool = true) -> void:
+	var self_state := world.find_unit(unit)
+	if self_state == null:
+		intent.move_direction = Vector2.ZERO
+		return
+	if self_state.rocket_charge_active or (unit != null and unit.is_chained_jump_active()):
+		intent.move_direction = Vector2.ZERO
+		return
+	var perf := world.perf
+	var started_us := Time.get_ticks_usec() if perf != null else 0
+	_move_policy.update_held(world, self_state, delta, track_progress)
+	if perf != null:
+		perf.record("move", Time.get_ticks_usec() - started_us)
+	_last_move_direction = intent.move_direction
+
+
 ## 重新开球/冻结时清空控制状态，单位由 Pitch 复位。
 func reset() -> void:
 	intent.reset()
@@ -320,6 +495,10 @@ func reset() -> void:
 	_pending_skill_events.clear()
 	_skill_offers.clear()
 	debug_decision_temperature = 0.0
+	debug_decision_error_ratio = 0.0
+	debug_decision_base_score = 0.0
+	debug_decision_estimated_score = 0.0
+	debug_decision_weighted_score = 0.0
 	_last_action_purpose = ""
 	_intent_hold_left = 0.0
 	_retaliation_time_left = 0.0
@@ -392,7 +571,9 @@ func update(world: WorldView, delta: float) -> void:
 
 	_update_reaction(world, delta)
 	if _reaction_left > 0.0:
-		intent.move_direction = _last_move_direction
+		# 仅沿已有路径继续推进并校验安全，不为新局面重新选择目标。
+		_move_policy.update_held(world, self_state, delta, true)
+		_last_move_direction = intent.move_direction
 		if not hold_controlled:
 			debug_state = "反应中"
 		if _missile_evaluator.has_skill(self_state):
@@ -501,7 +682,7 @@ func _update_reaction(world: WorldView, delta: float) -> void:
 	if world.ball_last_kicker == unit:
 		_reaction_left = 0.0
 		return
-	_reaction_left = maxf(_reaction_left, maxf(reaction_time, 0.0) + _reaction_offset)
+	_reaction_left = maxf(_reaction_left, get_personal_reaction_delay())
 
 ## 我方进攻方向为右（+1），敌方为左（-1）。
 func _attack_sign() -> float:
@@ -604,6 +785,11 @@ func _evaluate_skills(
 	world: WorldView, self_state: WorldView.UnitSnapshot, melee_only: bool = false
 ) -> void:
 	_skill_offers.clear()
+	debug_decision_error_ratio = 0.0
+	debug_decision_base_score = 0.0
+	debug_decision_estimated_score = 0.0
+	debug_decision_weighted_score = 0.0
+	var decision_sigma := get_decision_error_sigma()
 	var perf := world.perf
 	var detailed := perf != null and perf.detailed_evaluators
 	for index in range(_skill_evaluators.size()):
@@ -679,7 +865,18 @@ func _evaluate_skills(
 		elif kind == "defer":
 			purpose = "团队让球"
 			skill_name = "团队让球"
-		var weighted := float(candidate["raw"]) * _personality_multiplier(purpose, skill_name)
+		var raw := float(candidate["raw"])
+		# 决策能力带来的有限收益估计误差：只作用于已通过硬门槛的候选比较，不改变原始门槛结果。
+		var estimate_ratio := _decision_estimate_ratio(String(candidate["key"]), world.elapsed_time)
+		var estimated_raw := maxf(raw, 0.0) * (1.0 + estimate_ratio)
+		candidate["decision_error_ratio"] = estimate_ratio
+		candidate["estimated_raw"] = estimated_raw
+		if kind == "skill":
+			var annotated_offer: Dictionary = _skill_offers[int(candidate["offer_index"])]
+			annotated_offer["decision_error_sigma"] = decision_sigma
+			annotated_offer["decision_error_ratio"] = estimate_ratio
+			annotated_offer["estimated_score"] = estimated_raw
+		var weighted := estimated_raw * _personality_multiplier(purpose, skill_name)
 		var gumbel := _decision_gumbel(String(candidate["key"]), world.elapsed_time)
 		var sampled := weighted + debug_decision_temperature * gumbel
 		candidate["weighted"] = weighted
@@ -691,6 +888,10 @@ func _evaluate_skills(
 
 	var chosen: Dictionary = candidates[best_index]
 	var chosen_kind := String(chosen["kind"])
+	debug_decision_error_ratio = float(chosen.get("decision_error_ratio", 0.0))
+	debug_decision_base_score = float(chosen.get("raw", 0.0))
+	debug_decision_estimated_score = float(chosen.get("estimated_raw", 0.0))
+	debug_decision_weighted_score = float(chosen.get("weighted", 0.0))
 	if chosen_kind == "skill":
 		var chosen_offer_index := int(chosen["offer_index"])
 		var best: Dictionary = _skill_offers[chosen_offer_index]
@@ -804,6 +1005,9 @@ func _report_offer_decision(
 	for key in ["risk_confidence", "risk_reason", "actual_ball_contact_desc", "risk_penalty"]:
 		if offer.has(key):
 			event[key] = offer[key]
+	for key in ["decision_error_sigma", "decision_error_ratio", "estimated_score"]:
+		if offer.has(key):
+			event[key] = offer[key]
 
 
 ## 记录带权后的抽样信息，便于观察场分辨“收益最高”与“这次因性格/温度抽中了谁”。
@@ -814,6 +1018,9 @@ func _annotate_last_skill_event(offer: Dictionary, weighted: float, temperature:
 	var event: Dictionary = _pending_skill_events[_pending_skill_events.size() - 1]
 	event["raw_score"] = float(offer.get("raw_value", offer["value"]))
 	event["risk_adjusted_score"] = float(offer["value"])
+	event["decision_error_sigma"] = float(offer.get("decision_error_sigma", _decision_error_sigma))
+	event["decision_error_ratio"] = float(offer.get("decision_error_ratio", 0.0))
+	event["estimated_score"] = float(offer.get("estimated_score", offer["value"]))
 	event["weighted_score"] = weighted
 	event["temperature"] = temperature
 	for key in [
@@ -958,6 +1165,17 @@ func _decision_gumbel(candidate_key: String, elapsed_time: float) -> float:
 	var uniform := (float(value) + 0.5) / 1000003.0
 	uniform = clampf(uniform, 0.000001, 0.999999)
 	return -log(-log(uniform))
+
+
+## 决策能力对单个合格候选的收益估计偏差比例；键由单位、重生点、队伍、职责、时期与候选名确定性派生。
+## 不消费全局随机数，也不改变候选是否合格。
+func _decision_estimate_ratio(candidate_key: String, elapsed_time: float) -> float:
+	if _decision_error_sigma <= 0.0:
+		return 0.0
+	var normal := _deterministic_normal_with_salt(candidate_key, elapsed_time, "decision_est")
+	return clampf(
+		normal * _decision_error_sigma,
+		-ABILITY_DECISION_ERROR_MAX_RATIO, ABILITY_DECISION_ERROR_MAX_RATIO)
 
 ## 弹道类技能（飞弹/爆裂飞弹/连射）的通用目标评估：每个最终方向只形成一个候选，
 ## 并完整结算该方向实际会命中的球与敌人；球/敌不再互斥取最高。
@@ -1382,6 +1600,9 @@ func _find_projectile_enemy_aim(
 			"floor": SKILL_MIN_ADVANTAGE,
 			"ball_value": ball_value,
 			"enemy_value": enemy_gross,
+			"hit_point": hit_point,
+			"travel_time": time,
+			"primary_snapshot": other,
 			"actual_ball_contact": contact,
 		}
 		best_value = value
@@ -1504,15 +1725,22 @@ func _projectile_error_factor(world: WorldView, self_state: WorldView.UnitSnapsh
 	factor *= 1.0 + crowding * 0.25
 	if _retaliation_time_left > 0.0:
 		factor *= 1.15
-	return clampf(factor, 0.5, 2.0)
+	factor = clampf(factor, 0.5, 2.0)
+	# 执行稳定性只缩放最终倍率；中性默认倍率为 1，结果与既有行为一致。
+	return clampf(factor * _projectile_error_scale, 0.25, 3.0)
 
 
 ## 发射瞬间的确定性正态误差（单位随外部传入的 sigma）：同一采样时期内同一发弹的偏差保持稳定。
 func _deterministic_normal(shot_key: String, elapsed_time: float) -> float:
+	return _deterministic_normal_with_salt(shot_key, elapsed_time, "aim")
+
+
+## 带用途后缀的确定性正态误差；不同用途使用不同盐值，互不消耗随机数。
+func _deterministic_normal_with_salt(shot_key: String, elapsed_time: float, suffix: String) -> float:
 	var epoch := int(floor(maxf(elapsed_time, 0.0) / maxf(DECISION_EPOCH_SECONDS, 0.001)))
 	var identity := unit.display_name if unit != null else ""
-	var salt := "%s|%s|%d|%d|%d|%s|aim" % [
-		identity, str(home_position), team, role, epoch, shot_key]
+	var salt := "%s|%s|%d|%d|%d|%s|%s" % [
+		identity, str(home_position), team, role, epoch, shot_key, suffix]
 	var first := (float((hash(salt + "|a") & 0x7fffffff) % 1000003) + 0.5) / 1000003.0
 	var second := (float((hash(salt + "|b") & 0x7fffffff) % 1000003) + 0.5) / 1000003.0
 	first = clampf(first, 0.000001, 1.0)
@@ -1749,8 +1977,9 @@ func _own_goal_position(world: WorldView) -> Vector2:
 	return world.left_goal_position if team == Team.OWN else world.right_goal_position
 
 ## 按确定性摆动给踢球方向叠加敌方难度误差与触球质量误差；两者都为 0 时原样返回。
+## 最终方向只在此处叠加一次；自家球门风险与执行共用同一份叠加后的方向。
 func _apply_aim_error(world: WorldView, direction: Vector2, quality: float) -> Vector2:
-	var contact_error := contact_quality_error_radians * (1.0 - clampf(quality, 0.0, 1.0))
+	var contact_error := contact_quality_error_radians * (1.0 - clampf(quality, 0.0, 1.0)) * _contact_error_scale
 	if aim_error_radians <= 0.0 and contact_error <= 0.0:
 		return direction
 

@@ -118,6 +118,11 @@ var _tuning_dirty := false
 var _ball_values := {}
 ## 是否有尚未写回球场景的球参数修改。
 var _ball_dirty := false
+## 试验场战斗参数：攻击力球速影响与基础击退参数；即时应用到本场全部试验单位，不写入场景。
+var _attack_power_speed_influence := 0.0
+var _base_knockback_strength := 0.0
+var _attack_influence_spin: SpinBox
+var _base_knockback_spin: SpinBox
 ## 是否有尚未写回角色表的角色修改（属性、描述、名称、特质或默认技能）。
 var _character_dirty := false
 ## 是否有尚未写回队伍表的队伍修改；_dirty_teams 记录具体需要写回文件的队伍。
@@ -304,6 +309,7 @@ func _load_tables() -> void:
 	for skill in _tune_skills:
 		_prop_defs[String(skill.id)] = _editable_properties(skill)
 	_load_ball_values()
+	_load_combat_values()
 
 
 func _init_selection() -> void:
@@ -471,6 +477,39 @@ func _build_control_panel(column: VBoxContainer) -> void:
 		tune_button.pressed.connect(_on_tune_slot_pressed.bind(slot))
 		row.add_child(tune_button)
 		_skill_selectors.append(option)
+
+	# 战斗参数：即时作用于本场全部试验单位，用于观察攻击力—球速与击退强度。
+	_attack_influence_spin = _add_combat_param_row(
+		box, "攻击力球速影响", 0.0, 1.0, 0.01, _attack_power_speed_influence,
+		_on_attack_influence_changed)
+	_attack_influence_spin.allow_greater = false
+	_base_knockback_spin = _add_combat_param_row(
+		box, "基础击退参数", 0.0, 1000.0, 0.01, _base_knockback_strength,
+		_on_base_knockback_changed)
+
+
+## 在控制面板追加一行战斗参数（标签 + 数值框）；返回值便于后续同步显示。
+func _add_combat_param_row(
+	box: VBoxContainer, label_text: String, min_value: float, max_value: float,
+	step: float, initial_value: float, callback: Callable
+) -> SpinBox:
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	row.add_child(_make_row_label(label_text))
+	var spin := SpinBox.new()
+	spin.focus_mode = Control.FOCUS_NONE
+	spin.min_value = min_value
+	spin.max_value = max_value
+	spin.allow_greater = true
+	spin.step = step
+	spin.update_on_text_changed = true
+	spin.custom_minimum_size = Vector2(120.0, 0.0)
+	spin.size_flags_horizontal = Control.SIZE_SHRINK_END
+	spin.add_theme_font_size_override("font_size", 10)
+	spin.value = initial_value
+	spin.value_changed.connect(callback)
+	row.add_child(spin)
+	return spin
 
 
 ## 修改/信息面板：上方是“角色 / 队伍 / 数值 / 词条 / 简介 / 状态·记录”标签页；技能页另有调整栏位行。
@@ -1166,6 +1205,45 @@ func _build_ball_ui(parent: VBoxContainer) -> void:
 	parent.add_child(save_button)
 
 
+## 从 Unit 脚本默认值读取试验场战斗参数初始值；只在本场试验场使用。
+func _load_combat_values() -> void:
+	var probe := Unit.new()
+	if probe == null:
+		return
+	_attack_power_speed_influence = probe.attack_power_speed_influence
+	_base_knockback_strength = probe.base_knockback_strength
+	probe.free()
+
+
+## 把当前战斗参数应用到本场全部试验单位（施放者、敌人与队友靶子）。
+func _apply_combat_values() -> void:
+	if _pitch == null or not is_instance_valid(_pitch):
+		return
+	for unit in _pitch.get_skill_lab_units():
+		if unit == null or not is_instance_valid(unit):
+			continue
+		unit.attack_power_speed_influence = _attack_power_speed_influence
+		unit.base_knockback_strength = _base_knockback_strength
+
+
+func _on_attack_influence_changed(value: float) -> void:
+	if _syncing_ui:
+		return
+	_attack_power_speed_influence = value
+	_apply_combat_values()
+	_tune_notice = "已应用：攻击力球速影响 = %.2f（仅本次技能试验场）" % value
+	_refresh_tuning_status()
+
+
+func _on_base_knockback_changed(value: float) -> void:
+	if _syncing_ui:
+		return
+	_base_knockback_strength = value
+	_apply_combat_values()
+	_tune_notice = "已应用：基础击退参数 = %.2f（仅本次技能试验场）" % value
+	_refresh_tuning_status()
+
+
 ## 从球场景实例读取全部可调字段的初始值；不修改场景文件。
 func _load_ball_values() -> void:
 	_ball_values.clear()
@@ -1359,7 +1437,8 @@ func _editable_properties(skill: Skill) -> Array[Dictionary]:
 		if prop_name.is_empty():
 			continue
 		if prop_type == TYPE_FLOAT or prop_type == TYPE_INT or prop_type == TYPE_BOOL:
-			if prop_name == "cooldown":
+			if prop_name == "cooldown" or prop_name == "damage_multiplier" \
+					or prop_name == "knockback_multiplier":
 				base_defs.append({"name": prop_name, "type": prop_type})
 			else:
 				subclass_defs.append({"name": prop_name, "type": prop_type})
@@ -2379,6 +2458,7 @@ func _create_pitch() -> void:
 	_pitch.set_observation_time_scale(_current_speed())
 	_pitch.set_observation_view_area(_lab_view_area())
 	_apply_ball_values()
+	_apply_combat_values()
 
 	var caster := _pitch.player
 	if caster != null:

@@ -86,7 +86,7 @@ func _choose_sweep_leg_option(
 			continue
 		saw_target = true
 		var advantage := ai._evaluate_enemy_skill_advantage(
-			world, other, sweep.damage, true, ai.heavy_punch_ball_range)
+			world, other, sweep.get_damage(self_state.unit), true, ai.heavy_punch_ball_range)
 		var enemy_value := float(advantage["value"])
 		var enemy_direction := _radial_direction(offset, self_state)
 		if enemy_value > strongest_enemy_value:
@@ -104,7 +104,8 @@ func _choose_sweep_leg_option(
 			var contact: ActualBallContact = null
 			if ball_in_range:
 				contact = _make_ball_contact(
-					predicted_ball, ball_direction, sweep, ActualBallContact.Kind.INCIDENTAL,
+					predicted_ball, ball_direction, sweep, self_state.unit,
+					ActualBallContact.Kind.INCIDENTAL,
 					String(ball_route.get("purpose", "")))
 			var label := strongest_enemy_label if contact == null else strongest_enemy_label + "+球"
 			best = {
@@ -122,7 +123,8 @@ func _choose_sweep_leg_option(
 		var gross := ball_value + assist_enemy_value
 		if gross >= ball_floor and gross > best_value:
 			var contact := _make_ball_contact(
-				predicted_ball, ball_direction, sweep, ActualBallContact.Kind.PRIMARY,
+				predicted_ball, ball_direction, sweep, self_state.unit,
+				ActualBallContact.Kind.PRIMARY,
 				String(ball_route["purpose"]))
 			best = {
 				"direction": ball_direction,
@@ -152,11 +154,11 @@ func _radial_direction(offset: Vector2, self_state: WorldView.UnitSnapshot) -> V
 
 
 func _make_ball_contact(
-	predicted_ball: Vector2, kick_direction: Vector2, sweep: SweepLegSkill,
+	predicted_ball: Vector2, kick_direction: Vector2, sweep: SweepLegSkill, caster: Unit,
 	kind: ActualBallContact.Kind, purpose: String
 ) -> ActualBallContact:
 	var contact := ActualBallContact.make(
-		true, 1.0, predicted_ball, kick_direction, sweep.ball_kick_speed,
+		true, 1.0, predicted_ball, kick_direction, sweep.get_ball_kick_speed(caster),
 		kind, ActualBallContact.Source.AREA_SWEEP, true)
 	contact.purpose = purpose
 	return contact

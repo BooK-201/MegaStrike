@@ -47,6 +47,9 @@ var _current_map: MapPreset
 ## 当前场对手队伍；由赛事当前轮的对手席位确定。
 var _current_enemy_team: TeamPreset
 
+## 当前场对手的赛事种子序号；0 表示无赛事来源，由 flow 交给 match 解析 AI 能力修正。
+var _current_enemy_seed := 0
+
 ## 当前场对应的赛事轮次；开赛前记录，用于拒绝重复的赛果回调。
 var _current_round_index: int = -1
 
@@ -128,6 +131,7 @@ func _on_base_new_tournament_requested() -> void:
 	_run = null
 	_current_map = null
 	_current_enemy_team = null
+	_current_enemy_seed = 0
 	_current_round_index = -1
 	_show_character_select()
 
@@ -138,6 +142,7 @@ func _show_match_prepare() -> void:
 		return
 	_current_map = _roll_next_match_map()
 	_current_enemy_team = _run.tournament.get_player_opponent_team()
+	_current_enemy_seed = _run.tournament.get_player_opponent_seed()
 	_clear_screen()
 	_clear_pitch()
 	# 进入真实球场预览时就启用比赛内容缩放，避免点击开始时整幅画面突然改变尺寸。
@@ -147,6 +152,7 @@ func _show_match_prepare() -> void:
 	_pitch.configure_run(_run)
 	_pitch.configure_map(_current_map)
 	_pitch.configure_opponent_team(_current_enemy_team)
+	_pitch.configure_opponent_seed(_current_enemy_seed)
 	_pitch.configure_match_preview(true)
 	_pitch.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_main.mount_world(_pitch)

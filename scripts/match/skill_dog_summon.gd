@@ -145,7 +145,8 @@ func _move_reaction(step: float) -> void:
 	if terrain != null:
 		if not terrain.is_standable_circle(next_position, get_body_radius()):
 			return
-		if not terrain.has_walkable_line(global_position, next_position):
+		if not terrain.has_walkable_clear_line(
+			global_position, next_position, get_body_radius()):
 			return
 	global_position = next_position
 
@@ -162,7 +163,7 @@ func _chase_ball(ball: Ball, step: float) -> void:
 		_move_towards(target, step)
 		return
 	var radius := get_body_radius()
-	if terrain.has_walkable_line(global_position, target):
+	if terrain.has_walkable_clear_line(global_position, target, radius):
 		_path = PackedVector2Array()
 		_move_towards(target, step)
 		return
@@ -180,12 +181,15 @@ func _chase_ball(ball: Ball, step: float) -> void:
 	_move_towards(waypoint, step, terrain, radius)
 
 
-func _recompute_path(terrain, goal: Vector2, _radius: float) -> void:
+func _recompute_path(terrain, goal: Vector2, radius: float) -> void:
 	_path = PackedVector2Array()
 	_path_index = 0
 	if terrain == null:
 		return
-	var path_value: Variant = terrain.find_path(global_position, goal)
+	var result: Dictionary = terrain.find_walk_path(global_position, goal, radius)
+	if not bool(result.get("ok", false)):
+		return
+	var path_value: Variant = result.get("path", PackedVector2Array())
 	if path_value is PackedVector2Array:
 		_path = path_value as PackedVector2Array
 
@@ -206,7 +210,7 @@ func _move_towards(
 		if not terrain.is_standable_circle(next_position, radius):
 			_last_move_direction = Vector2.ZERO
 			return
-		if not terrain.has_walkable_line(global_position, next_position):
+		if not terrain.has_walkable_clear_line(global_position, next_position, radius):
 			_last_move_direction = Vector2.ZERO
 			return
 	global_position = next_position

@@ -131,8 +131,20 @@ var prediction_step := 0.05
 ## 本场已进行的 AI 活动时间；用于确定性摆动，不引入随机数。
 var elapsed_time := 0.0
 
-## 同一帧内的触球时间估算缓存：键为单位实例与球速缩放比例；WorldView 每帧重建，不跨帧保留。
+## 同一帧内的触球时间估算缓存：键覆盖单位、实际半径、起终网格、地形版本、预测参数与位置；每帧重建。
 var _touch_cache := {}
+
+## 同一帧内的拦截点估算缓存：键覆盖单位、实际半径、起终网格、地形版本、预测参数与位置。
+var _intercept_cache := {}
+
+## 同一帧内单位到目标点的步行成本缓存（仅被挡、需要路径查询的候选）；键覆盖单位、实际半径、起终网格、地形版本与预测参数。
+var _unit_walk_cost_cache := {}
+## 每帧所有 AI 共享的完整绕行路径查询预算；预算耗尽时降级为只做便宜的直线估算/跳过被挡候选。
+const TOUCH_PATH_QUERY_LIMIT := 4
+const INTERCEPT_PATH_QUERY_LIMIT := 4
+const FRAME_PATH_QUERY_LIMIT := 64
+const UNIT_WALK_COST_CACHE_LIMIT := 512
+var _path_query_budget_left := FRAME_PATH_QUERY_LIMIT
 
 ## 同一帧内共享的球路预测状态缓存：键为步长与球速缩放比例；WorldView 每帧重建，不跨帧保留。
 var _ball_path_cache := {}
@@ -159,24 +171,127 @@ func clamp_to_field(position: Vector2, margin: float = 0.0) -> Vector2:
 		clampf(position.y, inner.position.y, inner.end.y))
 
 
-## 球员移动的下一步目标：直线可达时直达目标，否则返回寻路路径上最远的可见路点。
-func find_next_move_target(from: Vector2, target: Vector2) -> Vector2:
+## 带实际体型的普通移动直线查询：直线胶囊全程可通行（含场地边界收缩）；无地形时视为可通。
+func has_walkable_clear_line(from: Vector2, to: Vector2, radius: float) -> bool:
 	if terrain == null:
-		return target
-	if terrain.has_walkable_line(from, target):
-		return target
+		return true
+	return terrain.has_walkable_clear_line(from, to, radius)
 
-	var path := terrain.find_path(from, target)
-	if path.is_empty():
-		return from
 
-	var best := path[0]
-	for index in range(1, path.size()):
-		if terrain.has_walkable_line(from, path[index]):
-			best = path[index]
-		else:
-			break
-	return best
+## 带实际体型的普通移动路径规划：返回 TerrainMap.find_walk_path() 的结果字典；无地形时为直达路径。
+func find_walk_path(from: Vector2, to: Vector2, radius: float) -> Dictionary:
+	if terrain == null:
+		var direct_length := from.distance_to(to)
+		return {
+			"ok": true,
+			"path": PackedVector2Array([to]),
+			"raw_path": PackedVector2Array([from, to]),
+			"goal": to,
+			"projected": false,
+			"reason": "ok",
+			"reason_text": "",
+			"radius": radius,
+			"direct": true,
+			"path_length": direct_length,
+			"used_astar": false,
+		}
+	return terrain.find_walk_path(from, to, radius)
+
+
+## 带体型的步行到达成本查询（供跳跃评估等调用）：直线畅通走廉价直达，被挡时才进入共享的路径成本查询，
+## 并受每帧完整路径查询预算保护；无地形时始终直达。
+func get_walk_cost(from_world: Vector2, to_world: Vector2, radius: float) -> Dictionary:
+	if terrain == null:
+		return _direct_walk_cost(from_world, to_world)
+	if terrain.has_walkable_clear_line(from_world, to_world, radius):
+		return _direct_walk_cost(from_world, to_world)
+	if _path_query_budget_left <= 0:
+		return _budget_exhausted_walk_cost(from_world)
+	_path_query_budget_left -= 1
+	return terrain.find_walk_cost(from_world, to_world, radius, true)
+
+
+func _direct_walk_cost(from_world: Vector2, to_world: Vector2) -> Dictionary:
+	var length := from_world.distance_to(to_world)
+	return {
+		"ok": true,
+		"distance": length,
+		"path_length": length,
+		"direct": true,
+		"projected": false,
+		"goal": to_world,
+		"goal_gap": 0.0,
+		"reason": "ok",
+		"reason_text": "",
+		"used_astar": false,
+	}
+
+
+func _budget_exhausted_walk_cost(from_world: Vector2) -> Dictionary:
+	return {
+		"ok": false,
+		"distance": INF,
+		"path_length": INF,
+		"direct": false,
+		"projected": false,
+		"goal": from_world,
+		"goal_gap": INF,
+		"reason": "budget_exhausted",
+		"reason_text": "每帧路径查询预算耗尽",
+		"used_astar": false,
+	}
+
+
+func _unit_walk_cost_key(
+	state: UnitSnapshot, target: Vector2, velocity_scale: float
+) -> String:
+	var start_grid := terrain.nav_cell_at(state.position) if terrain != null else Vector2i.ZERO
+	var goal_grid := terrain.nav_cell_at(target) if terrain != null else Vector2i.ZERO
+	var terrain_revision := terrain.revision if terrain != null else 0
+	var parts := PackedStringArray([
+		str(state.unit.get_instance_id() if state.unit != null else 0),
+		"%.4f" % state.body_radius,
+		"%d,%d" % [start_grid.x, start_grid.y],
+		"%d,%d" % [goal_grid.x, goal_grid.y],
+		str(terrain_revision),
+		"%.5f" % velocity_scale,
+		"%.4f" % prediction_horizon,
+		"%.4f" % prediction_step,
+		"%.3f" % ball_radius,
+		"%.3f" % ball_deceleration,
+		"%.3f" % ball_high_speed_threshold,
+		"%.3f" % ball_high_speed_deceleration_rate,
+		"%.3f" % state.move_speed,
+		"%.3f" % state.attack_radius,
+		"%.3f,%.3f" % [state.position.x, state.position.y],
+		"%.3f,%.3f" % [target.x, target.y],
+	])
+	return "|".join(parts)
+
+
+## 单位到候选触点的步行成本：直线胶囊可通时直接返回便宜直达；
+## 被挡时才占用本次调用与每帧共享的完整路径查询预算，并按缓存键复用。
+func _estimate_unit_walk_cost(
+	state: UnitSnapshot, target: Vector2, velocity_scale: float, budget: Dictionary
+) -> Dictionary:
+	if terrain == null:
+		return _direct_walk_cost(state.position, target)
+	if terrain.has_walkable_clear_line(state.position, target, state.body_radius):
+		return _direct_walk_cost(state.position, target)
+	var key := _unit_walk_cost_key(state, target, velocity_scale)
+	if _unit_walk_cost_cache.has(key):
+		if perf != null and perf.is_in_tick():
+			perf.record("walk_cost_cache_hit", 0)
+		return _unit_walk_cost_cache[key]
+	if int(budget.get("left", 0)) <= 0 or _path_query_budget_left <= 0:
+		return _budget_exhausted_walk_cost(state.position)
+	budget["left"] = int(budget["left"]) - 1
+	_path_query_budget_left -= 1
+	var result := terrain.find_walk_cost(state.position, target, state.body_radius, true)
+	if _unit_walk_cost_cache.size() >= UNIT_WALK_COST_CACHE_LIMIT:
+		_unit_walk_cost_cache.clear()
+	_unit_walk_cost_cache[key] = result
+	return result
 
 
 ## 球从当前位置到目标的直线路线是否会穿过墙或屏障；目标在球门后方时还检查球门开口。
@@ -346,20 +461,105 @@ func ball_path_state(step: float, index: int, velocity_scale: float = 1.0) -> Di
 	return states[mini(index, states.size() - 1)]
 
 
-## 估算单位按恒定速度去拦截球时，最早能抵达的球位置。
-## 球路按当前速度与固定减速模拟，并在场地矩形内沿墙反弹；有地形时内部墙/屏障
-## 按整格近似反弹，斜面墙按三角形边法线反弹。只用于 AI 选目标，实际运动仍由物理决定。
-func find_intercept_position(unit_position: Vector2, move_speed: float, reach: float, velocity_scale: float = 1.0) -> Vector2:
-	if ball_position.distance_to(unit_position) <= reach:
-		return ball_position
-	if prediction_step <= 0.0:
-		return ball_position
+## 估算单位按恒定速度去拦截球时最早能抵达的球位置（兼容包装）：
+## 返回路径到达成本最早满足的球路点；预测窗口内没有满足条件的点时退回最后预测位置（只作移动目标，不代表可触球）。
+func find_intercept_position(state: UnitSnapshot, velocity_scale: float = 1.0) -> Vector2:
+	var estimate := find_intercept_estimate(state, velocity_scale)
+	return estimate.get("position", ball_position)
+
+
+## 带体型的拦截点估算：球路预测与反弹模型不变；直线胶囊畅通时保留便宜直达判定，
+## 被角色墙体阻挡时改用同一半径的步行路径到达成本。候选先按直线下界与时间窗口预筛，
+## 仅对有希望的被挡候选做完整路径查询，并受单次与每帧共享预算限制。
+## 返回 {ok, position, time, reach_time, direct, used_detour, effective_distance, path_length,
+## goal, goal_gap, path_queries, reason}；ok 为 false 时 position 为最后预测球路位置，不表示可触球。
+func find_intercept_estimate(state: UnitSnapshot, velocity_scale: float = 1.0) -> Dictionary:
+	var started_us := Time.get_ticks_usec() if perf != null and perf.is_in_tick() else 0
+	var key := _intercept_cache_key(state, velocity_scale)
+	var result: Dictionary
+	if _intercept_cache.has(key):
+		result = _intercept_cache[key]
+	else:
+		result = _find_intercept_estimate(state, velocity_scale)
+		if String(result.get("reason", "")) != "budget_exhausted":
+			_intercept_cache[key] = result
+	if started_us > 0:
+		perf.record("intercept_estimate", Time.get_ticks_usec() - started_us)
+	return result
+
+
+func _intercept_cache_key(state: UnitSnapshot, velocity_scale: float) -> String:
+	var start_grid := terrain.nav_cell_at(state.position) if terrain != null else Vector2i.ZERO
+	var end_grid := terrain.nav_cell_at(ball_position) if terrain != null else Vector2i.ZERO
+	var terrain_revision := terrain.revision if terrain != null else 0
+	var parts := PackedStringArray([
+		str(state.unit.get_instance_id() if state.unit != null else 0),
+		"%.4f" % state.body_radius,
+		"%d,%d" % [start_grid.x, start_grid.y],
+		"%d,%d" % [end_grid.x, end_grid.y],
+		str(terrain_revision),
+		"%.5f" % velocity_scale,
+		"%.4f" % prediction_horizon,
+		"%.4f" % prediction_step,
+		"%.3f" % ball_radius,
+		"%.3f" % ball_deceleration,
+		"%.3f" % ball_high_speed_threshold,
+		"%.3f" % ball_high_speed_deceleration_rate,
+		"%.3f" % state.move_speed,
+		"%.3f" % state.attack_radius,
+		"%.3f,%.3f" % [state.position.x, state.position.y],
+		"%.3f,%.3f" % [ball_position.x, ball_position.y],
+	])
+	return "|".join(parts)
+
+
+func _find_intercept_estimate(state: UnitSnapshot, velocity_scale: float = 1.0) -> Dictionary:
+	var reach := state.attack_radius + ball_radius
+	var radius := state.body_radius
+	var move_speed := maxf(state.move_speed, 0.001)
+	var budget := {"left": INTERCEPT_PATH_QUERY_LIMIT}
+	var fail_reason := "timeout"
+	var direct_immediate := (
+		ball_position.distance_to(state.position) <= reach
+		and (
+			terrain == null
+			or terrain.has_walkable_clear_line(state.position, ball_position, radius)))
+	if direct_immediate:
+		return {
+			"ok": true,
+			"position": ball_position,
+			"time": 0.0,
+			"reach_time": 0.0,
+			"direct": true,
+			"used_detour": false,
+			"effective_distance": 0.0,
+			"path_length": ball_position.distance_to(state.position),
+			"goal": ball_position,
+			"goal_gap": 0.0,
+			"path_queries": 0,
+			"reason": "ok",
+		}
+	if prediction_step <= 0.0 or prediction_horizon <= 0.0:
+		return {
+			"ok": false,
+			"position": ball_position,
+			"time": INF,
+			"reach_time": INF,
+			"direct": false,
+			"used_detour": false,
+			"effective_distance": INF,
+			"path_length": INF,
+			"goal": ball_position,
+			"goal_gap": INF,
+			"path_queries": 0,
+			"reason": "no_prediction",
+		}
 
 	var ball_state := {"position": ball_position, "velocity": ball_velocity * velocity_scale}
 	var elapsed := 0.0
 	var full_steps := 0
 	var bounds := field_bounds.grow(-ball_radius)
-
+	var last_position := ball_position
 	while elapsed < prediction_horizon:
 		var step := minf(prediction_step, prediction_horizon - elapsed)
 		elapsed += step
@@ -370,21 +570,62 @@ func find_intercept_position(unit_position: Vector2, move_speed: float, reach: f
 			ball_state = ball_path_state(prediction_step, full_steps, velocity_scale)
 		var position: Vector2 = ball_state["position"]
 		var velocity: Vector2 = ball_state["velocity"]
-
-		if position.distance_to(unit_position) <= reach + move_speed * elapsed:
-			return position
+		last_position = position
+		var distance := position.distance_to(state.position)
+		var lower_arrive := 0.0 if distance <= reach else maxf(0.0, distance - reach) / move_speed
+		if lower_arrive <= elapsed + 0.000001:
+			var walk := _estimate_unit_walk_cost(state, position, velocity_scale, budget)
+			if bool(walk.get("ok", false)):
+				var gap := float(walk.get("goal_gap", INF))
+				if gap <= reach + 0.0001:
+					var path_length := float(walk.get("path_length", INF))
+					var effective := maxf(0.0, path_length - reach + gap)
+					if effective / move_speed <= elapsed + 0.000001:
+						var direct := bool(walk.get("direct", false))
+						return {
+							"ok": true,
+							"position": position,
+							"time": elapsed,
+							"reach_time": elapsed,
+							"direct": direct,
+							"used_detour": not direct,
+							"effective_distance": effective,
+							"path_length": path_length,
+							"goal": walk.get("goal", position),
+							"goal_gap": gap,
+							"path_queries": INTERCEPT_PATH_QUERY_LIMIT - int(budget["left"]),
+							"reason": "ok",
+						}
+			else:
+				var walk_reason := String(walk.get("reason", "unreachable"))
+				if walk_reason == "budget_exhausted":
+					fail_reason = "budget_exhausted"
+				elif fail_reason != "budget_exhausted":
+					fail_reason = walk_reason
 		if velocity.is_zero_approx():
 			break
-
-	var final_position: Vector2 = ball_state["position"]
-	return final_position
+	return {
+		"ok": false,
+		"position": last_position,
+		"time": INF,
+		"reach_time": INF,
+		"direct": false,
+		"used_detour": false,
+		"effective_distance": INF,
+		"path_length": INF,
+		"goal": last_position,
+		"goal_gap": INF,
+		"path_queries": INTERCEPT_PATH_QUERY_LIMIT - int(budget["left"]),
+		"reason": fail_reason,
+	}
 
 
 ## 估算单位最早能完成一次有效普通击打的时间与落点：按现有球路预测逐段检查
 ## “击打冷却结束”与“按最大移速能进入攻击范围”两个条件，返回最早满足的采样点。
-## 返回 {ok, time, point, reach_time}；ok 为 false 表示预测窗口内无法有效触球。
-## 近似：忽略加速、绕行地形与击打前摇，只按最大移速直线接近；行动锁剩余时长不可见，
-## 眩晕或空中且球不在攻击范围内视为不可触球（跳跃空中本身不锁普通击打）。
+## 返回 {ok, time, point, reach_time, direct, used_detour, path_queries, reason}；ok 为 false 表示预测窗口内无法有效触球。
+## 直线胶囊可通时保留便宜的直线到达时间；被角色墙体阻挡时使用同一体型半径的路径到达成本，
+## 不可达或预算耗尽的被挡候选不会被当作短距离触球。仍忽略加速与击打前摇；行动锁剩余时长不可见，
+## 眩晕或行动锁中且不在攻击范围内视为不可触球（跳跃空中本身不锁普通击打）。
 func estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) -> Dictionary:
 	var started_us := Time.get_ticks_usec() if perf != null and perf.is_in_tick() else 0
 	var result := _estimate_normal_touch(state, velocity_scale)
@@ -393,28 +634,130 @@ func estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) -> 
 	return result
 
 
+func _touch_cache_key(state: UnitSnapshot, velocity_scale: float) -> String:
+	var start_grid := terrain.nav_cell_at(state.position) if terrain != null else Vector2i.ZERO
+	var end_grid := terrain.nav_cell_at(ball_position) if terrain != null else Vector2i.ZERO
+	var terrain_revision := terrain.revision if terrain != null else 0
+	var parts := PackedStringArray([
+		str(state.unit.get_instance_id() if state.unit != null else 0),
+		"%.4f" % state.body_radius,
+		"%d,%d" % [start_grid.x, start_grid.y],
+		"%d,%d" % [end_grid.x, end_grid.y],
+		str(terrain_revision),
+		"%.5f" % velocity_scale,
+		"%.4f" % prediction_horizon,
+		"%.4f" % prediction_step,
+		"%.3f" % ball_radius,
+		"%.3f" % ball_deceleration,
+		"%.3f" % ball_high_speed_threshold,
+		"%.3f" % ball_high_speed_deceleration_rate,
+		"%.3f" % state.move_speed,
+		"%.3f" % state.attack_radius,
+		"%.3f" % state.strike_cooldown_left,
+		"%.3f" % float(1 if state.stunned else 0),
+		"%.3f" % float(1 if state.strike_locked else 0),
+		"%.3f" % float(1 if state.action_locked else 0),
+		"%.3f,%.3f" % [state.position.x, state.position.y],
+		"%.3f,%.3f" % [ball_position.x, ball_position.y],
+	])
+	return "|".join(parts)
+
+
+## 估算某球路采样点能否在击打冷却与到达范围条件下被有效触球。
+func _touch_candidate_at(
+	state: UnitSnapshot, position: Vector2, distance: float, reach: float,
+	cooldown: float, velocity_scale: float, budget: Dictionary
+) -> Dictionary:
+	if state.action_locked:
+		# 行动锁期间无法绕行；只有当前站位已够到且直线无遮挡才可能等到冷却结束后出脚。
+		if distance > reach:
+			return {"ok": false, "reason": "action_locked"}
+		var locked_clear := (
+			terrain == null
+			or terrain.has_walkable_clear_line(state.position, position, state.body_radius))
+		if not locked_clear:
+			return {"ok": false, "reason": "action_locked"}
+		return {
+			"ok": true,
+			"touch_time": maxf(cooldown, 0.0),
+			"arrive_time": 0.0,
+			"effective_distance": 0.0,
+			"path_length": distance,
+			"direct": true,
+			"used_detour": false,
+		}
+	var walk := _estimate_unit_walk_cost(state, position, velocity_scale, budget)
+	if not bool(walk.get("ok", false)):
+		return {"ok": false, "reason": String(walk.get("reason", "unreachable"))}
+	var gap := float(walk.get("goal_gap", INF))
+	if gap > reach + 0.0001:
+		return {"ok": false, "reason": "touch_unreachable"}
+	var direct := bool(walk.get("direct", false))
+	var path_length := float(walk.get("path_length", INF))
+	var effective := maxf(0.0, path_length - reach + gap)
+	var arrive := effective / maxf(state.move_speed, 0.001)
+	return {
+		"ok": true,
+		"touch_time": maxf(cooldown, arrive),
+		"arrive_time": arrive,
+		"effective_distance": effective,
+		"path_length": path_length,
+		"direct": direct,
+		"used_detour": not direct,
+	}
+
+
 func _estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) -> Dictionary:
-	var cache_key := "%d|%.3f" % [
-		state.unit.get_instance_id() if state.unit != null else 0, velocity_scale]
+	var cache_key := _touch_cache_key(state, velocity_scale)
 	if _touch_cache.has(cache_key):
 		return _touch_cache[cache_key]
 
 	var reach := state.attack_radius + ball_radius
 	var cooldown := maxf(state.strike_cooldown_left, 0.0)
-	var result := {"ok": false, "time": INF, "point": ball_position, "reach_time": INF}
-	if state.ball_in_range and cooldown <= 0.0 and state.can_strike_normal:
-		result = {"ok": true, "time": 0.0, "point": ball_position, "reach_time": 0.0}
-		_touch_cache[cache_key] = result
-		return result
+	var result := {
+		"ok": false,
+		"time": INF,
+		"point": ball_position,
+		"reach_time": INF,
+		"direct": false,
+		"used_detour": false,
+		"path_queries": 0,
+		"reason": "no_touch",
+		"effective_distance": INF,
+		"path_length": INF,
+	}
 	if state.stunned or state.strike_locked:
+		result["reason"] = "locked"
 		_touch_cache[cache_key] = result
 		return result
+	var radius := state.body_radius
+	if state.ball_in_range and cooldown <= 0.0 and state.can_strike_normal:
+		if (
+			terrain == null
+			or terrain.has_walkable_clear_line(state.position, ball_position, radius)
+		):
+			result = {
+				"ok": true,
+				"time": 0.0,
+				"point": ball_position,
+				"reach_time": 0.0,
+				"direct": true,
+				"used_detour": false,
+				"path_queries": 0,
+				"reason": "ok",
+				"effective_distance": 0.0,
+				"path_length": 0.0,
+			}
+			_touch_cache[cache_key] = result
+			return result
 
 	var ball_state := {"position": ball_position, "velocity": ball_velocity * velocity_scale}
 	var elapsed := 0.0
 	var full_steps := 0
 	var bounds := field_bounds.grow(-ball_radius)
 	var move_speed := maxf(state.move_speed, 0.001)
+	var budget := {"left": TOUCH_PATH_QUERY_LIMIT}
+	var fail_reason := "out_of_time"
 	while elapsed < prediction_horizon and prediction_step > 0.0:
 		var step := minf(prediction_step, prediction_horizon - elapsed)
 		elapsed += step
@@ -425,26 +768,46 @@ func _estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) ->
 			ball_state = ball_path_state(prediction_step, full_steps, velocity_scale)
 		var position: Vector2 = ball_state["position"]
 		var velocity: Vector2 = ball_state["velocity"]
+		var stop_sample := velocity.is_zero_approx()
 		var distance := position.distance_to(state.position)
-		var arrive := INF
+		var lower_arrive := INF
 		if distance <= reach:
-			arrive = 0.0
+			lower_arrive = 0.0
 		elif not state.action_locked:
-			arrive = maxf(0.0, distance - reach) / move_speed
-		var touch := maxf(cooldown, arrive)
-		if touch <= elapsed:
-			result = {"ok": true, "time": touch, "point": position, "reach_time": elapsed}
-			break
-		if velocity.is_zero_approx():
-			# 球已停下：按当前停点计算到达时间；方向为直线接近的近似值。
-			if distance <= reach:
-				result = {"ok": true, "time": maxf(cooldown, 0.0), "point": position, "reach_time": elapsed}
-			elif not state.action_locked:
+			lower_arrive = maxf(0.0, distance - reach) / move_speed
+		var lower_touch := maxf(cooldown, lower_arrive)
+		if not stop_sample and lower_touch > elapsed + 0.000001:
+			continue
+		var candidate := _touch_candidate_at(
+			state, position, distance, reach, cooldown, velocity_scale, budget)
+		if bool(candidate.get("ok", false)):
+			var touch := float(candidate["touch_time"])
+			if stop_sample or touch <= elapsed + 0.000001:
 				result = {
-					"ok": true, "time": maxf(cooldown, maxf(0.0, distance - reach) / move_speed),
-					"point": position, "reach_time": elapsed}
+					"ok": true,
+					"time": touch,
+					"point": position,
+					"reach_time": elapsed,
+					"direct": bool(candidate.get("direct", false)),
+					"used_detour": bool(candidate.get("used_detour", false)),
+					"path_queries": TOUCH_PATH_QUERY_LIMIT - int(budget["left"]),
+					"reason": "ok",
+					"effective_distance": float(candidate.get("effective_distance", 0.0)),
+					"path_length": float(candidate.get("path_length", 0.0)),
+				}
+				break
+		else:
+			var candidate_reason := String(candidate.get("reason", "unreachable"))
+			if candidate_reason == "budget_exhausted":
+				fail_reason = "budget_exhausted"
+			elif fail_reason != "budget_exhausted":
+				fail_reason = candidate_reason
+		if stop_sample:
 			break
-	_touch_cache[cache_key] = result
+	result["reason"] = fail_reason
+	result["path_queries"] = TOUCH_PATH_QUERY_LIMIT - int(budget["left"])
+	if fail_reason != "budget_exhausted":
+		_touch_cache[cache_key] = result
 	return result
 
 

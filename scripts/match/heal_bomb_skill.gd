@@ -10,15 +10,15 @@ extends Skill
 @export var projectile_radius: float = 7.0
 ## 命中指定队友时回复的生命值。
 @export var heal_amount: float = 25.0
-## 命中队友时环形重攻击冲击的半径、伤害、击退速度与持续时间。
+## 命中队友时环形重攻击冲击的半径、击退持续时间与视觉持续时间。
 @export var pulse_radius: float = 58.0
-@export var pulse_damage: float = 18.0
-@export var pulse_knockback_speed: float = 220.0
 @export var pulse_knockback_duration: float = 0.25
-## 环形冲击命中球时赋予球的击飞速度。
-@export var pulse_ball_speed: float = 240.0
 ## 冲击视觉的持续时间。
 @export var pulse_visual_duration: float = 0.35
+
+
+func _init() -> void:
+	knockback_multiplier = 3.14
 
 
 ## 在施放者所在队伍内选择离点 aim_point 最近的队友（不含施放者自己）。
@@ -65,10 +65,10 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	bomb.radius = maxf(projectile_radius, 1.0)
 	bomb.heal_amount = maxf(heal_amount, 0.0)
 	bomb.pulse_radius = maxf(pulse_radius, 0.0)
-	bomb.pulse_damage = maxf(pulse_damage, 0.0)
-	bomb.pulse_knockback_speed = maxf(pulse_knockback_speed, 0.0)
+	bomb.pulse_damage = maxf(get_damage(unit), 0.0)
+	bomb.pulse_knockback_speed = maxf(get_knockback_speed(unit), 0.0)
 	bomb.pulse_knockback_duration = maxf(pulse_knockback_duration, 0.0)
-	bomb.pulse_ball_speed = maxf(pulse_ball_speed, 0.0)
+	bomb.pulse_ball_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	bomb.pulse_visual_duration = maxf(pulse_visual_duration, 0.0)
 	field.add_child(bomb)
 	bomb.global_position = unit.global_position + launch_direction * (unit.get_body_radius() + bomb.radius + 1.0)

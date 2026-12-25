@@ -453,7 +453,7 @@ func _race_after_impact(
 			var knock_direction := (position_at_impact - center).normalized()
 			if knock_direction.is_zero_approx():
 				knock_direction = (ball_position - center).normalized()
-			var displacement := knock_direction * maxf(roll.knockback_speed, 0.0) \
+			var displacement := knock_direction * maxf(roll.get_knockback_speed(self_state.unit), 0.0) \
 				* maxf(roll.knockback_duration, 0.0) * 0.5
 			var after_position := position_at_impact + displacement
 			var after_geom := maxf(after_position.distance_to(ball_position) - reach, 0.0) / move_speed

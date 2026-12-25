@@ -176,6 +176,26 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 ## 敌方单位生成时对移动速度与攻击力的缩放；1 表示按模板原值。
 @export var ai_enemy_stat_scale: float = 1.0
 
+## AI 能力四轴（反应速度、观察预判、决策能力、执行稳定性）的中性默认值与最终范围。
+## 能力只合并进 AI 的反应/预判/决策/执行误差，不读取或修改属性、技能与物理数值。
+const AI_ABILITY_NEUTRAL := 0.5
+const AI_ABILITY_MIN := 0.12
+const AI_ABILITY_MAX := 0.86
+## 赛事对手种子强度的两端：种子序号越小越强；修正按这两个端点线性插值。
+const AI_ABILITY_STRONG_SEED := 2
+const AI_ABILITY_WEAK_SEED := 16
+## 弱种子与强种子的四轴修正增量，顺序为反应速度、观察预判、决策能力、执行稳定性。
+const AI_SEED_ABILITY_MOD_WEAK := Vector4(-0.30, -0.32, -0.32, -0.32)
+const AI_SEED_ABILITY_MOD_STRONG := Vector4(0.24, 0.26, 0.22, 0.24)
+## 按重生点槽位（门将、前锋上、前锋下）分配的少量能力倾向，单位为能力值偏移。
+const AI_SLOT_ABILITY_BIAS: Array[Vector4] = [
+	Vector4(-0.02, 0.05, 0.0, 0.05),
+	Vector4(0.04, -0.03, 0.04, -0.02),
+	Vector4(-0.02, 0.02, -0.04, 0.03),
+]
+## 按种子与槽位确定性派生的个体能力差异幅度（四轴各自散列，不使用随机数）。
+const AI_ABILITY_INDIVIDUAL_JITTER := 0.09
+
 ## 任一方先到 score_to_win 分时发出；由外部流程切换到结算。
 signal match_finished
 ## 正式流程首次开球倒计时结束、比赛真正开始时发出一次。
@@ -247,6 +267,8 @@ var _ball_spawn_positions: Array[Vector2] = []
 
 ## 本场对手预设队伍；由流程层在挂载前传入，未传入时敌方退回逐个随机抽取。
 var _opponent_team: TeamPreset
+## 本场对手的赛事种子；由 flow 在挂载前传入，0 表示无赛事来源（使用中性能力）。
+var _opponent_seed := 0
 
 ## 作者观察用我方队伍；由观察场在挂载前传入，非空时覆盖 Run  roster 生成我方三人。
 var _observation_own_team: TeamPreset
@@ -696,9 +718,80 @@ func _setup_ai_teams() -> void:
 		controller.projectile_uncertainty = maxf(ai_projectile_uncertainty, 0.0)
 		controller.projectile_aim_error_radians = maxf(ai_projectile_aim_error_radians, 0.0)
 		controller.projectile_cooldown_cost_per_second = maxf(ai_projectile_cooldown_cost_per_second, 0.0)
-		if controller.team == AiController.Team.ENEMY:
-			controller.prediction_error = clampf(ai_enemy_prediction_error, 0.0, 1.0)
-			controller.aim_error_radians = maxf(ai_enemy_aim_error_radians, 0.0)
+		var is_enemy := controller.team == AiController.Team.ENEMY
+		# 原有敌方难度参数只作为基础误差；能力修正由 refresh_ability_effects 统一合并一次。
+		controller.configure_error_bases(
+			clampf(ai_enemy_prediction_error, 0.0, 1.0) if is_enemy else 0.0,
+			maxf(ai_enemy_aim_error_radians, 0.0) if is_enemy else 0.0)
+		var ability_profile := _resolve_ai_abilities(controller, is_enemy)
+		controller.configure_abilities(
+			float(ability_profile["reaction_speed"]),
+			float(ability_profile["observation"]),
+			float(ability_profile["decision"]),
+			float(ability_profile["execution_stability"]),
+			int(ability_profile["opponent_seed"]),
+			ability_profile["seed_modifier"],
+			ability_profile["individual_offset"])
+
+
+## 解析某个 AI 控制器的最终四轴能力：中性基底 + 赛事种子修正 + 按种子/槽位确定性派生的个体差异。
+## 只有敌方读取对手种子；我方队友与无赛事来源的敌方保持中性默认。控制器本身不接触 Run 或赛事状态。
+func _resolve_ai_abilities(controller: AiController, is_enemy: bool) -> Dictionary:
+	if not is_enemy or _opponent_seed <= 0:
+		return {
+			"reaction_speed": AI_ABILITY_NEUTRAL,
+			"observation": AI_ABILITY_NEUTRAL,
+			"decision": AI_ABILITY_NEUTRAL,
+			"execution_stability": AI_ABILITY_NEUTRAL,
+			"opponent_seed": 0,
+			"seed_modifier": Vector4.ZERO,
+			"individual_offset": Vector4.ZERO,
+		}
+
+	var slot_index := 0
+	if controller.unit != null:
+		var spawn := _unit_spawns.get(controller.unit) as Marker2D
+		if spawn != null:
+			slot_index = maxi(_spawn_slot_index(spawn, false), 0)
+		elif controller.role != AiController.Role.GOALKEEPER:
+			slot_index = 1
+	var strength := clampf(
+		float(AI_ABILITY_WEAK_SEED - _opponent_seed) / float(AI_ABILITY_WEAK_SEED - AI_ABILITY_STRONG_SEED),
+		0.0, 1.0)
+	var seed_modifier := Vector4(
+		lerpf(AI_SEED_ABILITY_MOD_WEAK.x, AI_SEED_ABILITY_MOD_STRONG.x, strength),
+		lerpf(AI_SEED_ABILITY_MOD_WEAK.y, AI_SEED_ABILITY_MOD_STRONG.y, strength),
+		lerpf(AI_SEED_ABILITY_MOD_WEAK.z, AI_SEED_ABILITY_MOD_STRONG.z, strength),
+		lerpf(AI_SEED_ABILITY_MOD_WEAK.w, AI_SEED_ABILITY_MOD_STRONG.w, strength))
+	var slot_bias := Vector4.ZERO
+	if slot_index >= 0 and slot_index < AI_SLOT_ABILITY_BIAS.size():
+		slot_bias = AI_SLOT_ABILITY_BIAS[slot_index]
+	var individual_offset := slot_bias + Vector4(
+		_ability_deterministic_offset(_opponent_seed, slot_index, 0),
+		_ability_deterministic_offset(_opponent_seed, slot_index, 1),
+		_ability_deterministic_offset(_opponent_seed, slot_index, 2),
+		_ability_deterministic_offset(_opponent_seed, slot_index, 3)) * AI_ABILITY_INDIVIDUAL_JITTER
+	var resolved := Vector4(
+		clampf(AI_ABILITY_NEUTRAL + seed_modifier.x + individual_offset.x, AI_ABILITY_MIN, AI_ABILITY_MAX),
+		clampf(AI_ABILITY_NEUTRAL + seed_modifier.y + individual_offset.y, AI_ABILITY_MIN, AI_ABILITY_MAX),
+		clampf(AI_ABILITY_NEUTRAL + seed_modifier.z + individual_offset.z, AI_ABILITY_MIN, AI_ABILITY_MAX),
+		clampf(AI_ABILITY_NEUTRAL + seed_modifier.w + individual_offset.w, AI_ABILITY_MIN, AI_ABILITY_MAX))
+	return {
+		"reaction_speed": resolved.x,
+		"observation": resolved.y,
+		"decision": resolved.z,
+		"execution_stability": resolved.w,
+		"opponent_seed": _opponent_seed,
+		"seed_modifier": seed_modifier,
+		"individual_offset": individual_offset,
+	}
+
+
+## 按对手种子、槽位与能力轴确定性派生 -1..1 的个体差异；只使用字符串散列，不消费全局随机数。
+func _ability_deterministic_offset(seed_number: int, slot_index: int, axis: int) -> float:
+	var salt := "megastrike_ai_ability|%d|%d|%d" % [seed_number, slot_index, axis]
+	var value := (hash(salt) & 0x7fffffff) % 1000003
+	return ((float(value) + 0.5) / 1000003.0) * 2.0 - 1.0
 
 
 ## 供召唤物（如狗狗）读取召唤者的反应延迟：AI 单位取该单位控制器当前个人反应延迟，非 AI 单位取基础反应时间。
@@ -706,7 +799,7 @@ func get_unit_reaction_time(unit: Unit) -> float:
 	if unit != null and is_instance_valid(unit):
 		for controller in _ai_controllers:
 			if controller.unit == unit:
-				return maxf(controller.reaction_time, 0.0)
+				return maxf(controller.get_personal_reaction_delay(), 0.0)
 	return maxf(ai_reaction_time, 0.0)
 
 
@@ -1701,6 +1794,7 @@ func get_ai_observation_entries() -> Array[Dictionary]:
 			"role": controller.role,
 			"primary_chaser": controller.is_primary_chaser,
 			"target_position": controller.target_position,
+			"path": controller.get_path_debug(),
 			"state": controller.debug_state,
 			"skill_state": controller.debug_skill_state,
 			"skill_decision": controller.debug_skill_decision,
@@ -1709,6 +1803,32 @@ func get_ai_observation_entries() -> Array[Dictionary]:
 			"intent_hold_left": controller.get_intent_hold_left(),
 			"intent_purpose": controller.get_intent_purpose(),
 			"retaliation_left": controller.get_retaliation_time_left(),
+			"opponent_seed": _opponent_seed,
+			"abilities": {
+				"reaction_speed": controller.ability_reaction_speed,
+				"observation": controller.ability_observation,
+				"decision": controller.ability_decision,
+				"execution_stability": controller.ability_execution_stability,
+			},
+			"ability_modifiers": {
+				"opponent_seed": controller.ability_opponent_seed,
+				"seed_modifier": controller.get_ability_seed_modifier_dict(),
+				"individual_offset": controller.get_ability_individual_offset_dict(),
+			},
+			"ability_effects": {
+				"personal_reaction_delay": controller.get_personal_reaction_delay(),
+				"prediction_error": controller.prediction_error,
+				"aim_error_radians": controller.aim_error_radians,
+				"contact_error_scale": controller.get_contact_error_scale(),
+				"decision_error_sigma": controller.get_decision_error_sigma(),
+			},
+			"decision_estimate": {
+				"sigma": controller.get_decision_error_sigma(),
+				"error_ratio": controller.debug_decision_error_ratio,
+				"base_score": controller.debug_decision_base_score,
+				"estimated_score": controller.debug_decision_estimated_score,
+				"weighted_score": controller.debug_decision_weighted_score,
+			},
 			"personality": {
 				"aggression": controller.personality_aggression,
 				"showmanship": controller.personality_showmanship,
@@ -1767,6 +1887,7 @@ func get_ai_skill_observation_lines() -> PackedStringArray:
 			decision_text = "—"
 		lines.append("    判断 %s" % decision_text)
 		lines.append("    %s" % controller.get_personality_debug_text())
+		lines.append("    %s" % controller.get_ability_debug_text())
 	if lines.is_empty():
 		lines.append("当前没有带技能的 AI。")
 	return lines
@@ -1859,6 +1980,11 @@ func configure_map(map_preset: MapPreset) -> void:
 ## 由流程层在挂载球场前调用，传入当前场对手预设队伍；未调用时按调试方式逐个随机抽取。
 func configure_opponent_team(team: TeamPreset) -> void:
 	_opponent_team = team
+
+
+## 由流程层在挂载球场前调用，传入当前赛事对手种子；0 表示无赛事来源，敌方与观察场使用中性默认。
+func configure_opponent_seed(seed_number: int) -> void:
+	_opponent_seed = maxi(seed_number, 0)
 
 
 ## 作者观察用：传入观察场我方预设队伍；非空时按槽位顺序生成玩家位与前场队友，不使用 Run。

@@ -10,13 +10,13 @@ extends Skill
 @export var cast_range: float = 78.0
 @export var hop_duration: float = 0.27
 @export var hop_count: int = 3
-## 每次落地轻攻击的范围、伤害与击退参数。
+## 每次落地轻攻击的范围与击退持续时间。
 @export var landing_radius: float = 44.0
-@export var damage: float = 12.0
-@export var knockback_speed: float = 140.0
 @export var knockback_duration: float = 0.16
-## 落地轻攻击命中球时沿远离落点的方向赋予球的击飞速度。
-@export var ball_kick_speed: float = 180.0
+
+
+func _init() -> void:
+	knockback_multiplier = 2.0
 
 
 ## direction 是施放者指向首次落点的向量；之后每一跳在上一跳落地时重新读取，均限制在 cast_range 内。
@@ -104,6 +104,9 @@ func on_hop_landed(unit: Unit, slot: int) -> void:
 	if unit == null or not is_instance_valid(unit) or unit.get_tree() == null:
 		return
 	var center := unit.global_position
+	var skill_damage := maxf(get_damage(unit), 0.0)
+	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
+	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
 	for node in unit.get_tree().get_nodes_in_group(Unit.GROUP_NAME):
 		var target := node as Unit
 		if target == null or target.team == unit.team or target.is_invulnerable():
@@ -114,13 +117,13 @@ func on_hop_landed(unit: Unit, slot: int) -> void:
 		if knock_direction.is_zero_approx():
 			knock_direction = unit.facing
 		target.take_light_hit(
-			damage, knock_direction, knockback_speed, knockback_duration, unit)
+			skill_damage, knock_direction, skill_knockback, knockback_duration, unit)
 	var ball := unit.get_tree().get_first_node_in_group(Ball.GROUP_NAME) as Ball
 	if ball != null and ball.global_position.distance_to(center) <= landing_radius + ball.get_radius():
 		var kick_direction := ball.global_position - center
 		if kick_direction.is_zero_approx():
 			kick_direction = unit.facing
-		ball.redirect(ball_kick_speed, kick_direction, unit)
+		ball.redirect(skill_ball_speed, kick_direction, unit)
 	var field := unit.get_parent()
 	if field != null:
 		var impact := SkillSpringJumpImpact.new()

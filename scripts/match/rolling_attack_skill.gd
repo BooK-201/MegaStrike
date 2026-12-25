@@ -12,16 +12,16 @@ extends Skill
 @export var roll_duration: float = 2.0
 ## 接触触发后，以自身为中心结算重攻击、停球的圆形半径。
 @export var attack_radius: float = 48.0
-## 接触触发后对敌方角色与炮台造成的伤害。
-@export var damage: float = 42.0
-## 重攻击击退初速度，单位：像素/秒。
-@export var knockback_speed: float = 260.0
 ## 重攻击击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.3
 ## 接触触发（含撞墙）后的技能后摇时间，期间无法移动或使用技能；单位：秒。
 @export var recovery_duration: float = 0.5
 ## 接触触发时攻击范围可视化效果的持续时间，单位：秒。
 @export var hit_visual_duration: float = 0.2
+
+
+func _init() -> void:
+	knockback_multiplier = 3.71
 
 
 ## 朝指定方向开始滚动并立即开始冷却；方向在本次滚动中不可改变。
@@ -33,8 +33,9 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	if roll_direction.is_zero_approx():
 		return false
 	var started := unit.start_roll_attack(
-		roll_direction, maxf(roll_speed, 0.0), maxf(roll_duration, 0.0), maxf(damage, 0.0),
-		maxf(attack_radius, 0.0), maxf(knockback_speed, 0.0), maxf(knockback_duration, 0.0),
+		roll_direction, maxf(roll_speed, 0.0), maxf(roll_duration, 0.0),
+		maxf(get_damage(unit), 0.0), maxf(attack_radius, 0.0),
+		maxf(get_knockback_speed(unit), 0.0), maxf(knockback_duration, 0.0),
 		maxf(recovery_duration, 0.0), maxf(hit_visual_duration, 0.0), slot)
 	if not started:
 		return false

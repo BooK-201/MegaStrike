@@ -28,7 +28,8 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var heading: Vector2 = ai._apply_aim_error(world, option["direction"], 1.0)
 		var ball_contact := ai._line_ball_contact(
 			world, self_state.position, heading, kick.get_dash_distance(),
-			self_state.body_radius + kick.hit_radius_padding, kick.ball_kick_speed,
+			self_state.body_radius + kick.hit_radius_padding,
+			kick.get_ball_kick_speed(self_state.unit),
 			0.0, 1.0,
 			(ActualBallContact.Kind.PRIMARY if bool(option.get("ball_contact", false))
 				else ActualBallContact.Kind.INCIDENTAL),
@@ -107,7 +108,7 @@ func _choose_flying_kick_option(
 			continue
 		saw_target = true
 		var advantage := ai._evaluate_enemy_skill_advantage(
-			world, other, kick.damage, true, ai.missile_enemy_ball_range)
+			world, other, kick.get_damage(self_state.unit), true, ai.missile_enemy_ball_range)
 		var value := float(advantage["value"])
 		if value < AiController.SKILL_MIN_ADVANTAGE or value <= best_value:
 			continue

@@ -83,12 +83,12 @@ func _choose_heavy_punch_option(
 							other.body_radius, reach, width):
 							continue
 						var blast := ai._evaluate_enemy_skill_advantage(
-							world, other, punch.damage, true, ai.heavy_punch_ball_range)
+							world, other, punch.get_damage(self_state.unit), true, ai.heavy_punch_ball_range)
 						enemy_value += float(blast["value"]) * 0.6
 					var gross := route_value + enemy_value
 					if gross >= ball_floor and gross > best_value:
 						var contact := ActualBallContact.make(
-							true, 1.0, predicted_ball, heading, punch.ball_kick_speed,
+							true, 1.0, predicted_ball, heading, punch.get_ball_kick_speed(self_state.unit),
 							ActualBallContact.Kind.PRIMARY,
 							ActualBallContact.Source.AREA_SWEEP, true)
 						contact.purpose = String(route["purpose"])
@@ -125,7 +125,7 @@ func _choose_heavy_punch_option(
 			self_state.position, heading, predicted, other.body_radius, reach, width):
 			continue
 		var advantage := ai._evaluate_enemy_skill_advantage(
-			world, other, punch.damage, true, ai.heavy_punch_ball_range)
+			world, other, punch.get_damage(self_state.unit), true, ai.heavy_punch_ball_range)
 		var gross := float(advantage["value"])
 		var contact: ActualBallContact = null
 		var ball_value := 0.0
@@ -135,7 +135,7 @@ func _choose_heavy_punch_option(
 			ball_value = float(route["value"])
 			gross += ball_value
 			contact = ActualBallContact.make(
-				true, 1.0, predicted_ball, heading, punch.ball_kick_speed,
+				true, 1.0, predicted_ball, heading, punch.get_ball_kick_speed(self_state.unit),
 				ActualBallContact.Kind.INCIDENTAL,
 				ActualBallContact.Source.AREA_SWEEP, true)
 			contact.purpose = String(route["purpose"])

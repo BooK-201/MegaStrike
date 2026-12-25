@@ -41,7 +41,7 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			reason_code = "no_range"
 			reason_text = "炮台射程或射弹最大飞行距离为零"
 			continue
-		var expected_output := _expected_output(deploy)
+		var expected_output := _expected_output(deploy, self_state.unit)
 		if expected_output <= 0.0:
 			reason_code = "no_output"
 			reason_text = "炮台在存在期间没有有效伤害输出"
@@ -86,7 +86,7 @@ func _effective_range(deploy: DeployTurretSkill) -> float:
 
 
 ## 估算一个炮台从启动到因生命衰减消失前，按伤害与射速能打出的总伤害量。
-func _expected_output(deploy: DeployTurretSkill) -> float:
+func _expected_output(deploy: DeployTurretSkill, caster: Unit) -> float:
 	var decay := maxf(deploy.turret_health_decay_per_second, 0.0)
 	var lifetime := TURRET_UNBOUNDED_LIFETIME_ESTIMATE
 	if decay > 0.0:
@@ -95,7 +95,7 @@ func _expected_output(deploy: DeployTurretSkill) -> float:
 	if active_time <= 0.0:
 		return 0.0
 	var shots := active_time / maxf(deploy.turret_fire_interval, 0.01)
-	return shots * maxf(deploy.turret_projectile_damage, 0.0)
+	return shots * maxf(deploy.get_damage(caster), 0.0)
 
 
 ## 有效射程内是否至少有一个可攻击目标（敌方角色或球）。

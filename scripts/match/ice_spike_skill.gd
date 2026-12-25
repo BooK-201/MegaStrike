@@ -18,17 +18,17 @@ const CHARGE_PREVIEW_NAME := "IceSpikeChargePreview"
 @export var projectile_speed: float = 320.0
 @export var max_distance: float = 260.0
 @export var projectile_radius: float = 5.0
-## 单枚冰锥重攻击的伤害、击退速度与击退持续时间。
-@export var damage: float = 14.0
-@export var knockback_speed: float = 220.0
+## 单枚冰锥重攻击的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.24
-## 重攻击命中球时赋予球的击飞速度，方向沿飞行方向，单位：像素/秒。
-@export var ball_kick_speed: float = 280.0
 ## 每枚冰锥附加的一层冰冻时长与减速比例。
 @export var freeze_duration: float = 1.0
 @export var freeze_slow: float = 0.28
 ## 发射期间玩家继续转向、AI 蓄力瞄准跟随目标转向的最大角速度，单位：弧度/秒。
 @export var max_turn_radians_per_second: float = 2.4
+
+
+func _init() -> void:
+	knockback_multiplier = 1.43
 
 
 func activate(_caster: Node2D, _slot: int, _direction: Vector2) -> bool:
@@ -75,10 +75,10 @@ func release_hold(caster: Node2D, slot: int, direction: Vector2, elapsed: float)
 	volley.projectile_speed = maxf(projectile_speed, 0.0)
 	volley.max_distance = maxf(max_distance, 0.0)
 	volley.radius = maxf(projectile_radius, 1.0)
-	volley.damage = maxf(damage, 0.0)
-	volley.knockback_speed = maxf(knockback_speed, 0.0)
+	volley.damage = maxf(get_damage(unit), 0.0)
+	volley.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
 	volley.knockback_duration = maxf(knockback_duration, 0.0)
-	volley.ball_kick_speed = maxf(ball_kick_speed, 0.0)
+	volley.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	volley.freeze_duration = maxf(freeze_duration, 0.0)
 	volley.freeze_slow = clampf(freeze_slow, 0.0, 0.9)
 	volley.max_turn_radians_per_second = maxf(max_turn_radians_per_second, 0.0)

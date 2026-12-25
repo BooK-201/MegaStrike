@@ -193,6 +193,13 @@ func get_player_opponent_team() -> TeamPreset:
 	return opponent.team if opponent != null else null
 
 
+## 当前轮玩家对手的种子序号；赛事未开赛、已结束或没有对手时返回 0。
+## 供 flow 传给 match 作为 AI 能力强度的唯一赛事来源；种子与对阵仍由本状态维护。
+func get_player_opponent_seed() -> int:
+	var opponent := get_player_opponent()
+	return opponent.seed if opponent != null and not opponent.is_player else 0
+
+
 ## 当前待玩家进行的轮次名；赛事结束时返回空字符串。
 func get_current_round_name() -> String:
 	if not _started or is_finished or current_round < 0 or current_round >= ROUND_COUNT:

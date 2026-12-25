@@ -19,9 +19,9 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			continue
 		var option := ai._choose_projectile_target(
 			world, self_state, burst.projectile_speed, burst.max_distance,
-			SkillBurstMissile.RADIUS, burst.damage, ai.missile_enemy_ball_range,
+			SkillBurstMissile.RADIUS, burst.get_damage(self_state.unit), ai.missile_enemy_ball_range,
 			burst.cooldown, burst.explosion_radius, 1, "爆裂飞弹|%d" % slot,
-			burst.ball_kick_speed, true)
+			burst.get_ball_kick_speed(self_state.unit), true)
 		if not option.has("direction"):
 			reason_code = String(option.get("reason_code", "no_target"))
 			reason_text = String(option.get("reason_text", "没有合适目标"))

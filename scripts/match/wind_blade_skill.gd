@@ -9,12 +9,12 @@ extends Skill
 @export var projectile_speed: float = 360.0
 @export var max_distance: float = 380.0
 @export var projectile_radius: float = 7.0
-## 命中角色时的轻攻击伤害，以及在目标无生命值时的击退参数。
-@export var damage: float = 16.0
-@export var knockback_speed: float = 190.0
+## 目标无生命值时的击退持续时间，单位：秒。
 @export var knockback_duration: float = 0.2
-## 轻攻击命中球时赋予球的击飞速度，单位：像素/秒。
-@export var ball_kick_speed: float = 220.0
+
+
+func _init() -> void:
+	knockback_multiplier = 1.43
 
 
 func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
@@ -35,10 +35,10 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	blade.speed = maxf(projectile_speed, 0.0)
 	blade.max_distance = maxf(max_distance, 0.0)
 	blade.radius = maxf(projectile_radius, 1.0)
-	blade.damage = maxf(damage, 0.0)
-	blade.knockback_speed = maxf(knockback_speed, 0.0)
+	blade.damage = maxf(get_damage(unit), 0.0)
+	blade.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
 	blade.knockback_duration = maxf(knockback_duration, 0.0)
-	blade.ball_kick_speed = maxf(ball_kick_speed, 0.0)
+	blade.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	field.add_child(blade)
 	blade.global_position = unit.global_position + launch_direction * (unit.get_body_radius() + blade.radius + 2.0)
 	unit.start_skill_cooldown(slot, cooldown)
