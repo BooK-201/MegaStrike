@@ -51,7 +51,8 @@ E:\Godot\MegaStrike\
 ├── docs\
 │   ├── design_decisions.md / game_framework.md / history.md
 │   ├── team_design_template.md / team_design_draft.md
-│   └── core.md / flow.md / run.md / meta.md / match.md
+│   ├── core.md / flow.md / run.md / meta.md / match.md
+│   └── skill_authoring.md（新增技能流程卡：技能逻辑 + 配套 AI 作业清单）
 ├── scenes\
 │   ├── core\main.tscn
 │   ├── flow\ game_flow.tscn, main_menu.tscn, character_select.tscn, tournament_bracket.tscn, match_prepare.tscn, match_result.tscn, champion_summary.tscn, training_ground.tscn
@@ -163,6 +164,7 @@ E:\Godot\MegaStrike\
 | --- | --- | --- |
 | 技能的定义与效果 | [match.md](docs/match.md) · `3.5.2 技能` | `scripts/match/skill.gd` 及同目录 `*_skill.gd`、`scenes/match/skill_table.tres` |
 | AI 如何使用技能 | [match.md](docs/match.md) · `7.13`～`7.33` 各小节，按标题定位 | `scripts/match/ai/` |
+| 新增技能与配套 AI（作业流程卡） | [skill_authoring.md](docs/skill_authoring.md)（整读短卡：开工输入、原型样板、注册清单、验证与文档同步） | 卡内第 2 节样板表、第 3 节注册面 |
 | 角色模板与特质 | [match.md](docs/match.md) · `3.3.1 角色模板库`、`7.30 通用角色特质配置与六种效果` | `scripts/match/character_template.gd`、`scripts/match/trait_config.gd`、`scenes/match/character_table.tres` |
 | 角色池、稀有度权重与双向编辑 | [match.md](docs/match.md) · `3.3.1 角色模板库` 的角色池条目、`7.34 角色池编辑器`；决策 D-202 | `scripts/match/character_pool_table.gd`、`scripts/match/character_pool.gd`、`scripts/match/character_pool_entry.gd`、`scripts/tools/character_pool_editor.gd`、`scenes/match/character_pool_table.tres` |
 | 地图池、标签池与地图池分配 | [match.md](docs/match.md) · `3.10 地图与地形`、`7.35 地图池分配`；决策 D-065、D-216、D-218 | `scripts/match/map_pool_table.gd`、`scripts/match/map_pool.gd`、`scripts/match/map_pool_entry.gd`、`scripts/tools/map_editor.gd`、`scenes/match/map_pool_table.tres` |
