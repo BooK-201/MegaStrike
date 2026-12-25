@@ -1243,6 +1243,10 @@ func consume_skill_heat(slot: int, amount: float) -> bool:
 func start_speed_boost(multiplier: float, duration: float, slot: int, cooldown_after: float) -> bool:
 	return _speed_boost.start_timed(multiplier, duration, slot, cooldown_after)
 
+## 开始不绑定技能栏位的外部加速（例如队友的蝶舞）；不会改变任何栏位生效状态或触发其冷却。
+func start_external_speed_boost(multiplier: float, duration: float) -> bool:
+	return _speed_boost.start_external(multiplier, duration)
+
 ## 开始由热量维持的过载加速：没有固定时长，热量耗尽时结束并开始该栏位冷却。
 func start_overdrive_speed_boost(
 	multiplier: float, drain_per_second: float, slot: int, cooldown_after: float

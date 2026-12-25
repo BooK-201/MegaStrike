@@ -1097,6 +1097,13 @@
 - 尚未人工验证：透视 3D 实际画面与取景、启用开关后 `Camera3D` 渲染与鼠标射线手感、关闭时 2D 瞄准逐像素等价、透视模式下窗口/UI 坐标换算与低分辨率 `SubViewport` 预留、启用后现有 `Camera2D` 转场/推近/震动尚未迁移、运行态性能与真实输入事件一致性。
 - 文档同步：`project_index.md`、`docs/design_decisions.md`、`docs/match.md` 第 0/13/14 节、`docs/flow.md`、`docs/core.md`、`docs/game_framework.md`、`project_rules.md`、`AGENTS.md`、本文件。
 
+## 2026-12-25：从本地 12-24 改动移植地图编辑器与六个新技能逻辑（D-187～D-189）
+
+- 取舍：GitHub 最新 `origin/main`（`feb89ab`，透视球场与逻辑表现分层，占用 D-180～D-186）为准；本地未推送的 D-180～D-184（伤害/击退统一公式、AI 能力分层、AI 寻路等）不随本次合入，只移植 2026-12-24 下午的地图编辑器改动与六个新技能（蝶舞、激光、闪电冲击、召唤狗狗、蝙蝠群、风弹）的逻辑和配套 AI；用户明确地图编辑器保持纯 2D、技能只移逻辑不管视觉表现，因此未接入透视绘制层。
+- 地图编辑器（D-187）：`MapPreset` 重生点拆分、球门偏移中心镜像、`map_editor.gd` 工具栏/单键保存/尺寸锚定重映射、7 张地图重生点数据迁移与 `map_custom_3.tres` 新地图（弯道球场）来自本地改动；`pitch.gd` 仅合入球门镜像与门将/前锋重生点几何，保留 `origin/main` 的透视相机与表现代码。
+- 技能（D-188、D-189）：新增 6 个技能脚本、3 个效果脚本与 6 个 AI 评估器；为让新技能在 GitHub 基底的旧接口上工作，`Skill` 增加 `damage_multiplier`/`knockback_multiplier`/`lifesteal_ratio` 与 `get_damage()`/`get_ball_kick_speed()`/`get_knockback_speed()`（既有技能数值不变），`Unit` 与 `SpeedBoostRuntime` 增加不绑定栏位的外部加速（蝶舞），`WorldView.UnitSnapshot`/`Pitch` 增加 `active_dog_count` 与 `get_unit_reaction_time()`（适配控制器 `reaction_time`），狗狗追球寻路改用现有 `TerrainMap.find_path()`/`has_walkable_line()` 与 `is_standable_circle()`；共享技能表新增六个技能，`AiController` 注册新评估器并加入狗狗数量上限检查。
+- 文档同步：`docs/design_decisions.md` 顺延追加 D-187～D-189；`docs/match.md` 更新第 0 节、3.3.2、3.5.2、3.10 与新增 7.31、7.32；`project_index.md` 更新 match 摘要、目录树与主题路由；本文件。`docs/design_decisions.md` 原 D-185/D-186 透视决策保持不变。
+- 只读验证：`--headless --import`、`pitch.tscn` 120 帧 smoke、`map_editor.tscn` 10 帧 smoke 退出码均为 0 且无项目 `ERROR` / `SCRIPT ERROR`；未做窗口验证，技能实际命中/治疗/连锁、狗狗追球踢球与 AI 决策、地图编辑器交互和透视画面表现仍需窗口运行确认。
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

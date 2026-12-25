@@ -29,7 +29,7 @@
 | core | 框架外壳已实现：`World`/`UILayer` 挂载点、外壳显隐与退出 | [docs/core.md](docs/core.md) 第 0 节 |
 | flow | 流程骨架与首版赛事已实现：主界面 → 角色选择 → 基地 → 比赛准备 → 比赛 → 结算 → 基地；准备即挂载常驻真实球场并连续转场，正式比赛正常阶段支持只读 Esc 暂停/继续（D-172），结算显示本场奖金与经验合计并前往基地（D-173、D-179） | [docs/flow.md](docs/flow.md) 第 0 节 |
 | run（部分） | Run 数据、赛事与养成已实现：随机种子、队伍、上场位置、经验、16 队淘汰赛对阵与晋级/夺冠结果、独立地图随机流、金币、比赛奖金与结束经验结算（D-173、D-179）、经验只累加不自动升级与溢出保留、锻炼升级（消耗经验与奖金提升速度/力量/最大生命值）/拖拽装备技能/学习新技能/强化技能（D-174、D-175、D-179）；战术/战绩/招募未实现 | [docs/run.md](docs/run.md) 第 0 节 |
-| match（部分） | 球场、球、球员、玩家（攻击范围外显示绿色扁平瞄准箭头）、二十九个带词条标签的技能、球门、HUD、开球倒计时与进球演出、AI 与技能决策、地图地形、角色/队伍表、作者工具已实现；开球后按比赛时间累计的加时赛已接通（球与拖尾变红、攻击出球初速加成，D-160），先到 3 分已接通；正式流程共用常驻球场并支持场景树冻结的只读暂停（D-172），技能强化冷却减免已接入（D-175），比赛过程经验与个体最大生命值写入已接入（D-179），通用角色特质配置与六种效果（守护者、格斗家、皇帝、狂战士、打火机、钻石）已接入（D-176、D-177），透视 3D 最小可玩链路已实现（按用户要求调整的自动取景透视相机、同源 MapPreset 3D 地形与球门、球与矮圆胶囊角色表现、跳跃升降、阴影、透视鼠标瞄准与弹簧跳跃专用 3D 提示，D-185；共享投影绘制已接入技能预览/预警、地面余效、状态条与球门数字，炮台、气球、史莱姆等特殊召唤物及已盘点的技能投射物已接入只读 3D 占位表现），透视相机导演已落地（`Pitch` 统一把逻辑焦点、取景区域、推近拉远与震动转换为透视相机状态，开场/进球/慢动作/暂停转场与准备/开赛/暂停/继续共用同一 Pitch 适配，`MapPreview` 改用真实投影轮廓与保守点击区，D-186），其余表现迁移为设计态，完整比赛状态机与战绩结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
+| match（部分） | 球场、球、球员、玩家（攻击范围外显示绿色扁平瞄准箭头）、三十七个带词条标签的技能、球门、HUD、开球倒计时与进球演出、AI 与技能决策、地图地形、角色/队伍表、作者工具已实现；开球后按比赛时间累计的加时赛已接通（球与拖尾变红、攻击出球初速加成，D-160），先到 3 分已接通；正式流程共用常驻球场并支持场景树冻结的只读暂停（D-172），技能强化冷却减免已接入（D-175），比赛过程经验与个体最大生命值写入已接入（D-179），通用角色特质配置与六种效果（守护者、格斗家、皇帝、狂战士、打火机、钻石）已接入（D-176、D-177），透视 3D 最小可玩链路已实现（按用户要求调整的自动取景透视相机、同源 MapPreset 3D 地形与球门、球与矮圆胶囊角色表现、跳跃升降、阴影、透视鼠标瞄准与弹簧跳跃专用 3D 提示，D-185；共享投影绘制已接入技能预览/预警、地面余效、状态条与球门数字，炮台、气球、史莱姆等特殊召唤物及已盘点的技能投射物已接入只读 3D 占位表现），透视相机导演已落地（`Pitch` 统一把逻辑焦点、取景区域、推近拉远与震动转换为透视相机状态，开场/进球/慢动作/暂停转场与准备/开赛/暂停/继续共用同一 Pitch 适配，`MapPreview` 改用真实投影轮廓与保守点击区，D-186），地图编辑器重生点拆分为门将与前锋重生点、球门偏移中心镜像、单键保存与尺寸锚定重映射已实现（D-187，编辑器保持 2D），蝶舞、激光、闪电冲击、召唤狗狗、蝙蝠群、风弹六个新技能及对应 AI 评估器已实现（D-188、D-189，仅逻辑与既有 2D 绘制，技能表现未接入透视层），其余表现迁移为设计态，完整比赛状态机与战绩结算未实现 | [docs/match.md](docs/match.md) 第 0 节 |
 | meta（基地部分） | 基地面板已实现：查看全队角色并用奖金锻炼（升级、用两个技能栏与技能库拖拽装备/卸下/交换技能、学习新技能、强化技能；锻炼页去掉括号与注释，按头像名字、等级经验、速度/力量/稳定展示），赛程表查看四轮对阵与各队信息、进入当前轮准备或开始新赛事（D-173～D-175、D-179）；招募/战术/重置确认/战绩未实现 | [docs/meta.md](docs/meta.md) 第 0 节 |
 
 - 主场景：`res://scenes/flow/game_flow.tscn`；由 `flow` 在运行时实例化 `scenes/core/main.tscn` 作为框架外壳。
@@ -76,16 +76,16 @@ E:\Godot\MegaStrike\
 │   │   ├── rocket_charge_runtime.gd, jump_runtime.gd, fly_kick_runtime.gd, dash_runtime.gd, rolling_attack_runtime.gd
 │   │   ├── speed_boost_runtime.gd, skill_action_runtime.gd, skill_loadout_runtime.gd
 │   │   ├── ai_controller.gd, ai_intent.gd, team_ai.gd, world_view.gd, ai_perf_sampler.gd
-│   │   ├── ai\ ai_skill_evaluator.gd, ai_move_policy.gd, ai_kick_policy.gd, 其余三十个 ai_*_evaluator.gd
+│   │   ├── ai\ ai_skill_evaluator.gd, ai_move_policy.gd, ai_kick_policy.gd, 其余三十六个 ai_*_evaluator.gd
 │   │   ├── map_preset.gd, map_table.gd, team_preset.gd, team_table.gd, map_terrain.gd, terrain_map.gd
 │   │   ├── character_table.gd, character_template.gd, trait_config.gd, trait_runtime.gd
 │   │   ├── skill.gd, skill_table.gd, skill_area.gd, skill_area_visual.gd, skill_preview.gd, skill_telegraph_visual.gd, skill_punch_visual.gd
 │   │   ├── missile_skill.gd, heavy_punch_skill.gd, speed_boost_skill.gd, jump_skill.gd, slime_bounce_skill.gd, barrier_skill.gd, supernova_skill.gd
-│   │   ├── burst_missile_skill.gd, hook_skill.gd, volley_skill.gd, flying_kick_skill.gd, rocket_charge_skill.gd, hammer_swing_skill.gd, cloud_hand_skill.gd, sweep_leg_skill.gd
+│   │   ├── burst_missile_skill.gd, hook_skill.gd, volley_skill.gd, flying_kick_skill.gd, rocket_charge_skill.gd, hammer_swing_skill.gd, cloud_hand_skill.gd, sweep_leg_skill.gd, butterfly_dance_skill.gd, laser_skill.gd, lightning_strike_skill.gd, summon_dog_skill.gd, bat_swarm_skill.gd, wind_bomb_skill.gd
 │   │   ├── overdrive_skill.gd, deploy_turret_skill.gd, flail_smash_skill.gd, shield_bash_skill.gd
 │   │   ├── ice_spike_skill.gd, ice_ring_skill.gd, wind_blade_skill.gd, heal_bomb_skill.gd, ignite_skill.gd, light_blade_skill.gd, slime_launch_skill.gd, slime_summon_profile.gd, balloon_skill.gd, spring_jump_skill.gd, boomerang_ring_skill.gd, rolling_attack_skill.gd, tofu_fortress_skill.gd
-│   │   ├── skill_missile.gd, skill_burst_missile.gd, skill_hook_projectile.gd, skill_volley.gd, skill_barrier.gd, skill_slime_projectile.gd, tofu_barrier.gd
-│   │   ├── skill_turret.gd, skill_turret_projectile.gd, skill_slime_summon.gd, slime_summon_factory.gd
+│   │   ├── skill_missile.gd, skill_burst_missile.gd, skill_hook_projectile.gd, skill_volley.gd, skill_lightning_strike.gd, skill_bat_swarm.gd, skill_wind_bomb.gd, skill_barrier.gd, skill_slime_projectile.gd, tofu_barrier.gd
+│   │   ├── skill_turret.gd, skill_turret_projectile.gd, skill_slime_summon.gd, skill_dog_summon.gd, slime_summon_factory.gd
 │   │   └── skill_ice_spike.gd, skill_ice_spike_volley.gd, skill_ice_ring.gd, skill_wind_blade.gd, skill_heal_bomb.gd, skill_heal_pulse.gd, skill_ignite.gd, skill_balloon.gd, skill_boomerang_ring.gd, skill_spring_jump_preview.gd, skill_spring_jump_damage_telegraph.gd, skill_spring_jump_impact.gd
 │   └── tools\ map_editor.gd, ai_observation.gd, skill_lab.gd
 ├── assets\match\wall_black.png (+ .import)
@@ -155,7 +155,7 @@ E:\Godot\MegaStrike\
 | 任务主题 | 文档与小节 | 代码/数据出处 |
 | --- | --- | --- |
 | 技能的定义与效果 | [match.md](docs/match.md) · `3.5.2 技能` | `scripts/match/skill.gd` 及同目录 `*_skill.gd`、`scenes/match/skill_table.tres` |
-| AI 如何使用技能 | [match.md](docs/match.md) · `7.13`～`7.30` 各小节，按标题定位 | `scripts/match/ai/` |
+| AI 如何使用技能 | [match.md](docs/match.md) · `7.13`～`7.32` 各小节，按标题定位 | `scripts/match/ai/` |
 | 角色模板与特质 | [match.md](docs/match.md) · `3.3.1 角色模板库`、`7.30 通用角色特质配置与六种效果` | `scripts/match/character_template.gd`、`scripts/match/trait_config.gd`、`scenes/match/character_table.tres` |
 | 预设队伍 | [match.md](docs/match.md) · `3.3.3 预设队伍` | `scenes/match/teams/` |
 | 球员数值口径 | [run.md](docs/run.md) · `2.2 球员档案`；[match.md](docs/match.md) · `3.5 球员` | `scripts/run/unit_profile.gd`、`scripts/match/unit.gd` |

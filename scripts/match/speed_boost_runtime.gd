@@ -2,7 +2,7 @@ class_name SpeedBoostRuntime
 extends RefCounted
 
 ## 加速效果的每单位运行时：管理有时限的加速与由热量维持的过载加速。
-## 效果自然到期或被清除时结束对应栏位的生效标记，并按原规则开始该栏位冷却。
+## 栏位加速自然到期或被清除时结束对应生效标记并开始该栏位冷却；外部加速不占用栏位，也不触发冷却。
 
 var _unit_ref: WeakRef
 var unit:
@@ -36,14 +36,15 @@ func tick(delta: float) -> void:
 		_finish_boost(boost)
 
 
-## 结束一项加速效果：清除生效标记并开始该栏位的技能冷却。
+## 结束一项加速效果：栏位效果清除生效标记并开始对应冷却；外部加速不操作技能栏位。
 func _finish_boost(boost: Dictionary) -> void:
 	var owner = unit
 	if owner == null:
 		return
-	var slot := int(boost["slot"])
-	owner.set_skill_active(slot, false)
-	owner.start_skill_cooldown(slot, float(boost["cooldown"]))
+	if not bool(boost.get("external", false)):
+		var slot := int(boost["slot"])
+		owner.set_skill_active(slot, false)
+		owner.start_skill_cooldown(slot, float(boost["cooldown"]))
 	owner.queue_redraw()
 
 
@@ -84,6 +85,30 @@ func start_timed(multiplier: float, duration: float, slot: int, cooldown_after: 
 		"remaining": duration,
 		"slot": slot,
 		"cooldown": maxf(cooldown_after, 0.0),
+	})
+	owner.queue_redraw()
+	return true
+
+
+## 开始不绑定栏位的外部加速；重复施加不叠加，只保留较高倍率与较长剩余时间。
+func start_external(multiplier: float, duration: float) -> bool:
+	var owner = unit
+	if owner == null or duration <= 0.0:
+		return false
+	var resolved_multiplier := maxf(multiplier, 0.01)
+	for boost in _boosts:
+		if not bool(boost.get("external", false)):
+			continue
+		boost["multiplier"] = maxf(float(boost["multiplier"]), resolved_multiplier)
+		boost["remaining"] = maxf(float(boost["remaining"]), duration)
+		owner.queue_redraw()
+		return true
+	_boosts.append({
+		"multiplier": resolved_multiplier,
+		"remaining": duration,
+		"slot": -1,
+		"cooldown": 0.0,
+		"external": true,
 	})
 	owner.queue_redraw()
 	return true

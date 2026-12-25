@@ -34,6 +34,12 @@
 [ext_resource type="Script" uid="uid://ny16fhir5kaw" path="res://scripts/match/tofu_fortress_skill.gd" id="32_tofu_fortress"]
 [ext_resource type="Script" uid="uid://dkemhv0lg65ar" path="res://scripts/match/cloud_hand_skill.gd" id="33_cloud_hand"]
 [ext_resource type="Script" uid="uid://b05eah3rrj54k" path="res://scripts/match/sweep_leg_skill.gd" id="34_sweep_leg"]
+[ext_resource type="Script" uid="uid://3flwvisq88kt" path="res://scripts/match/butterfly_dance_skill.gd" id="35_butterfly_dance"]
+[ext_resource type="Script" uid="uid://bcf3awyhyn01k" path="res://scripts/match/laser_skill.gd" id="36_laser"]
+[ext_resource type="Script" uid="uid://cqsiasovuqjvr" path="res://scripts/match/lightning_strike_skill.gd" id="37_lightning_strike"]
+[ext_resource type="Script" uid="uid://6v5rxu1k8ydl" path="res://scripts/match/summon_dog_skill.gd" id="38_summon_dog"]
+[ext_resource type="Script" uid="uid://dpgmnapk4xky0" path="res://scripts/match/bat_swarm_skill.gd" id="39_bat_swarm"]
+[ext_resource type="Script" uid="uid://cbhudyo8q0kjk" path="res://scripts/match/wind_bomb_skill.gd" id="40_wind_bomb"]
 
 [sub_resource type="Resource" id="Resource_missile"]
 resource_name = "飞弹"
@@ -416,6 +422,72 @@ icon_color = Color(0.55, 0.27, 0.2, 1)
 tags = Array[StringName]([&"近战", &"重攻击", &"拳脚"])
 description = "以自身为中心向近身范围低扫一周，对范围内敌人结算一次重攻击；敌人和球沿离开施放点的方向击退或击飞。"
 
+[sub_resource type="Resource" id="Resource_butterfly_dance"]
+resource_name = "蝶舞"
+script = ExtResource("35_butterfly_dance")
+id = &"butterfly_dance"
+name = "蝶舞"
+cooldown = 10.0
+icon_color = Color(0.9, 0.48, 0.72, 1)
+tags = Array[StringName]([&"增益", &"加速"])
+description = "以自身为中心展开大范围舞步，使范围内的同队角色与自己获得一次短时移动加速；目标边缘碰到范围边缘也会生效。"
+
+[sub_resource type="Resource" id="Resource_laser"]
+resource_name = "激光"
+script = ExtResource("36_laser")
+id = &"laser"
+name = "激光"
+cooldown = 9.0
+icon_color = Color(0.92, 0.28, 0.34, 1)
+tags = Array[StringName]([&"重攻击"])
+description = "站定进行短暂前摇，随后朝指定方向释放一次细长矩形激光，对范围内敌人结算重攻击并沿释放方向击飞球；不是近战或投射物。"
+knockback_multiplier = 4.29
+
+[sub_resource type="Resource" id="Resource_lightning_strike"]
+resource_name = "闪电冲击"
+script = ExtResource("37_lightning_strike")
+id = &"lightning_strike"
+name = "闪电冲击"
+cooldown = 8.0
+icon_color = Color(0.36, 0.66, 0.95, 1)
+tags = Array[StringName]([&"投射物", &"重攻击"])
+description = "射出一道长方形闪电。命中敌人时沿飞行方向造成重攻击，并对直接目标周围的其他敌人造成轻攻击；连锁方向由直接目标指向周围目标，墙体不会触发攻击。"
+knockback_multiplier = 3.8
+
+[sub_resource type="Resource" id="Resource_summon_dog"]
+resource_name = "召唤狗狗"
+script = ExtResource("38_summon_dog")
+id = &"summon_dog"
+name = "召唤狗狗"
+cooldown = 16.0
+icon_color = Color(0.78, 0.56, 0.3, 1)
+tags = Array[StringName]([&"召唤"])
+description = "站定前摇后在原地召唤一只狗狗召唤物，随后短暂后摇；狗狗只追球跑并自行判断踢球方向，有独立生命值且不随时间衰减，身材较小，同时只能存在一只。"
+
+[sub_resource type="Resource" id="Resource_bat_swarm"]
+resource_name = "蝙蝠群"
+script = ExtResource("39_bat_swarm")
+id = &"bat_swarm"
+name = "蝙蝠群"
+cooldown = 9.0
+icon_color = Color(0.45, 0.24, 0.62, 1)
+tags = Array[StringName]([&"投射物", &"穿透", &"吸血"])
+description = "朝瞄准方向放出一群蝙蝠形成穿透矩形，不会被墙壁与屏障阻挡，飞行一段时间后消失；沿途对敌人造成轻攻击并按实际伤害回复自身生命，球沿飞行方向被击飞一次。"
+knockback_multiplier = 1.43
+lifesteal_ratio = 0.5
+
+[sub_resource type="Resource" id="Resource_wind_bomb"]
+resource_name = "风弹"
+script = ExtResource("40_wind_bomb")
+id = &"wind_bomb"
+name = "风弹"
+cooldown = 7.0
+icon_color = Color(0.45, 0.85, 0.72, 1)
+tags = Array[StringName]([&"投射物"])
+description = "朝瞄准方向发射一个圆形风弹；击中角色、球、墙壁或屏障时在原地产生圆形范围轻攻击，范围内目标与球沿离开命中点的方向受击或击飞。"
+knockback_multiplier = 1.43
+
+
 [resource]
 script = ExtResource("1_table")
-skills = Array[ExtResource("2_skill")]([SubResource("Resource_missile"), SubResource("Resource_heavy_punch"), SubResource("Resource_speed_boost"), SubResource("Resource_jump"), SubResource("Resource_barrier"), SubResource("Resource_supernova"), SubResource("Resource_burst_missile"), SubResource("Resource_hook"), SubResource("Resource_volley"), SubResource("Resource_flying_kick"), SubResource("Resource_rocket_charge"), SubResource("Resource_hammer_swing"), SubResource("Resource_overdrive"), SubResource("Resource_deploy_turret"), SubResource("Resource_flail_smash"), SubResource("Resource_shield_bash"), SubResource("Resource_ice_spike"), SubResource("Resource_ice_ring"), SubResource("Resource_wind_blade"), SubResource("Resource_heal_bomb"), SubResource("Resource_ignite"), SubResource("Resource_light_blade"), SubResource("Resource_slime_bounce"), SubResource("Resource_slime_launch"), SubResource("Resource_festival_balloon"), SubResource("Resource_spring_jump"), SubResource("Resource_boomerang_ring"), SubResource("Resource_rolling_attack"), SubResource("Resource_tofu_fortress"), SubResource("Resource_cloud_hand"), SubResource("Resource_sweep_leg")])
+skills = Array[ExtResource("2_skill")]([SubResource("Resource_missile"), SubResource("Resource_heavy_punch"), SubResource("Resource_speed_boost"), SubResource("Resource_jump"), SubResource("Resource_barrier"), SubResource("Resource_supernova"), SubResource("Resource_burst_missile"), SubResource("Resource_hook"), SubResource("Resource_volley"), SubResource("Resource_flying_kick"), SubResource("Resource_rocket_charge"), SubResource("Resource_hammer_swing"), SubResource("Resource_overdrive"), SubResource("Resource_deploy_turret"), SubResource("Resource_flail_smash"), SubResource("Resource_shield_bash"), SubResource("Resource_ice_spike"), SubResource("Resource_ice_ring"), SubResource("Resource_wind_blade"), SubResource("Resource_heal_bomb"), SubResource("Resource_ignite"), SubResource("Resource_light_blade"), SubResource("Resource_slime_bounce"), SubResource("Resource_slime_launch"), SubResource("Resource_festival_balloon"), SubResource("Resource_spring_jump"), SubResource("Resource_boomerang_ring"), SubResource("Resource_rolling_attack"), SubResource("Resource_tofu_fortress"), SubResource("Resource_cloud_hand"), SubResource("Resource_sweep_leg"), SubResource("Resource_butterfly_dance"), SubResource("Resource_laser"), SubResource("Resource_lightning_strike"), SubResource("Resource_summon_dog"), SubResource("Resource_bat_swarm"), SubResource("Resource_wind_bomb")])

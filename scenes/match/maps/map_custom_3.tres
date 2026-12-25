@@ -1,8 +1,18 @@
-[gd_resource type="Resource" script_class="MapPreset" format=3]
+[gd_resource type="Resource" script_class="MapPreset" format=3 uid="uid://yc8x2rjgtsk5"]
 
-[ext_resource type="Script" path="res://scripts/match/map_preset.gd" id="1_3fjaw"]
+[ext_resource type="Script" uid="uid://c2trxrr56xhdd" path="res://scripts/match/map_preset.gd" id="1_3fjaw"]
 
 [resource]
 script = ExtResource("1_3fjaw")
-id = &"map_custom_3"
-display_name = "新地图 3"
+id = &"map_big_curve"
+display_name = "弯道球场"
+width_cells = 17
+height_cells = 11
+wall_cells = Array[Vector2i]([Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(4, 0), Vector2i(5, 0), Vector2i(6, 0), Vector2i(16, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1), Vector2i(4, 1), Vector2i(5, 1), Vector2i(0, 2), Vector2i(1, 2), Vector2i(2, 2), Vector2i(3, 2), Vector2i(4, 2), Vector2i(12, 8), Vector2i(13, 8), Vector2i(14, 8), Vector2i(15, 8), Vector2i(16, 8), Vector2i(11, 9), Vector2i(12, 9), Vector2i(13, 9), Vector2i(14, 9), Vector2i(15, 9), Vector2i(16, 9), Vector2i(0, 10), Vector2i(10, 10), Vector2i(11, 10), Vector2i(12, 10), Vector2i(13, 10), Vector2i(14, 10), Vector2i(15, 10), Vector2i(16, 10)])
+slope_top_left_cells = Array[Vector2i]([Vector2i(7, 0), Vector2i(6, 1), Vector2i(5, 2)])
+slope_top_right_cells = Array[Vector2i]([Vector2i(15, 0), Vector2i(16, 1)])
+slope_bottom_left_cells = Array[Vector2i]([Vector2i(0, 9), Vector2i(1, 10)])
+slope_bottom_right_cells = Array[Vector2i]([Vector2i(11, 8), Vector2i(10, 9), Vector2i(9, 10)])
+ball_spawn_cells = Array[Vector2i]([Vector2i(7, 4), Vector2i(9, 6)])
+goalkeeper_spawn_cells = Array[Vector2i]([Vector2i(1, 5), Vector2i(15, 5)])
+forward_spawn_cells = Array[Vector2i]([Vector2i(9, 1), Vector2i(12, 3), Vector2i(4, 7), Vector2i(7, 9)])

@@ -26,13 +26,21 @@ extends Resource
 ## 技能简介：展示给玩家的说明文本，允许为空；不参与释放、AI 或数值计算。
 @export_multiline var description: String = ""
 
-## 词条：向瞄准方向发射独立飞行的投射物（飞弹、爆裂飞弹、钩子、连射）。
+@export_group("伤害与击退")
+## 技能伤害倍率：技能伤害 = 施放者攻击力 × 该倍率；对角色、炮台与球统一使用。
+@export var damage_multiplier: float = 1.0
+## 击退倍率：击退初速度 = 技能伤害 × 该倍率。
+@export var knockback_multiplier: float = 1.0
+## 吸血比例：技能对敌方实际造成伤害后按该比例回复施放者生命；0 表示不吸血。
+@export_range(0.0, 1.0, 0.01) var lifesteal_ratio: float = 0.0
+
+## 词条：向瞄准方向发射独立飞行的投射物（飞弹、爆裂飞弹、钩子、连射、蝙蝠群、风弹、闪电冲击）。
 const TAG_PROJECTILE: StringName = &"投射物"
 ## 词条：生成持续存在的召唤物（召唤炮台、史莱姆弹跳、史莱姆弹射）。
 const TAG_SUMMON: StringName = &"召唤"
 ## 词条：生成或跟随自身产生屏障（屏障、盾击）。
 const TAG_BARRIER: StringName = &"屏障"
-## 词条：提高移动速度（加速、过载加速）。
+## 词条：提高移动速度（加速、过载加速、蝶舞）。
 const TAG_SPEED_UP: StringName = &"加速"
 ## 词条：施放者自身产生位移（跳跃、史莱姆弹跳、飞踢、火箭冲撞、盾击）；拉拽目标不算。
 const TAG_MOVEMENT: StringName = &"位移"
@@ -42,13 +50,37 @@ const TAG_MELEE: StringName = &"近战"
 const TAG_FISTS_FEET: StringName = &"拳脚"
 ## 词条：技能包含至少一个对角色造成伤害并击退的重攻击部分；不代表整个技能都是重攻击。
 ## 重攻击默认对角色与球同时生效。归属：重拳、超新星、爆裂飞弹、钩子、飞踢、重锤挥击、
-## 摆锤击、扫堂腿、冰锥、治疗弹、光之刃；飞弹、连射与云手现为轻攻击。
+## 摆锤击、扫堂腿、冰锥、治疗弹、光之刃、激光、闪电冲击；飞弹、连射与云手现为轻攻击。
 const TAG_HEAVY_ATTACK: StringName = &"重攻击"
+## 词条：技能造成伤害时可按比例回复施放者生命（蝙蝠群）；比例由 Skill.lifesteal_ratio 控制。
+const TAG_LIFESTEAL: StringName = &"吸血"
 
 
 ## 是否带有指定词条。
 func has_tag(tag: StringName) -> bool:
 	return tags.has(tag)
+
+
+## 本次技能的伤害：施放者攻击力 × damage_multiplier。
+func get_damage(caster: Unit) -> float:
+	if caster == null:
+		return 0.0
+	return maxf(caster.attack_power, 0.0) * maxf(damage_multiplier, 0.0)
+
+
+## 本次技能对球初速：按普通击打规则用施放者攻击力换算。
+func get_ball_kick_speed(caster: Unit) -> float:
+	if caster == null:
+		return 0.0
+	return maxf(caster.get_kick_speed(damage_multiplier), 0.0)
+
+
+## 本次技能的击退初速度：技能伤害 × knockback_multiplier。
+func get_knockback_speed(caster: Unit) -> float:
+	if caster == null:
+		return 0.0
+	return maxf(caster.attack_power, 0.0) * maxf(damage_multiplier, 0.0) \
+		* maxf(knockback_multiplier, 0.0)
 
 
 ## 产物是否为屏障（供特质按产物类别识别屏障技能，不依赖具体技能名）；基类默认 false。

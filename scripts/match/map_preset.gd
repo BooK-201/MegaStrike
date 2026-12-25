@@ -42,7 +42,8 @@ const ROUND_WALL_SEGMENTS := 16
 ## 球门开口与球门本体的纵向长度（格数）；球门宽度固定为 1 格，不能超过场地高度。
 @export_range(1, 40, 1) var goal_length_cells: int = GOAL_OPENING_CELLS
 
-## 球门中心相对场地中心的纵向偏移（格数）；正值向下、负值向上，必须让整段开口留在场地高度内。
+## 球门开口的上下偏移（格数）：正值让左侧（我方）球门向下、右侧（敌方）球门向上；
+## 两侧球门绕场地中心对称，必须让整段开口留在场地高度内。
 @export_range(-40, 40, 1) var goal_offset_cells: int = 0
 
 ## 球门最大生命值；每次开球两个球门都恢复到该值。
@@ -105,9 +106,13 @@ const ROUND_WALL_SEGMENTS := 16
 ## 手动球重生点格：为空时使用场地中心；多个时每次开球随机选一个。
 @export var ball_spawn_cells: Array[Vector2i] = []
 
-## 手动角色重生点格：按格子所在半场分配，左半场给我方、右半场给敌方；
-## 为空或槽位不足时对应槽位使用默认位置。
-@export var character_spawn_cells: Array[Vector2i] = []
+## 手动门将重生点格：每方最多 1 个，按格子所在半场分配（左半场我方、右半场敌方）；
+## 为空时该方门将使用默认位置。
+@export var goalkeeper_spawn_cells: Array[Vector2i] = []
+
+## 手动前锋重生点格：每方最多 2 个，按格子所在半场分配（左半场我方、右半场敌方）；
+## 按原有排序规则依次填入前锋上、前锋下槽位，缺少的槽位使用默认位置。
+@export var forward_spawn_cells: Array[Vector2i] = []
 
 
 ## 返回指定朝向的斜面墙格数组；数组是预设内部数组的引用。
@@ -205,9 +210,14 @@ func get_goal_length_cells() -> int:
 	return clampi(goal_length_cells, 1, maxi(height_cells, 1))
 
 
-## 本地图球门开口的起始行（从 0 开始）；先按高度居中，再叠加上下偏移并限制在场地内。
+## 本地图左侧球门（我方球门）开口的起始行（从 0 开始）；先按高度居中，再叠加偏移并限制在场地内。
 func get_goal_opening_start() -> int:
 	return goal_opening_start(height_cells, goal_length_cells, goal_offset_cells)
+
+
+## 本地图右侧球门（敌方球门）开口的起始行；与左侧球门绕场地中心上下镜像。
+func get_right_goal_opening_start() -> int:
+	return mirror_goal_opening_start(height_cells, goal_length_cells, goal_offset_cells)
 
 
 ## 当前球门长度与高度下允许的偏移范围（格数，含边界）。
@@ -218,10 +228,17 @@ func get_goal_offset_bounds() -> Vector2i:
 	return Vector2i(-centered_start, height - length - centered_start)
 
 
-## 球门中心相对场地中心的纵向像素偏移；正值向下。
+## 左侧球门中心相对场地中心的纵向像素偏移；正值向下。
 func get_goal_center_offset() -> float:
 	var height := maxi(height_cells, 1)
 	var centered_cell := float(get_goal_opening_start()) + float(get_goal_length_cells()) * 0.5
+	return (centered_cell - float(height) * 0.5) * CELL_SIZE
+
+
+## 右侧球门中心相对场地中心的纵向像素偏移；与左侧球门中心对称，正值向下。
+func get_right_goal_center_offset() -> float:
+	var height := maxi(height_cells, 1)
+	var centered_cell := float(get_right_goal_opening_start()) + float(get_goal_length_cells()) * 0.5
 	return (centered_cell - float(height) * 0.5) * CELL_SIZE
 
 
@@ -265,7 +282,7 @@ static func goal_opening_length(height_cells: int, length_cells: int = GOAL_OPEN
 	return clampi(length_cells, 1, maxi(height_cells, 1))
 
 
-## 球门开口起始行：先按场地高度居中，再叠加偏移（正向下），并限制整段开口留在场地内。
+## 左侧球门开口起始行：先按场地高度居中，再叠加偏移（正向下），并限制整段开口留在场地内。
 static func goal_opening_start(
 	height_cells: int,
 	length_cells: int = GOAL_OPENING_CELLS,
@@ -277,7 +294,19 @@ static func goal_opening_start(
 	return clampi(centered_start + offset_cells, 0, height - length)
 
 
-## 外围墙环格：四周各一格，左右墙按球门长度与上下偏移留出球门开口；坐标以内部网格为基准向外多出一圈。
+## 右侧球门开口起始行：与左侧球门绕场地中心上下镜像，同样限制在场地高度内。
+static func mirror_goal_opening_start(
+	height_cells: int,
+	length_cells: int = GOAL_OPENING_CELLS,
+	offset_cells: int = 0
+) -> int:
+	var height := maxi(height_cells, 1)
+	var length := goal_opening_length(height, length_cells)
+	var left_start := goal_opening_start(height, length_cells, offset_cells)
+	return clampi(height - length - left_start, 0, height - length)
+
+
+## 外围墙环格：四周各一格，左右墙按球门长度与上下偏移留出开口（两侧开口中心对称）；坐标以内部网格为基准向外多出一圈。
 static func perimeter_wall_cells(
 	grid_size: Vector2i,
 	goal_length: int = GOAL_OPENING_CELLS,
@@ -285,17 +314,24 @@ static func perimeter_wall_cells(
 ) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
 	var size := Vector2i(maxi(grid_size.x, 1), maxi(grid_size.y, 1))
-	var opening_start := goal_opening_start(size.y, goal_length, goal_offset)
-	var opening_end := opening_start + goal_opening_length(size.y, goal_length)
+	var opening_length := goal_opening_length(size.y, goal_length)
+	var left_start := goal_opening_start(size.y, goal_length, goal_offset)
+	var right_start := clampi(
+		size.y - opening_length - left_start,
+		0,
+		maxi(size.y - opening_length, 0)
+	)
+	var left_end := left_start + opening_length
+	var right_end := right_start + opening_length
 
 	for x in range(-1, size.x + 1):
 		cells.append(Vector2i(x, -1))
 		cells.append(Vector2i(x, size.y))
 	for y in range(0, size.y):
-		if y >= opening_start and y < opening_end:
-			continue
-		cells.append(Vector2i(-1, y))
-		cells.append(Vector2i(size.x, y))
+		if y < left_start or y >= left_end:
+			cells.append(Vector2i(-1, y))
+		if y < right_start or y >= right_end:
+			cells.append(Vector2i(size.x, y))
 	return cells
 
 

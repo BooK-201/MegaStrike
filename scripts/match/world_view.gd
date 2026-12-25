@@ -77,6 +77,8 @@ class UnitSnapshot extends RefCounted:
 	var rocket_charge_capture_length := 0.0
 	## 当前仍存活的己方炮台数量。
 	var active_turret_count: int = 0
+	## 当前仍存活的己方狗狗召唤物数量；供召唤狗狗 AI 与技能不可用原因判断上限。
+	var active_dog_count: int = 0
 
 ## 敌方炮台的只读快照；滚动出击的首次接触推演需要知道它们会提前挡住滚动。
 class TurretSnapshot extends RefCounted:

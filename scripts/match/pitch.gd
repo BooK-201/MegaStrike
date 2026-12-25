@@ -701,6 +701,15 @@ func _setup_ai_teams() -> void:
 			controller.aim_error_radians = maxf(ai_enemy_aim_error_radians, 0.0)
 
 
+## 供召唤物（如狗狗）读取召唤者的反应延迟：AI 单位取该单位控制器当前个人反应延迟，非 AI 单位取基础反应时间。
+func get_unit_reaction_time(unit: Unit) -> float:
+	if unit != null and is_instance_valid(unit):
+		for controller in _ai_controllers:
+			if controller.unit == unit:
+				return maxf(controller.reaction_time, 0.0)
+	return maxf(ai_reaction_time, 0.0)
+
+
 ## 构建本帧只读世界快照；AI 不直接读取节点内部状态。
 func _build_world_view(perf: AiPerfSampler = null) -> WorldView:
 	var view := WorldView.new()
@@ -768,6 +777,7 @@ func _build_world_view(perf: AiPerfSampler = null) -> WorldView:
 		snapshot.rocket_charge_capture_half_width = rocket_capture_rect.size.y * 0.5
 		snapshot.rocket_charge_capture_length = rocket_capture_rect.size.x
 		snapshot.active_turret_count = unit.get_active_turret_count()
+		snapshot.active_dog_count = SummonDogSkill.get_active_dog_count(unit)
 		for slot in range(unit.get_skill_slot_count()):
 			var skill := unit.get_skill(slot)
 			snapshot.skill_ids.append(skill.id if skill != null else &"")
@@ -1981,15 +1991,23 @@ func _apply_map_geometry() -> void:
 	var half_height := field_bounds.size.y * 0.5
 	var goal_length_cells := MapPreset.GOAL_OPENING_CELLS
 	var goal_health := MapPreset.GOAL_DEFAULT_HEALTH
-	var goal_center_offset := 0.0
+	var left_goal_center_offset := 0.0
+	var right_goal_center_offset := 0.0
 	if _active_map != null:
 		goal_length_cells = _active_map.get_goal_length_cells()
 		goal_health = _active_map.get_goal_health()
-		goal_center_offset = _active_map.get_goal_center_offset()
+		left_goal_center_offset = _active_map.get_goal_center_offset()
+		right_goal_center_offset = _active_map.get_right_goal_center_offset()
 
-	var goal_y := field_bounds.position.y + half_height + goal_center_offset
-	left_goal.position = Vector2(field_bounds.position.x - GOAL_OUTSET, goal_y)
-	right_goal.position = Vector2(field_bounds.end.x + GOAL_OUTSET, goal_y)
+	var goal_base_y := field_bounds.position.y + half_height
+	left_goal.position = Vector2(
+		field_bounds.position.x - GOAL_OUTSET,
+		goal_base_y + left_goal_center_offset
+	)
+	right_goal.position = Vector2(
+		field_bounds.end.x + GOAL_OUTSET,
+		goal_base_y + right_goal_center_offset
+	)
 	var goal_length_px := float(goal_length_cells) * MapPreset.CELL_SIZE
 	left_goal.configure(goal_health, goal_length_px)
 	right_goal.configure(goal_health, goal_length_px)
@@ -2010,8 +2028,8 @@ func _apply_map_geometry() -> void:
 		Vector2(forward_x, forward_y),
 	]
 
-	var own_positions := _merge_spawn_positions(default_own, _manual_character_spawn_positions(true))
-	var enemy_positions := _merge_spawn_positions(default_enemy, _manual_character_spawn_positions(false))
+	var own_positions := _merge_character_spawn_positions(true, default_own)
+	var enemy_positions := _merge_character_spawn_positions(false, default_enemy)
 	own_goal_spawn.position = own_positions[0]
 	own_forward_top_spawn.position = own_positions[1]
 	own_forward_bottom_spawn.position = own_positions[2]
@@ -2041,45 +2059,50 @@ func _choose_ball_spawn() -> void:
 	ball_spawn.position = _ball_spawn_positions[index]
 
 
-## 取某一方的手动角色重生点：左半场给我方、右半场给敌方，按槽位顺序排序。
-func _manual_character_spawn_positions(is_own: bool) -> Array[Vector2]:
+## 把某一方的手动重生点填入槽位：门将格填槽位 0，前锋格按排序填入槽位 1、2；
+## 左半场给我方、右半场给敌方，缺少的槽位保留默认位置。
+func _merge_character_spawn_positions(is_own: bool, defaults: Array[Vector2]) -> Array[Vector2]:
 	var positions: Array[Vector2] = []
+	positions.assign(defaults)
 	if _active_map == null:
 		return positions
 
-	for cell in _active_map.character_spawn_cells:
-		if not _is_spawn_cell_in_bounds(cell):
-			continue
-		var position := _spawn_cell_center(cell)
-		if is_own and position.x <= 0.0:
-			positions.append(position)
-		elif not is_own and position.x > 0.0:
-			positions.append(position)
+	var keeper_positions: Array[Vector2] = []
+	for cell in _active_map.goalkeeper_spawn_cells:
+		if _is_spawn_cell_in_bounds(cell) and _is_own_side_spawn_cell(cell) == is_own:
+			keeper_positions.append(_spawn_cell_center(cell))
+	var forward_positions: Array[Vector2] = []
+	for cell in _active_map.forward_spawn_cells:
+		if _is_spawn_cell_in_bounds(cell) and _is_own_side_spawn_cell(cell) == is_own:
+			forward_positions.append(_spawn_cell_center(cell))
 
 	if is_own:
-		positions.sort_custom(_compare_own_spawn_positions)
+		keeper_positions.sort_custom(_compare_own_spawn_positions)
+		forward_positions.sort_custom(_compare_own_spawn_positions)
 	else:
-		positions.sort_custom(_compare_enemy_spawn_positions)
+		keeper_positions.sort_custom(_compare_enemy_spawn_positions)
+		forward_positions.sort_custom(_compare_enemy_spawn_positions)
+
+	if not keeper_positions.is_empty():
+		positions[0] = keeper_positions[0]
+	for index in range(mini(forward_positions.size(), positions.size() - 1)):
+		positions[index + 1] = forward_positions[index]
 	return positions
 
 
-## 用默认槽位补齐手动重生点：每个槽位优先取对应序号的手动点，缺少时保留默认点。
-func _merge_spawn_positions(defaults: Array[Vector2], manual: Array[Vector2]) -> Array[Vector2]:
-	var positions: Array[Vector2] = []
-	positions.assign(defaults)
-	for index in range(mini(manual.size(), positions.size())):
-		positions[index] = manual[index]
-	return positions
+## 格子是否位于我方半场（左半场）；奇数宽度的中列为我方，与编辑器一致。
+func _is_own_side_spawn_cell(cell: Vector2i) -> bool:
+	return cell.x * 2 <= maxi(_active_map.width_cells, 1) - 1
 
 
-## 我方槽位顺序：靠己方球门（x 小）的为门将位，其余按从上到下排列。
+## 我方槽位顺序：靠己方球门（x 小）的优先，其余按从上到下排列。
 func _compare_own_spawn_positions(left: Vector2, right: Vector2) -> bool:
 	if not is_equal_approx(left.x, right.x):
 		return left.x < right.x
 	return left.y < right.y
 
 
-## 敌方槽位顺序：靠敌方球门（x 大）的为门将位，其余按从上到下排列。
+## 敌方槽位顺序：靠敌方球门（x 大）的优先，其余按从上到下排列。
 func _compare_enemy_spawn_positions(left: Vector2, right: Vector2) -> bool:
 	if not is_equal_approx(left.x, right.x):
 		return left.x > right.x

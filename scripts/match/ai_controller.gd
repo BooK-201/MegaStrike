@@ -195,9 +195,11 @@ const SKILL_EVALUATOR_SCRIPTS := [
 	MISSILE_EVALUATOR_SCRIPT,
 	preload("res://scripts/match/ai/ai_barrier_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_heavy_punch_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_laser_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_cloud_hand_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_jump_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_speed_boost_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_butterfly_dance_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_supernova_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_burst_missile_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_hook_evaluator.gd"),
@@ -213,6 +215,7 @@ const SKILL_EVALUATOR_SCRIPTS := [
 	preload("res://scripts/match/ai/ai_ice_spike_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_ice_ring_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_wind_blade_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_lightning_strike_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_heal_bomb_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_ignite_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_light_blade_evaluator.gd"),
@@ -222,6 +225,9 @@ const SKILL_EVALUATOR_SCRIPTS := [
 	preload("res://scripts/match/ai/ai_boomerang_ring_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_rolling_attack_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_tofu_fortress_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_summon_dog_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_bat_swarm_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_wind_bomb_evaluator.gd"),
 ]
 
 ## 球被踢出后的个人反应计时。
@@ -470,6 +476,10 @@ func _skill_block_reason(self_state: WorldView.UnitSnapshot, slot: int) -> Strin
 		var max_turrets := (skill as DeployTurretSkill).max_active_turrets
 		if max_turrets > 0 and self_state.active_turret_count >= max_turrets:
 			return "已有炮台"
+	if skill is SummonDogSkill:
+		var max_dogs := maxi((skill as SummonDogSkill).max_active_dogs, 1)
+		if self_state.active_dog_count >= max_dogs:
+			return "已有狗狗"
 	if (
 		self_state.rocket_charge_active
 		and skill != null

@@ -64,7 +64,8 @@ enum Brush {
 	BARRIER_ROUND_WALL_BOTTOM_LEFT,
 	BARRIER_ROUND_WALL_BOTTOM_RIGHT,
 	BALL_SPAWN,
-	CHARACTER_SPAWN,
+	GOALKEEPER_SPAWN,
+	FORWARD_SPAWN,
 }
 
 enum BrushShape {
@@ -106,6 +107,7 @@ var _goal_length_spin: SpinBox
 var _goal_offset_spin: SpinBox
 var _goal_health_spin: SpinBox
 var _goal_controls_syncing := false
+var _size_controls_syncing := false
 var _status_label: Label
 var _map_id_edit: LineEdit
 var _map_name_edit: LineEdit
@@ -218,13 +220,15 @@ func _draw() -> void:
 
 			draw_rect(grid, GRID_BORDER_COLOR, false, 2.0)
 
-			var opening_start := _working_map.get_goal_opening_start()
+			var left_opening_start := _working_map.get_goal_opening_start()
+			var right_opening_start := _working_map.get_right_goal_opening_start()
 			var goal_height := float(_working_map.get_goal_length_cells()) * cell_size.y
-			var goal_top := grid.position.y + float(opening_start) * cell_size.y
+			var left_goal_top := grid.position.y + float(left_opening_start) * cell_size.y
+			var right_goal_top := grid.position.y + float(right_opening_start) * cell_size.y
 			var goal_health_text := str(_working_map.get_goal_health())
 			for goal_rect in [
-				Rect2(Vector2(grid.position.x - cell_size.x, goal_top), Vector2(cell_size.x, goal_height)),
-				Rect2(Vector2(grid.position.x + grid.size.x, goal_top), Vector2(cell_size.x, goal_height)),
+				Rect2(Vector2(grid.position.x - cell_size.x, left_goal_top), Vector2(cell_size.x, goal_height)),
+				Rect2(Vector2(grid.position.x + grid.size.x, right_goal_top), Vector2(cell_size.x, goal_height)),
 			]:
 				draw_rect(goal_rect, GOAL_MARKER_COLOR)
 				draw_rect(goal_rect, GRID_BORDER_COLOR, false, 2.0)
@@ -237,26 +241,14 @@ func _draw() -> void:
 				draw_arc(ball_center, spawn_radius, 0.0, TAU, 20, BALL_SPAWN_OUTLINE_COLOR, 2.0)
 
 			var character_labels := _character_spawn_slot_numbers()
-			for cell in _working_map.character_spawn_cells:
-				var character_center := _cell_center(cell, grid, cell_size)
-				var character_color := (
-					OWN_SPAWN_COLOR if _is_left_half_cell(cell, _working_map.width_cells) else ENEMY_SPAWN_COLOR
+			for cell in _working_map.goalkeeper_spawn_cells:
+				_draw_character_spawn_marker(
+					cell, true, grid, cell_size, spawn_radius, character_labels
 				)
-				draw_circle(character_center, spawn_radius, character_color)
-				draw_arc(character_center, spawn_radius, 0.0, TAU, 20, Color.WHITE, 1.5)
-				var slot_number: int = int(character_labels.get(cell, 0))
-				if slot_number > 0:
-					var font_size := clampi(int(spawn_radius * 1.5), 8, 18)
-					var text_width := minf(cell_size.x, 48.0)
-					draw_string(
-						ThemeDB.fallback_font,
-						Vector2(character_center.x - text_width * 0.5, character_center.y + font_size * 0.35),
-						str(slot_number),
-						HORIZONTAL_ALIGNMENT_CENTER,
-						text_width,
-						font_size,
-						Color.WHITE
-					)
+			for cell in _working_map.forward_spawn_cells:
+				_draw_character_spawn_marker(
+					cell, false, grid, cell_size, spawn_radius, character_labels
+				)
 
 			_draw_brush_preview(grid, cell_size)
 
@@ -296,6 +288,38 @@ func _draw_goal_health_number(goal_rect: Rect2, text: String) -> void:
 		font_size,
 		Color(0.03, 0.08, 0.05, 0.95)
 	)
+
+
+## 绘制角色重生点标记：门将带内圈白环，前锋带单圈白环，中央显示槽位编号。
+func _draw_character_spawn_marker(
+	cell: Vector2i,
+	is_goalkeeper: bool,
+	grid: Rect2,
+	cell_size: Vector2,
+	spawn_radius: float,
+	labels: Dictionary
+) -> void:
+	var character_center := _cell_center(cell, grid, cell_size)
+	var character_color := (
+		OWN_SPAWN_COLOR if _is_left_half_cell(cell, _working_map.width_cells) else ENEMY_SPAWN_COLOR
+	)
+	draw_circle(character_center, spawn_radius, character_color)
+	draw_arc(character_center, spawn_radius, 0.0, TAU, 20, Color.WHITE, 2.0 if is_goalkeeper else 1.5)
+	if is_goalkeeper:
+		draw_arc(character_center, spawn_radius * 0.55, 0.0, TAU, 16, Color.WHITE, 1.5)
+	var slot_number: int = int(labels.get(cell, 0))
+	if slot_number > 0:
+		var font_size := clampi(int(spawn_radius * 1.5), 8, 18)
+		var text_width := minf(cell_size.x, 48.0)
+		draw_string(
+			ThemeDB.fallback_font,
+			Vector2(character_center.x - text_width * 0.5, character_center.y + font_size * 0.35),
+			str(slot_number),
+			HORIZONTAL_ALIGNMENT_CENTER,
+			text_width,
+			font_size,
+			Color.WHITE
+		)
 
 
 func _draw_polygon_outline(points: PackedVector2Array, color: Color) -> void:
@@ -357,13 +381,15 @@ func _draw_preview_cell(
 		draw_arc(center, radius, 0.0, TAU, 20, ball_outline, 2.0)
 		return
 
-	if brush == Brush.CHARACTER_SPAWN:
+	if brush == Brush.GOALKEEPER_SPAWN or brush == Brush.FORWARD_SPAWN:
 		var spawn_color := (
 			OWN_SPAWN_COLOR if _is_left_half_cell(cell, _working_map.width_cells) else ENEMY_SPAWN_COLOR
 		)
 		spawn_color.a = 0.55
 		draw_circle(center, radius, spawn_color)
 		draw_arc(center, radius, 0.0, TAU, 20, Color.WHITE, 1.5)
+		if brush == Brush.GOALKEEPER_SPAWN:
+			draw_arc(center, radius * 0.55, 0.0, TAU, 16, Color.WHITE, 1.5)
 		return
 
 	var preview_color := WALL_PREVIEW_COLOR
@@ -439,16 +465,17 @@ func _build_toolbar() -> void:
 
 	row_one.add_child(_make_label("宽度"))
 	_width_spin = _make_spin_box()
+	_width_spin.tooltip_text = "场地宽度（格）；箭头每次改 2 格"
+	_width_spin.custom_arrow_step = 2.0
+	_width_spin.value_changed.connect(_on_size_spin_changed)
 	row_one.add_child(_width_spin)
 
 	row_one.add_child(_make_label("高度"))
 	_height_spin = _make_spin_box()
+	_height_spin.tooltip_text = "场地高度（格，须为奇数）；箭头每次改 2 格"
+	_height_spin.custom_arrow_step = 2.0
+	_height_spin.value_changed.connect(_on_size_spin_changed)
 	row_one.add_child(_height_spin)
-
-	var apply_size_button := Button.new()
-	apply_size_button.text = "应用尺寸"
-	apply_size_button.pressed.connect(_on_apply_size_pressed)
-	row_one.add_child(apply_size_button)
 
 	var mirror_check := CheckBox.new()
 	mirror_check.name = "MirrorCheck"
@@ -471,7 +498,7 @@ func _build_toolbar() -> void:
 
 	row_goal.add_child(_make_label("上下偏移（格）"))
 	_goal_offset_spin = _make_spin_box()
-	_goal_offset_spin.tooltip_text = "球门中心相对场地中心的上下偏移：正值向下、负值向上；范围随高度与长度变化"
+	_goal_offset_spin.tooltip_text = "左侧球门中心相对场地中心的上下偏移：正值向下、负值向上；右侧球门按中心对称反向偏移，范围随高度与长度变化"
 	_goal_offset_spin.value_changed.connect(_on_goal_offset_changed)
 	row_goal.add_child(_goal_offset_spin)
 
@@ -487,7 +514,7 @@ func _build_toolbar() -> void:
 	row_two.add_theme_constant_override("separation", 8)
 	rows.add_child(row_two)
 
-	row_two.add_child(_make_label("类型"))
+	row_two.add_child(_make_label("类型 |"))
 	var material_group := ButtonGroup.new()
 	row_two.add_child(_make_material_button("墙", Brush.WALL, material_group, "墙：同时阻挡球员与球"))
 	row_two.add_child(_make_material_button("弹力墙", Brush.BOUNCE_WALL, material_group, "弹力墙：阻挡球员与球，球撞上后反射并加速"))
@@ -497,7 +524,7 @@ func _build_toolbar() -> void:
 	row_three.add_theme_constant_override("separation", 8)
 	rows.add_child(row_three)
 
-	row_three.add_child(_make_label("形状"))
+	row_three.add_child(_make_label("形状 |"))
 	var shape_group := ButtonGroup.new()
 	_block_shape_button = _make_toggle_button("方块", shape_group, "整格方块")
 	_block_shape_button.button_pressed = true
@@ -521,15 +548,17 @@ func _build_toolbar() -> void:
 	row_four.add_theme_constant_override("separation", 8)
 	rows.add_child(row_four)
 
-	row_four.add_child(_make_label("工具"))
+	row_four.add_child(_make_label("工具 |"))
 	var special_group := ButtonGroup.new()
 	special_group.allow_unpress = true
 	row_four.add_child(_make_special_button("擦除", Brush.ERASE, special_group, "擦除该格的所有墙、屏障、弹力墙、斜面、圆角、圆柱与重生点"))
 	row_four.add_child(_make_special_button("球重生点", Brush.BALL_SPAWN, special_group, "手动球重生点：可放置多个，每次开球随机选一个；未放置时使用场地中心"))
-	row_four.add_child(_make_special_button("角色重生点", Brush.CHARACTER_SPAWN, special_group, "手动角色重生点：左半场给我方、右半场给敌方；编号 1 为门将（我方为玩家），每方最多使用 3 个槽位，未放置的槽位使用默认位置"))
+	row_four.add_child(_make_special_button("门将重生点", Brush.GOALKEEPER_SPAWN, special_group, "门将重生点：每方 1 个，左半场给我方、右半场给敌方；编号 1（我方为玩家），未放置时使用默认位置"))
+	row_four.add_child(_make_special_button("前锋重生点", Brush.FORWARD_SPAWN, special_group, "前锋重生点：每方最多 2 个，左半场给我方、右半场给敌方；按槽位排序编号 2、3，未放置的槽位使用默认位置"))
 
 	var save_button := Button.new()
 	save_button.text = "保存"
+	save_button.tooltip_text = "保存 ID、名称、标签、尺寸、球门与全部格子、重生点设置"
 	save_button.pressed.connect(_on_save_pressed)
 	row_four.add_child(save_button)
 
@@ -570,11 +599,6 @@ func _build_toolbar() -> void:
 	_map_tags_button.pressed.connect(_on_tags_button_pressed)
 	row_five.add_child(_map_tags_button)
 
-	var apply_info_button := Button.new()
-	apply_info_button.text = "应用信息"
-	apply_info_button.pressed.connect(_on_apply_map_info_pressed)
-	row_five.add_child(apply_info_button)
-
 	var add_map_button := Button.new()
 	add_map_button.text = "新增地图"
 	add_map_button.pressed.connect(_on_add_map_pressed)
@@ -584,6 +608,10 @@ func _build_toolbar() -> void:
 	delete_map_button.text = "删除地图"
 	delete_map_button.pressed.connect(_on_delete_map_pressed)
 	row_five.add_child(delete_map_button)
+
+	# 地图信息行置顶，工具行在类型/形状之上；类型与形状放到最下方常用位。
+	rows.move_child(row_five, 0)
+	rows.move_child(row_four, 3)
 
 
 func _build_confirm_dialog() -> void:
@@ -822,12 +850,8 @@ func _update_tags_tooltip() -> void:
 	_map_tags_button.tooltip_text = tooltip
 
 
-func _on_apply_map_info_pressed() -> void:
-	_apply_map_info_from_fields(false)
-
-
-## 把 ID、名称输入写回当前地图；标签由标签编辑窗口单独应用。
-func _apply_map_info_from_fields(silent: bool) -> bool:
+## 把 ID、名称输入写回当前地图；由保存按钮统一调用，标签由标签编辑窗口单独应用。
+func _apply_map_info_from_fields() -> bool:
 	if _working_map == null:
 		return false
 
@@ -853,9 +877,6 @@ func _apply_map_info_from_fields(silent: bool) -> bool:
 	if changed:
 		_dirty = true
 		_update_map_option_text()
-	if not silent:
-		_notice = "地图信息已更新，保存后写入文件" if changed else "地图信息未变化"
-		_refresh_status()
 	return true
 
 
@@ -970,10 +991,14 @@ func _on_tag_dialog_confirmed() -> void:
 func _update_size_controls() -> void:
 	if _working_map == null:
 		return
+	var height_max := MAX_FIELD_CELLS if MAX_FIELD_CELLS % 2 == 1 else MAX_FIELD_CELLS - 1
+	height_max = maxi(height_max, _working_map.height_cells)
+	_size_controls_syncing = true
 	_width_spin.max_value = maxf(MAX_FIELD_CELLS, float(_working_map.width_cells))
-	_height_spin.max_value = maxf(MAX_FIELD_CELLS, float(_working_map.height_cells))
+	_height_spin.max_value = float(height_max)
 	_width_spin.set_value_no_signal(float(_working_map.width_cells))
 	_height_spin.set_value_no_signal(float(_working_map.height_cells))
+	_size_controls_syncing = false
 
 
 func _update_goal_controls() -> void:
@@ -1011,7 +1036,7 @@ func _on_goal_offset_changed(value: float) -> void:
 	if _goal_controls_syncing or _working_map == null:
 		return
 	_working_map.goal_offset_cells = int(round(value))
-	_apply_goal_setting_change("球门上下偏移已更新")
+	_apply_goal_setting_change("球门上下偏移已更新（两侧中心对称）")
 
 
 func _on_goal_health_changed(value: float) -> void:
@@ -1093,26 +1118,29 @@ func _cell_center(cell: Vector2i, grid: Rect2, cell_size: Vector2) -> Vector2:
 	return grid.position + (Vector2(cell) + Vector2(0.5, 0.5)) * cell_size
 
 
-## 角色重生点槽位编号：每方独立编号，按本方球门由近到远、再从上到下；编号 1 为门将位。
+## 角色重生点槽位编号：每方独立编号，门将为 1（我方 1 为玩家），前锋按排序从 2 开始。
 func _character_spawn_slot_numbers() -> Dictionary:
 	var labels := {}
 	if _working_map == null:
 		return labels
 
-	var own_cells: Array[Vector2i] = []
-	var enemy_cells: Array[Vector2i] = []
-	for cell in _working_map.character_spawn_cells:
-		if _is_left_half_cell(cell, _working_map.width_cells):
-			own_cells.append(cell)
-		else:
-			enemy_cells.append(cell)
+	for cell in _working_map.goalkeeper_spawn_cells:
+		labels[cell] = 1
 
-	own_cells.sort_custom(_compare_own_spawn_cells)
-	enemy_cells.sort_custom(_compare_enemy_spawn_cells)
-	for index in range(own_cells.size()):
-		labels[own_cells[index]] = index + 1
-	for index in range(enemy_cells.size()):
-		labels[enemy_cells[index]] = index + 1
+	var own_forwards: Array[Vector2i] = []
+	var enemy_forwards: Array[Vector2i] = []
+	for cell in _working_map.forward_spawn_cells:
+		if _is_left_half_cell(cell, _working_map.width_cells):
+			own_forwards.append(cell)
+		else:
+			enemy_forwards.append(cell)
+
+	own_forwards.sort_custom(_compare_own_spawn_cells)
+	enemy_forwards.sort_custom(_compare_enemy_spawn_cells)
+	for index in range(own_forwards.size()):
+		labels[own_forwards[index]] = index + 2
+	for index in range(enemy_forwards.size()):
+		labels[enemy_forwards[index]] = index + 2
 	return labels
 
 
@@ -1173,7 +1201,12 @@ func _paint_at(local_position: Vector2, brush: int) -> void:
 
 ## 中心对称镜像时，斜面与圆角墙的朝向随之翻转；其他笔刷保持不变。
 func _mirror_brush(brush: int) -> int:
-	if brush == Brush.ERASE or brush == Brush.BALL_SPAWN or brush == Brush.CHARACTER_SPAWN:
+	if (
+		brush == Brush.ERASE
+		or brush == Brush.BALL_SPAWN
+		or brush == Brush.GOALKEEPER_SPAWN
+		or brush == Brush.FORWARD_SPAWN
+	):
 		return brush
 	if _shape == BrushShape.SLOPE or _shape == BrushShape.ROUND_WALL:
 		var mirror_orientation := MapPreset.mirror_slope_orientation(_slope_orientation)
@@ -1186,15 +1219,27 @@ func _set_cell(cell: Vector2i, brush: int) -> bool:
 		return false
 	if brush == Brush.ERASE:
 		return _remove_cell_from_all_layers(cell)
-	if brush < Brush.WALL or brush > Brush.CHARACTER_SPAWN:
+	if brush < Brush.WALL or brush > Brush.FORWARD_SPAWN:
 		return false
 
 	var target_cells := _cells_for_brush(brush)
 	if target_cells.has(cell):
 		return false
 	_remove_cell_from_all_layers(cell)
+	if brush == Brush.GOALKEEPER_SPAWN:
+		_remove_keeper_cells_on_side(cell)
 	target_cells.append(cell)
 	return true
+
+
+## 门将每方只保留一个：在同半场放置新门将点时移除原有门将点。
+func _remove_keeper_cells_on_side(cell: Vector2i) -> void:
+	var is_own := _is_left_half_cell(cell, _working_map.width_cells)
+	var keeper_cells := _working_map.goalkeeper_spawn_cells
+	for index in range(keeper_cells.size() - 1, -1, -1):
+		var other := keeper_cells[index]
+		if _is_left_half_cell(other, _working_map.width_cells) == is_own:
+			keeper_cells.remove_at(index)
 
 
 func _cells_for_brush(brush: int) -> Array[Vector2i]:
@@ -1226,8 +1271,10 @@ func _cells_for_brush(brush: int) -> Array[Vector2i]:
 			return _working_map.barrier_cylinder_cells
 		Brush.BALL_SPAWN:
 			return _working_map.ball_spawn_cells
-		Brush.CHARACTER_SPAWN:
-			return _working_map.character_spawn_cells
+		Brush.GOALKEEPER_SPAWN:
+			return _working_map.goalkeeper_spawn_cells
+		Brush.FORWARD_SPAWN:
+			return _working_map.forward_spawn_cells
 	var empty: Array[Vector2i] = []
 	return empty
 
@@ -1251,7 +1298,8 @@ func _all_cell_arrays() -> Array:
 		_working_map.bounce_cylinder_cells,
 		_working_map.barrier_cylinder_cells,
 		_working_map.ball_spawn_cells,
-		_working_map.character_spawn_cells,
+		_working_map.goalkeeper_spawn_cells,
+		_working_map.forward_spawn_cells,
 		_working_map.get_slope_cells(MapPreset.SlopeOrientation.TOP_LEFT),
 		_working_map.get_slope_cells(MapPreset.SlopeOrientation.TOP_RIGHT),
 		_working_map.get_slope_cells(MapPreset.SlopeOrientation.BOTTOM_LEFT),
@@ -1289,7 +1337,8 @@ func _single_cell_arrays() -> Array:
 		_working_map.bounce_cylinder_cells,
 		_working_map.barrier_cylinder_cells,
 		_working_map.ball_spawn_cells,
-		_working_map.character_spawn_cells,
+		_working_map.goalkeeper_spawn_cells,
+		_working_map.forward_spawn_cells,
 	]
 
 
@@ -1507,39 +1556,42 @@ func _on_delete_map_confirmed() -> void:
 	_refresh_status()
 
 
-func _on_apply_size_pressed() -> void:
-	if _working_map == null:
+func _on_size_spin_changed(_value: float) -> void:
+	if _size_controls_syncing or _working_map == null:
 		return
-
 	var new_width := int(round(_width_spin.value))
 	var new_height := int(round(_height_spin.value))
-	if new_width < MIN_FIELD_CELLS or new_height < MapPreset.GOAL_OPENING_CELLS or new_height % 2 == 0:
-		_notice = "宽度至少 %d 格，高度须为不小于 %d 的奇数" % [
-			MIN_FIELD_CELLS,
-			MapPreset.GOAL_OPENING_CELLS
-		]
-		_refresh_status()
-		return
-
+	new_width = maxi(new_width, MIN_FIELD_CELLS)
+	new_height = maxi(new_height, MapPreset.GOAL_OPENING_CELLS)
+	if new_height % 2 == 0:
+		var height_max := int(round(_height_spin.max_value))
+		new_height = new_height - 1 if new_height >= height_max else new_height + 1
+	_size_controls_syncing = true
+	_width_spin.set_value_no_signal(float(new_width))
+	_height_spin.set_value_no_signal(float(new_height))
+	_size_controls_syncing = false
 	if new_width == _working_map.width_cells and new_height == _working_map.height_cells:
-		_notice = "尺寸未变化"
-		_refresh_status()
 		return
+	_apply_size_change(new_width, new_height)
 
+
+## 尺寸立即作用到当前编辑地图：上/左半场贴边不动，下/右半场贴边跟随，中心行列居中移动；
+## 角落与边缘格优先保留，越界或重叠的格子丢弃；镜像开启时再按左半边重建。
+func _apply_size_change(new_width: int, new_height: int) -> void:
+	if _working_map == null:
+		return
+	var old_size := Vector2i(_working_map.width_cells, _working_map.height_cells)
+	var new_size := Vector2i(new_width, new_height)
 	_working_map.width_cells = new_width
 	_working_map.height_cells = new_height
 	var goal_adjusted := _working_map.clamp_goal_settings()
-	var grid_size := Vector2i(new_width, new_height)
-	var removed := 0
-	for cells in _all_cell_arrays():
-		removed += _clamp_cells(cells, grid_size)
+	var removed := _remap_all_cells(old_size, new_size)
 	if _mirror_enabled:
-		_rebuild_mirror_from_left_half(grid_size)
+		_rebuild_mirror_from_left_half(new_size)
 	_dirty = true
+	_notice = "尺寸已调整"
 	if removed > 0:
-		_notice = "尺寸已应用，移除了 %d 个越界格" % removed
-	else:
-		_notice = "尺寸已应用"
+		_notice += "，移除了 %d 个越界或重叠格" % removed
 	if _mirror_enabled:
 		_notice += "，镜像已按左半边重建"
 	if goal_adjusted:
@@ -1550,14 +1602,85 @@ func _on_apply_size_pressed() -> void:
 	queue_redraw()
 
 
-func _clamp_cells(cells: Array, grid_size: Vector2i) -> int:
-	var removed := 0
-	for index in range(cells.size() - 1, -1, -1):
-		var cell: Vector2i = cells[index]
-		if cell.x < 0 or cell.y < 0 or cell.x >= grid_size.x or cell.y >= grid_size.y:
-			cells.remove_at(index)
-			removed += 1
-	return removed
+func _remap_all_cells(old_size: Vector2i, new_size: Vector2i) -> int:
+	var arrays := _all_cell_arrays()
+	var entries: Array[Dictionary] = []
+	var total := 0
+	var order := 0
+	for array_index in range(arrays.size()):
+		var cells: Array = arrays[array_index]
+		for cell in cells:
+			total += 1
+			var mapped := Vector2i(
+				_remap_axis(cell.x, old_size.x, new_size.x),
+				_remap_axis(cell.y, old_size.y, new_size.y)
+			)
+			if (
+				mapped.x < 0
+				or mapped.y < 0
+				or mapped.x >= new_size.x
+				or mapped.y >= new_size.y
+			):
+				order += 1
+				continue
+			entries.append({
+				"mapped": mapped,
+				"priority": _cell_edge_priority(cell, old_size),
+				"order": order,
+				"array": array_index,
+			})
+			order += 1
+	entries.sort_custom(_compare_remap_entries)
+
+	var occupied := {}
+	var new_arrays: Array = []
+	for _index in range(arrays.size()):
+		var new_cells: Array[Vector2i] = []
+		new_arrays.append(new_cells)
+	for entry in entries:
+		var mapped: Vector2i = entry["mapped"]
+		if occupied.has(mapped):
+			continue
+		occupied[mapped] = true
+		var target: Array = new_arrays[int(entry["array"])]
+		target.append(mapped)
+	for array_index in range(arrays.size()):
+		var cells: Array = arrays[array_index]
+		var new_cells: Array = new_arrays[array_index]
+		cells.clear()
+		cells.assign(new_cells)
+	return total - occupied.size()
+
+
+## 单轴重映射：严格位于前半轴的格不动，后半轴的格随末端移动，正中格随中心移动。
+func _remap_axis(position: int, old_size: int, new_size: int) -> int:
+	if old_size <= 1 or new_size == old_size:
+		return position
+	var doubled := position * 2
+	var delta := new_size - old_size
+	if doubled < old_size - 1:
+		return position
+	if doubled > old_size - 1:
+		return position + delta
+	return position + int(floor(float(delta) * 0.5))
+
+
+## 越靠角落优先级越高，尺寸缩小造成重叠时优先保留角落与边缘格。
+func _cell_edge_priority(cell: Vector2i, grid_size: Vector2i) -> int:
+	var priority := 0
+	if cell.x == 0 or cell.x == grid_size.x - 1:
+		priority += 2
+	if cell.y == 0 or cell.y == grid_size.y - 1:
+		priority += 2
+	return priority
+
+
+func _compare_remap_entries(left: Dictionary, right: Dictionary) -> bool:
+	var left_priority := int(left["priority"])
+	var right_priority := int(right["priority"])
+	if left_priority != right_priority:
+		return left_priority > right_priority
+	return int(left["order"]) < int(right["order"])
 
 
 ## 尺寸变化且镜像开启时，以左半边为准重建右半边；中心列按自身镜像补齐。
@@ -1630,10 +1753,10 @@ func _has_corner_cell(getter: Callable, cell: Vector2i) -> bool:
 func _on_save_pressed() -> void:
 	if _working_map == null:
 		return
-	if not _apply_map_info_from_fields(true):
+	if not _apply_map_info_from_fields():
 		return
 
-	var ignored_character_spawns := _trim_character_spawn_cells()
+	var ignored_spawns := _trim_character_spawn_cells()
 	_sort_cells()
 	var err := ResourceSaver.save(_working_map, _source_path)
 	if err != OK:
@@ -1643,20 +1766,27 @@ func _on_save_pressed() -> void:
 
 	_dirty = false
 	_notice = "已写入文件"
-	if ignored_character_spawns > 0:
-		_notice += "（忽略 %d 个多余角色重生点）" % ignored_character_spawns
+	if ignored_spawns > 0:
+		_notice += "（忽略 %d 个多余重生点）" % ignored_spawns
 	_refresh_status()
 	queue_redraw()
 
 
-## 角色重生点每方只保留按槽位排序的前 3 个；返回被丢弃的数量。
+## 保存时裁剪角色重生点：门将每方只保留排序后第 1 个，前锋每方只保留前 2 个；返回被丢弃的数量。
 func _trim_character_spawn_cells() -> int:
 	if _working_map == null:
 		return 0
+	var removed := _trim_spawn_cells(_working_map.goalkeeper_spawn_cells, 1)
+	removed += _trim_spawn_cells(_working_map.forward_spawn_cells, 2)
+	return removed
 
+
+func _trim_spawn_cells(cells: Array[Vector2i], max_per_side: int) -> int:
+	if _working_map == null:
+		return 0
 	var own_cells: Array[Vector2i] = []
 	var enemy_cells: Array[Vector2i] = []
-	for cell in _working_map.character_spawn_cells:
+	for cell in cells:
 		if _is_left_half_cell(cell, _working_map.width_cells):
 			own_cells.append(cell)
 		else:
@@ -1665,14 +1795,14 @@ func _trim_character_spawn_cells() -> int:
 	enemy_cells.sort_custom(_compare_enemy_spawn_cells)
 
 	var kept: Array[Vector2i] = []
-	for index in range(mini(own_cells.size(), 3)):
+	for index in range(mini(own_cells.size(), max_per_side)):
 		kept.append(own_cells[index])
-	for index in range(mini(enemy_cells.size(), 3)):
+	for index in range(mini(enemy_cells.size(), max_per_side)):
 		kept.append(enemy_cells[index])
 
-	var removed := _working_map.character_spawn_cells.size() - kept.size()
-	_working_map.character_spawn_cells.clear()
-	_working_map.character_spawn_cells.assign(kept)
+	var removed := cells.size() - kept.size()
+	cells.clear()
+	cells.assign(kept)
 	return removed
 
 
