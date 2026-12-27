@@ -507,30 +507,7 @@ func get_visual_state() -> Dictionary:
 
 
 func _draw() -> void:
-	_draw_body()
 	_draw_status_bars()
-
-
-func _draw_body() -> void:
-	var state := get_visual_state()
-	var radius: float = state["radius"]
-	var body: Color = state["body_color"]
-	var outline: Color = state["outline_color"]
-	var squash: float = state["squash"]
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0 + squash, 1.0 - squash))
-	if state["holding"]:
-		# 包裹态在本体外画一圈半透明胶质，球本身被更高 z_index 的不透明本体盖住。
-		draw_circle(
-			Vector2.ZERO, radius + 2.5,
-			Color(body_color.r, body_color.g, body_color.b, 0.5))
-	draw_circle(Vector2.ZERO, radius, body)
-	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 24, outline, 1.5, true)
-	draw_circle(
-		Vector2(-radius * 0.28, -radius * 0.32), radius * 0.24, Color(1.0, 1.0, 1.0, 0.45))
-	var eye_radius := maxf(radius * 0.12, 1.0)
-	draw_circle(Vector2(-radius * 0.25, 0.0), eye_radius, outline)
-	draw_circle(Vector2(radius * 0.25, 0.0), eye_radius, outline)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_status_bars() -> void:

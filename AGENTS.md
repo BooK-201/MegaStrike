@@ -37,7 +37,7 @@
 - 禁止擅自改引擎版本（当前 4.7.2.stable）、渲染器与 `config/features`。
 - 禁止新增 Autoload、事件总线、存档系统或第三方插件；确需时先确认。
 - 禁止在没有对应模块时预建功能目录；设计文档中的模块表不代表目录已存在。
-- 禁止在未获用户授权时初始化 Git、连接远端、创建分支或提交。
+- 禁止在未获用户授权时初始化 Git、连接远端、创建分支或提交；用户已授权长期使用 `art/manual-assets` 作为美术专用分支，切换与脏工作区规则见 `project_rules.md` 第 10 节，但提交、推送、合并仍需逐次明确授权。
 
 ## 4. 框架边界
 
@@ -71,6 +71,7 @@
 - 文件夹、文件名用 `snake_case`；节点名用 `PascalCase`。
 - 单场景/单角色自用的少量素材可共置在该场景目录，跨场景共享的才进 `assets/`。
 - 机制文档放 `docs/<模块>.md`，与模块同名；跨模块流程写进 [project_rules.md](project_rules.md)。
+- 手工美术资产、UI 换皮、模型/动画及其只读表现接入，先读 [project_rules.md](project_rules.md) 第 10 节并使用 `art/manual-assets`；首批逐类做一个试点，保留占位回退，不批量替换，不改动 2D 碰撞、玩法数值或 AI。
 
 ## 7. 参数归属
 
@@ -83,7 +84,7 @@
 - 打开编辑器会改写 `project.godot`（补 `config/features`、渲染器字段）；确需打开时先说明，事后把变化回写 [项目索引](project_index.md) 与 [docs/core.md](docs/core.md)。
 - 运行项目会弹出游戏窗口；默认不做窗口验证，只有用户当轮明确要求才运行。
 - 现有模块、场景与输入映射见 [project_index.md](project_index.md) 第 1、2 节；无 Autoload、无插件；不要假设存在其他未登记的模块。
-- `project.godot` 除主场景、窗口尺寸、特性版本与呈现双缓冲设置外，只有已登记的 `player_*` 输入映射；没有渲染器或拉伸模式。
+- `project.godot` 除主场景、窗口尺寸、`canvas_items` + `expand` 内容缩放、特性版本与呈现双缓冲设置外，只有已登记的 `player_*` 输入映射；没有渲染器设置。`window/stretch/mode="canvas_items"` 与 `window/stretch/aspect="expand"` 是 D-198 全局缩放必需设置，编辑器保存或并行任务合并后不得改回 `keep`/`disabled`；`game_flow.gd` 启动时会再显式应用一次作为兜底。
 
 ## 9. 文档同步
 

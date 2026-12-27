@@ -1110,6 +1110,168 @@
 - 代码恢复：从本地备份 `backup/local-2026-12-24-work` 恢复 D-180～D-184 的全部实现并保留 GitHub 最新的透视 3D 改动；`unit.gd` 合并攻击力球速收缩、技能伤害/击退换算与外部加速，`pitch.gd` 合并 AI 能力解析、对手种子、寻路观测与反应延迟并保留透视相机导演，`game_flow.gd` 合并对手种子传递与内容缩放投影刷新，`skill_balloon.gd` 合并统一伤害公式与透视绘制；`terrain_map.gd`、`world_view.gd`、`ai_move_policy.gd`、`team_ai.gd`、`ai_controller.gd`、`ai_jump_evaluator.gd`、`ai_perf_sampler.gd`、`tournament_state.gd`、`ai_observation.gd`、`skill_lab.gd`、全部技能脚本与 AI 评估器、共享技能表及 `skill_preview.gd` 的新技能预览均已恢复（预览改用 `PitchDraw`，兼容透视覆盖层）。
 - 文档同步：`docs/design_decisions.md` 将原本地 D-180～D-186 决策行顺延/合并为 D-187～D-193；`docs/match.md` 合并本地完整实现文档与透视 3D 文档并统一新编号；`docs/flow.md`、`docs/run.md` 同步 AI 能力与对手种子（D-191）；`project_index.md` 更新匹配摘要与 AI 主题路由；本文件。
 - 只读验证：`--headless --import`、`pitch.tscn`、`map_editor.tscn`、`ai_observation.tscn`、`skill_lab.tscn` 单场景 smoke 退出码均为 0 且无项目 `ERROR` / `SCRIPT ERROR`；未做窗口验证，伤害/击退手感、AI 能力差异、寻路行为、技能预览与实际命中仍需运行观察。
+## 2026-12-26：像素卡通渲染方向与透视 3D 统一像素化输出（D-194）
+
+- 授权与约束：用户明确视觉效果采用像素卡通渲染风格化，授权本轮实现透视 3D 画面的统一像素化输出并做不改变行为的表现层性能整理；保持透视 `Camera3D`、不改正交；渲染尺寸、放大策略与调试一键切换经选项由用户确认；只改表现层，不改 AI、物理步长、技能频率、模拟精度、玩法数值、渲染器、引擎版本与 `project.godot`，不加逐投射物灯光，不提交 Git。
+- 正式决策：`docs/design_decisions.md` 追加 D-194（`CONFIRMED`）；具体渲染尺寸、最近邻铺满 UI 的放大方式与像素化范围由用户确认，取值由 `PitchView` 导出持有，文档不记录数值。
+- 代码：`PitchView` 新建低分辨率 `SubViewport`，把透视相机、地形、动态视觉移入并以根视口最近邻 `TextureRect` 铺满 UI 显示；`PitchProjection` 自动维护 UI↔渲染视口换算并处理窗口/鼠标/射线；`PitchFeedbackOverlay` 保持同帧单次缓冲录制，地面提示改由渲染视口内同伴节点按 `RENDER_VIEWPORT` 坐标重放并关闭低分辨率抗锯齿，HUD/状态条/球门数字留在 UI 层清晰绘制；`Pitch` 增加调试作弊模式 P 键在 UI 全分辨率与多档像素尺寸（`PitchView.pixel_debug_height_presets` 导出持有，覆盖选项四档）间循环对比与公开开关；静态地形同类合批、同一 `MapTerrain` 不重复重建，无光照材质共享缓存，屏障/召唤物/投射物/弹簧预览与预警条目池化复用，阴影贴地层高度偏移调整。
+- 只读验证（固定硬超时）：`--headless --import` 退出码 0、`ERROR`/`SCRIPT ERROR` 计数 0；`pitch_projection.gd`、`pitch_view.gd`、`pitch_feedback_overlay.gd`、`pitch.gd` 的 `--check-only` 均退出码 0 且无错误；`pitch.tscn`、`game_flow.tscn`、`skill_lab.tscn`、`ai_observation.tscn` 的 `--quit-after 10` smoke load 均退出码 0、`ERROR`/`SCRIPT ERROR` 计数 0（仍有既有 `character_table.tres` UID 警告）；改动文件的 `git diff --check` 退出码 0。未做窗口验证，未提交 Git；headless 无真实渲染设备，渲染性能未测得，不报告帧率/耗时提升。
+- 文档同步：`docs/design_decisions.md`、`docs/match.md` 第 0/14.3/14.4 节、`docs/flow.md` 第 10 节、`project_index.md`、本文件。
+
+## 2026-12-26：UI 像素贴图统一像素网格与九宫格详情面板试点（D-196）
+
+- 用户确认九宫格试验场内容位置无误但像素颗粒偏小，要求全游戏 UI 像素贴图与比赛画面、角色头像保持统一像素颗粒；试验场按 `PitchView.DEFAULT_PIXEL_RENDER_HEIGHT` 与头像同一换算改为最近邻预放大后切九宫格，用户确认一致。
+- 正式决策：`docs/design_decisions.md` 追加 D-196（`CONFIRMED`）。
+- 新增共享辅助 `scripts/ui/pixel_panel_style_box.gd`（`PixelPanelStyleBox`）：按当前 UI 可见高度与 `PitchView.DEFAULT_PIXEL_RENDER_HEIGHT` 预放大九宫格源贴图并自动处理切边与窗口高度变化；`content_margin` 沿用回退样式实际边距，贴图缺失或不可读时返回原回退样式；控件本体设 Nearest，内部文字根节点保持线性过滤。
+- 试点接入 `scripts/meta/base.gd` 右侧锻炼详情面板：使用测试占位贴图 `assets/ui/panels/test_panel.png`，保留原 `StyleBoxFlat` 回退；未改容器、锚点、最小尺寸、字体、交互、玩法逻辑或项目设置。
+- 试验场 `scripts/tools/ui_nine_slice_lab.gd` 同步改为同一像素网格缩放。
+- 只读验证（固定硬超时）：`--import` 退出码 0；`pixel_panel_style_box.gd`、`base.gd` 的 `--check-only` 均退出码 0；`base.tscn` headless 10 帧 smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`；未做窗口验证，视觉由用户人工验收。
+- 文档同步：`docs/design_decisions.md`、`docs/meta.md` 第 0 节、`project_index.md`、本文件。
+
+## 2026-12-26：基地改为子界面入口与训练界面（D-197）
+
+- 授权与约束：用户直接要求基地改为多个子界面的入口，提供“训练”“招募”“比赛”三个按钮；训练界面参考比赛选人阶段，左侧队伍全部角色头像、左下角返回按钮、中间 3D 角色正面站立、右侧角色详情；招募先空着不加机制；先隐藏升级系统。未改 run 的升级接口与规则，未加具体招募机制，未做窗口验证，未提交 Git。
+- 正式决策：docs/design_decisions.md 追加 D-197（CONFIRMED）。
+- 代码：base.gd 改为基地入口（顶栏奖金/赛事状态 + 训练/招募/比赛三个入口按钮 + 子界面切换与信号转发）。
+- 新增 training.tscn/training.gd（队员头像列表、左下角返回、右侧队员详情与技能栏/技能库/学习/强化，隐藏锻炼升级入口；成功操作发 run_changed 刷新基地奖金）；character_preview.gd（低分辨率 SubViewport + 最近邻放大的 3D 角色正面站立占位预览：与比赛单位同源胶囊、玩家/队友体色、体型倍率、朝向相机双眼与脚下阴影，只读）；recruit.tscn/recruit.gd 占位；schedule.tscn/schedule.gd 迁出原赛程表并加返回按钮。
+- 只读验证（固定硬超时）：`--headless --import` 退出码 0、无 ERROR；character_preview/training/schedule/recruit/base 五个脚本 `--check-only` 均退出码 0 且无错误；`scenes/meta/base.tscn` `--quit-after 10` headless smoke 退出码 0、ERROR/SCRIPT ERROR 计数 0；未做窗口验证，3D 预览画面、布局、头像像素放大宽度与技能拖拽/学习/强化实际交互需运行验收。
+- 文档同步：docs/design_decisions.md、docs/meta.md 第 0/2.1/4.3 节、docs/flow.md 第 0/2/3/4 节、docs/run.md 第 0 节、project_index.md 第 1/2/5/8 节、本文件。
+
+## 2026-12-26：窗口与 UI 连续缩放（D-198）
+
+- 用户要求如以撒的结合般连续缩放：只拉宽或只拉高时 UI、字号与像素颗粒大小不变，仅扩展可见范围并按锚点重排；宽高都变大时 UI、文字、基础像素与字体一起放大；经复述确认：小于基准等比缩小、限制很小的最小窗口尺寸、连续比例缩放、宽高都变大但比例不同时取较小倍率并把多余方向给视野。
+- 正式决策：`docs/design_decisions.md` 追加 D-198（`CONFIRMED`）；D-075 标为 `SUPERSEDED`，D-141 的窗口缩放留边条款注明由 D-198 取代。
+- 全局缩放：`project.godot` 的 `[display]` 增加 `window/stretch/mode="canvas_items"` 与 `window/stretch/aspect="expand"`；`game_flow.gd` 增加很小的最小窗口尺寸限制，比赛期间内容缩放改为 `expand`；`ai_observation.gd`、`skill_lab.gd` 的窗口缩放改为 `expand`，工具与流程界面统一使用全局规则。窗口比基准小时按比例连续缩小；宽高都变大但比例不同时按较小倍率缩放并把多余方向留给可见范围。
+- 像素网格：`PitchView` 新增按项目基准视口高度计算的 UI 像素倍率，`PixelArtTextureRect`、`PixelPanelStyleBox`、九宫格试验场与 `CharacterPreview` 统一改为使用固定逻辑像素大小；`PitchView` 低分辨率 3D 视口按固定逻辑像素大小随可见区域增加像素数，只拉宽/拉高时不再放大颗粒。
+- 只读验证（固定硬超时）：`--import` 退出码 0；`pitch_view.gd`、`pixel_art_texture_rect.gd`、`pixel_panel_style_box.gd`、`ui_nine_slice_lab.gd`、`character_preview.gd`、`game_flow.gd`、`ai_observation.gd`、`skill_lab.gd` 的 `--check-only` 均退出码 0；`game_flow.tscn`、`pitch.tscn`、`skill_lab.tscn`、`ai_observation.tscn`、`ui_nine_slice_lab.tscn`、`base.tscn`、`training.tscn` 各 10 帧 headless smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`（`pitch.tscn` 既有 `character_table.tres` UID 警告与本次无关）；未做窗口验证，实际拉伸观感由用户人工验收。
+- 文档同步：`docs/design_decisions.md`、`docs/flow.md` 第 10 节、`docs/match.md` 相关小节、`docs/history.md`、`project_index.md`、`project_rules.md` 第 10.4 节、`AGENTS.md` 第 8 节。
+
+## 2026-12-26：游戏视场居中基准与周边背景延伸（D-199）
+
+- 用户反馈上一版 `expand` 实现不符合预期，经复述确认目标：游戏画面内容保持在中间，始终以窗口中居中的最大基准比例视场缩放；像素大小同样以该视场为准；窗口形状变化时 UI 按锚点贴周围移动，基准视场外的窗口区域显示更多背景而不是黑边或留空。
+- 正式决策：`docs/design_decisions.md` 追加 D-199（`CONFIRMED`，细化 D-198）。
+- 代码：`PitchView` 增加居中基准比例视场作为全窗口模式的取景目标；低分辨率渲染仍铺满整个逻辑可见区域并保持固定逻辑像素大小；相机垂直视野按基准逻辑高度归一化，使基准视场内构图与默认窗口一致、视场外继续按相同像素颗粒渲染周边背景；流程或观察指定取景子区域时仍按子区域取景，所有模式共用同一视野缩放基准，避免切换取景区域时视野跳变。
+- 只读验证（固定硬超时）：`pitch_view.gd` 的 `--check-only` 退出码 0；`pitch.tscn`、`game_flow.tscn`、`skill_lab.tscn`、`ai_observation.tscn` 各 10 帧 headless smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`；未做窗口验证，实际拉伸观感由用户人工验收。
+- 文档同步：`docs/design_decisions.md`、`docs/flow.md` 第 10 节、`docs/match.md` 相关小节、`docs/history.md`、`project_index.md`。
+
+## 2026-12-26：视场外背景填充（D-200）
+
+- 用户反馈 D-199 仍不符合预期：窗口看起来一直保持 3:2 比例、多出的区域是空白。追问确认期望：只拉宽时横向出现更多背景、中心物体不变、像素尺寸不变、UI 向两边靠边移动；上一版铺满窗口时的问题是“多出的区域是空白”。
+- 正式决策：`docs/design_decisions.md` 追加 D-200（`CONFIRMED`，D-199 落地补充）。
+- 代码：`PitchView` 新增导出 `background_color`（占位背景色）；在静态地形根节点下增加大范围外围背景地面网格（位于球场地面下方，不与球场共面），并为透视相机设置同色环境底色，使基准视场外、窗口扩展出的区域显示连续背景而不是空白；外围地面不计入自动取景包围盒，不参与碰撞、逻辑或 AI。
+- 只读验证（固定硬超时）：`pitch_view.gd` 的 `--check-only` 退出码 0；`pitch.tscn`、`game_flow.tscn`、`skill_lab.tscn`、`ai_observation.tscn` 各 10 帧 headless smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`（`pitch.tscn` 既有 `character_table.tres` UID 警告与本次无关）；未做窗口验证，背景观感由用户人工验收。
+- 文档同步：`docs/design_decisions.md`、`docs/match.md` 3.1.1、`docs/flow.md` 第 10 节、`docs/history.md`、`project_index.md`。
+
+## 2026-12-26：窗口实机查看与棋盘格占位背景（D-200 补充）
+
+- 用户反馈视口仍未做到，并授权本对话打开游戏窗口查看画面以确认可行性。
+- 实机结果（Windows 窗口截图，非 headless）：`pitch.tscn` 在 1400×640、1200×640、960×800、960×640 下，基准比例视场内的球场大小与构图不变、像素颗粒不变，UI 按窗口边缘排布；此前视场外只是单色背景，与空白无法区分。将外围背景改为与背景色同色系的棋盘格占位地面后，宽/高多出的区域可见连续背景地面，确认视口确实铺满整个窗口，不是 Godot 设置限制。
+- 流程界面（主菜单、选角、基地、训练、赛程表）在 1200×640 下背景铺满窗口，UI 按锚点贴边；未改玩法逻辑、输入或数值。
+- 只读验证（固定硬超时）：`pitch_view.gd` 的 `--check-only` 退出码 0；`pitch.tscn`、`game_flow.tscn`、`skill_lab.tscn`、`ai_observation.tscn` 各 10 帧 headless smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`。
+- 文档同步：`docs/design_decisions.md` D-200、`docs/match.md` 3.1.1、本文件。
+
+## 2026-12-26：技能试验场可调参数显示中文名（D-201）
+
+- 用户反馈技能试验场可调参数都是英文看起来不自然，要求不把参数本身改成中文、只在技能试验场显示每个可调参数的中文翻译，只要名字、不要解释说明。
+- 正式决策：`docs/design_decisions.md` 追加 D-201（`CONFIRMED`）。
+- 代码：`scripts/tools/skill_lab.gd` 新增 `TUNE_PARAM_LABELS` 显示名映射表与 `_tune_param_label()`；技能“数值”页字段标签只显示中文名（嵌套资源字段按子字段名显示中文名，未登记字段回退英文原名），“已应用”状态提示同步显示中文参数名；英文 `@export` 变量名、技能资源数据与正式玩法、数值、输入映射均不变。
+- 只读验证（固定硬超时）：`skill_lab.gd` 的 `--check-only` 退出码 0；`skill_lab.tscn` 10 帧 headless smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`；改动文件 `git diff --check` 退出码 0；未做窗口验证，实际标签排版与“已应用”提示由用户运行查看。
+- 文档同步：`docs/design_decisions.md`、`docs/match.md` 7.25、本文件。
+
+## 2026-12-26：技能击退改为指数衰减与低速截止、清理逐技能击退时长；吸血参数只保留蝙蝠群（D-203、D-204）
+
+- 用户选择“指数衰减+低速截止”：击退不再按逐技能时长线性匀减速，而是全局指数衰减并在低速截止；同时要求技能不再单独定义击退时长，公共只保留基础伤害、伤害倍率与击退倍率，并把不吸血技能的吸血参数去掉。
+- 正式决策：`docs/design_decisions.md` 追加 D-203、D-204（`CONFIRMED`；D-202 已被并行任务占用，编号顺延）。
+- 击退：`scripts/match/unit.gd` 新增 `knockback_decay_time`、`knockback_stop_speed` 两个导出参数；击退状态改为单一 `_knockback_velocity`，按 `v(t)=v0·e^(−t/τ)` 衰减，降到停止速度（下限 1 像素/秒）及以下清零并恢复行动；`full_health_knockback_multiplier`、`empty_health_knockback_multiplier`、`imbalance_knockback_multiplier` 改为乘击退初速度；`take_heavy_hit` / `take_light_hit` / `apply_knockback` 去掉时长参数；新增 `is_knocked_back()`、`get_knockback_distance()`、`get_knockback_control_time()`。
+- 参数清理：移除全部技能、运行时、`SkillArea`、`Unit` 包装与技能表里的击退时长字段（`knockback_duration`、`strip_knockback_duration`、`pulse_knockback_duration`、`landing_knockback_duration`、`stop_knockback_duration`、`wall_slam_knockback_duration`、`turret_projectile_knockback_duration`、`pull_duration`）及对应传参；飞踢、滚动出击、火箭冲撞、跳跃、突进运行时统一调用 `_clear_knockback_state()`；AI 滚动出击评估改用 `get_knockback_distance()` 与 `get_knockback_control_time()` 估算位移与控制时间。
+- 吸血：`lifesteal_ratio` 从 `Skill` 基类移除，移到 `BatSwarmSkill` 自己的导出参数（默认 0.5）；`bat_swarm` 技能表数据保留 `lifesteal_ratio = 0.5`，其余技能不再拥有该字段；`skill_lab.gd` 数值页只对蝙蝠群显示“吸血比例”。
+- 技能表：`scenes/match/skill_table.tres` 清理 heavy_punch、supernova、hammer_swing、ice_ring、wind_blade、light_blade、spring_jump、boomerang_ring、cloud_hand 中已移除的击退时长字段。
+- 技能试验场：`scripts/tools/skill_lab.gd` 控制面板新增“击退衰减时间”“击退停止速度”两个即时调参框（只作用于本次试验场，不写入场景）；中文标签表移除已删除参数的条目，保留“击退倍率”，保留蝙蝠群的“吸血比例”。
+- 只读验证（固定硬超时）：`--headless --import` 退出码 0；`unit.gd`、`skill_lab.gd` 的 `--check-only` 退出码 0；`skill_lab.tscn` 10 帧、`pitch.tscn` 60 帧与 `ai_observation.tscn` 10 帧 headless smoke 退出码 0，均无 `ERROR` / `SCRIPT ERROR`。未做窗口验证，实际击退手感与试验场新增调参框观感需运行确认。
+- 文档同步：`docs/design_decisions.md`（D-203、D-204）、`docs/match.md` 相关小节与技能参数表、本文件。另：本轮读取 `scenes/match/skill_table.tres` 时曾误用一次命令行 grep，之后已改用文件工具读取与局部编辑。
+
+## 2026-12-26：技能试验场顶部栏与可折叠分区、角色血量属性默认 250（D-205、D-206）
+
+- 用户要求：暂停、无限冷却等调试选项移到顶部栏；球速影响、基础击退参数等全局参数收进一个可展开收起的栏位；角色页内部拆成“基础信息 / 性格 / 属性”三个可展开收起的分区；角色可调属性新增“血量”，所有角色血量设为 250 默认值。
+- 正式决策：`docs/design_decisions.md` 追加 D-205、D-206（`CONFIRMED`）。
+- 技能试验场界面（`scripts/tools/skill_lab.gd`）：新增 `TOP_BAR_HEIGHT` 与 `_build_top_bar()`，把暂停/继续、单步、速度、重置（R）、清空冷却、布置靶子按钮与无限冷却、敌方靶子、队友靶子、敌方失衡开关移入横跨全宽的顶部栏；右侧栏与 `_lab_view_area()` 取景/鼠标交互区域从顶部栏下方开始。新增通用 `_make_collapsible_section()`（标题按钮切换内容显隐，▼/▶ 标记）；控制面板保留施放者与两个技能栏位，四个全局参数（攻击力球速影响、基础击退参数、击退衰减时间、击退停止速度）收进默认收起的“全局参数”栏位。角色页改用三个可折叠分区：基础信息（摘要/新建角色/ID/名称/特质/特质效果/描述）、性格（性格四轴与追球主动性）、属性（移动速度、攻击力、血量、体型倍率、击打冷却）；`CHARACTER_NUMBER_FIELDS` 的分组同步改为“性格”“属性”。
+- 角色血量（`scripts/match/character_template.gd`、`scripts/run/unit_profile.gd`、`scripts/match/unit.gd`、`scripts/tools/skill_lab.gd`）：`CharacterTemplate` 新增 `@export var max_health: float = 250.0`；`UnitProfile.from_template()` 拷贝模板血量；`Unit.BASE_MAX_HEALTH` 改为 250；技能试验场角色页属性区新增“血量”数值框，修改后立即更新施放者上限并回满，切换/新建角色沿用模板值。现有角色模板未单独覆盖，均使用 250 默认值；未改动 `character_table.tres`。
+- 只读验证（固定硬超时）：`--headless --import` 退出码 0；`skill_lab.gd` 的 `--check-only` 退出码 0；`skill_lab.tscn` 10 帧与 `pitch.tscn` 30 帧 headless smoke 退出码 0，均无 `ERROR` / `SCRIPT ERROR`。未做窗口验证，顶部栏排布、折叠分区观感与实际血量显示需运行确认。
+- 文档同步：`docs/design_decisions.md`（D-205、D-206）、`docs/match.md` 相关小节、`docs/run.md`、本文件。
+
+## 2026-12-27：窗口缩放再次显示固定比例的原因排查与运行时兜底
+
+- 现象：用户反馈正式游戏再次变成固定宽高比，但稍后查看新启动的正式游戏窗口又恢复正常。
+- 排查：`project.godot` 的 `window/stretch/mode="canvas_items"`、`window/stretch/aspect="expand"` 自 2026-12-26 18:38 未被改动；并行任务在 00:36～01:50 修改过 `pitch_view.gd`、`game_flow.gd`、`skill_lab.gd`、`character_preview.gd`、`match_prepare.gd`、`base.gd`，核对后与缩放相关的代码（参考视场、像素网格、背景地面、`expand` 覆盖）均仍保留，未发现其他对话改回固定比例。用最新代码重新启动 `pitch.tscn` 与正式主流程，在 1200×640、1300×639 下均正常（背景棋盘格铺满、中央视场不变、UI 贴边）。判断最可能是测试时使用了旧游戏进程或编辑器未重新加载的外部 `project.godot` 设置。
+- 兜底：`game_flow.gd` 新增 `_apply_window_scaling()`，在主流程 `_ready()` 时显式设置 `content_scale_mode = CANVAS_ITEMS`、`content_scale_aspect = EXPAND`、基准尺寸与缩放因子，即使 `project.godot` 之后被编辑器保存或并行任务改写回 `keep`/`disabled`，正式主流程仍保持连续缩放。
+- 文档：`AGENTS.md` 第 8 节与 `project_index.md` 注明 `canvas_items + expand` 为 D-198 必需设置、不得改回；`docs/flow.md` 第 10 节补充启动兜底说明。
+- 只读验证（固定硬超时）：`game_flow.gd` 的 `--check-only` 退出码 0；`game_flow.tscn`、`pitch.tscn` 各 10 帧 headless smoke 退出码 0，无 `ERROR` / `SCRIPT ERROR`。
+
+## 2026-12-27：升级属性比例成长、种子固定技能学习顺序与敌方轮次等级（D-211）
+
+- 用户要求：每升一级攻击、生命、速度按 1 级基础数值增加 10%；每个角色下一个学习的技能固定且随机、与种子有关；比赛越到后面敌人等级越高。
+- 正式决策：`docs/design_decisions.md` 追加 D-211（`CONFIRMED`）。
+- `scripts/run/unit_profile.gd`：从模板拷贝时保存 1 级基础值 `base_move_speed`、`base_attack_power`、`base_max_health`；新增 `LEVEL_STAT_GROWTH_PER_LEVEL`、`get_level_stat_multiplier()`、`apply_level_stats()`、`set_level()`；等级 N 属性 = 1 级值 ×（1 + 比例 ×（N − 1））。
+- `scripts/run/run_state.gd`：移除 `LEVEL_UP_MOVE_SPEED_GAIN` / `LEVEL_UP_ATTACK_POWER_GAIN` / `LEVEL_UP_MAX_HEALTH_GAIN`，`train_level_up()` 改为等级 +1 后 `apply_level_stats()`；新增 `get_next_learnable_skill()`（按 `run_seed` 与角色模板 id 对技能表确定性散列排序，取第一个未学技能），`get_learn_skill_block_reason()` 与 `train_learn_skill()` 只接受该技能。
+- `scripts/run/tournament_state.gd`：新增 `ENEMY_LEVEL_BY_ROUND` 与 `get_current_enemy_level()`；`scripts/match/pitch.gd` 生成敌方时按当前轮等级 `set_level()`，`scripts/flow/match_prepare.gd` 敌方详情预览同步等级与属性。
+- `scripts/meta/training.gd`：学习新技能由 OptionButton 可选列表改为只读展示下一个固定技能，移除选项重建与选择回调。
+- 文档同步：`docs/design_decisions.md`（D-211）、`docs/run.md`、`docs/meta.md`、`docs/match.md`、`docs/flow.md`、`project_index.md`、本文件。
+
+## 2026-12-27：选人卡统一、赛程随机化与折线、右栏排版与玩家队名、准备拖拽 3D 与技能等级显示（D-213）
+
+- 用户要求：三张选人卡宽高统一并适当缩小 3D 预览；赛程表队伍全随机、不显示种子、敌人晋级随机并用折线画晋级路线；赛程右栏每名角色间空一行，顺序为属性、技能、角色介绍；玩家队伍叫“玩家角色名字”队；准备界面拖拽 3D 小人对准鼠标、与场景同缩放，进入位置后在球场显示 3D 不止开赛后才出现；右侧技能显示等级 `lv.X`。
+- 正式决策：`docs/design_decisions.md` 追加 D-213（`CONFIRMED`）。
+- `scripts/meta/character_choice_grid.gd`：新增 `_apply_shared_card_size()` 统一同一组卡片宽高；预览最小高度改为 `CARD_PREVIEW_HEIGHT`（缩小）、描述固定高度 `CARD_DESCRIPTION_HEIGHT`、名字与技能名单行省略。
+- `scripts/run/tournament_state.gd`、`scripts/run/run_state.gd`、`scripts/flow/game_flow.gd`：`TournamentState.start()` 从预设队伍表有放回随机抽取 15 个对手席位，使用 Run 种子派生的赛事随机流；同轮其他对局随机决出胜者；移除固定 `SEED_TEAM_PATHS` 队伍映射，签位内部种子只用于 AI 能力与敌方技能波动；`get_entrant_label()` 不再带种子；玩家队名由 `game_flow` 传为“角色名 + 队”。
+- `scripts/meta/schedule.gd`：新增内部类 `BracketLines` 折线图层与面板位置刷新，绘制相邻轮次对局晋级路线；右栏本队与对手按角色分条、角色间空一行，顺序统一为基础属性→技能→角色介绍，标题不再显示种子。
+- `scripts/meta/character_preview.gd`、`scripts/flow/prepare_drag_avatar.gd`、`scripts/flow/map_preview.gd`、`scripts/flow/match_prepare.gd`、`scripts/match/pitch.gd`、`scripts/match/pitch_view.gd`：`CharacterPreview.get_subject_screen_metrics()` 与 `Pitch.get_preview_unit_screen_height()` 让拖动跟随预览按球场取景缩放并对准鼠标；悬停有效前锋位改为球场内临时 3D 单位 `show_preview_drop_ghost()`，落位后 `sync_preview_lineup()` 调用 `PitchView.sync_now()` 当帧显示；`PitchView` 同步单位可见性。敌方预览技能等级与球场生成共用 `UnitProfile.get_enemy_skill_enhancement_level()`。
+- `scripts/ui/skill_row.gd`：新增可选等级标签 `set_skill_level()`；准备右栏已装备技能行显示 `lv.X`，空栏位不显示，其他界面不受影响。
+- 文档同步：`docs/design_decisions.md`（D-213）、`docs/flow.md`、`docs/meta.md`、`docs/run.md`、`docs/match.md`、`project_index.md`、本文件。
+
+## 2026-12-27：地图池系统与地图池编辑器（D-216）
+
+- 用户要求：增加地图池系统，参考角色池，做出作者工具，同时保留地图标签系统。
+- 正式决策：`docs/design_decisions.md` 追加 D-216（`CONFIRMED`）。
+- 新增 `scripts/match/map_pool_table.gd`（`MapPoolTable`）、`scripts/match/map_pool.gd`（`MapPool`）、`scripts/match/map_pool_entry.gd`（`MapPoolEntry`）与共享空池表 `scenes/match/map_pool_table.tres`；池条目只存 `map_id`、可选权重覆盖与 `weight_override`，未覆盖时使用 `DEFAULT_ENTRY_WEIGHT`；提供 `get_pool()`、`get_entry_weight()`、`rename_map_id()`、`remove_map_id()` 与 `validate()`。
+- `scripts/run/run_state.gd`：新增 `map_pool_id`；新增 `roll_next_map_from_pool()` 与 `roll_next_map_pool_index()`，按池条目绝对权重推进同一独立地图随机流；权重不大于 0 的成员不参与。
+- `scripts/flow/game_flow.gd`：预加载 `map_pool_table.tres`；`_roll_next_match_map()` 优先级改为 `map_pool_id` 显式地图池 → `map_pool_tag` 标签池 → 全部地图，保留原标签过滤逻辑。
+- 新增作者工具 `scenes/tools/map_pool_editor.tscn` / `scripts/tools/map_pool_editor.gd`：按池管理、按地图管理双向视图，池内单独权重、校验与保存，只读显示地图标签并支持搜索标签；标签仍在地图编辑器中编辑。
+- `scripts/tools/map_editor.gd`：地图 ID 改名时调用 `rename_map_id()` 迁移地图池引用并写回池表，删除地图时调用 `remove_map_id()` 清理引用并写回；标签编辑提示区分标签地图池与显式地图池。
+- 文档同步：`docs/design_decisions.md`（D-216）、`docs/match.md`、`docs/run.md`、`docs/flow.md`、`project_index.md`、本文件。
+- 只读验证（固定硬超时）：`--headless --import` 退出码 0；新增/改动脚本 `--check-only` 退出码均为 0；`scenes/tools/map_pool_editor.tscn` 与 `scenes/flow/game_flow.tscn` headless 10 帧 smoke 退出码均为 0，无 `ERROR` / `SCRIPT ERROR`；未做窗口验证、按钮交互、实际保存与地图池抽取的实机验证。
+
+## 2026-12-27：赛前正俯视、赛中头顶名字与血条间距（D-217）
+
+- 用户要求比赛选人界面改为正上方俯视，开赛平滑过渡到比赛镜头；开赛后继续在血条上方显示名字，并抬高血条。
+- 正式决策：`docs/design_decisions.md` 追加 D-217（`CONFIRMED`）；正常比赛基础机位与暂停概览不改俯视。
+- `Pitch` 的赛前取景基线使用正俯视，`PitchView` 按目标俯角计算自动取景并在切换时保留旧姿态；开场补间同时过渡焦点、缩放与俯角，严格俯视的相机基由偏航与俯角直接构造。
+- `Unit` 在正式开赛后经现有状态条投影通道绘制深色底白字角色名，暂停时保留；准备页仍只由 `MapPreview` 绘制。`PitchView` 增大状态条与模型顶部的视觉间距，准备名字锚点同步上移。
+- 文档同步：`docs/design_decisions.md`、`docs/flow.md`、`docs/match.md`、`project_index.md`、本文件。
+- 只读验证：`scenes/match/pitch.tscn` headless 5 帧 smoke 通过，无 `ERROR` / `SCRIPT ERROR`；全量 `--import` 仍报告本轮未修改的 `scripts/tools/map_editor.gd` 缺少 `_build_delete_pool_dialog()`、`_load_pool_table()`、`_apply_tool_mode()`，因此不能记为全项目导入通过。未做窗口、实际转场或画面视觉验收。
+
+## 2026-12-27：地图编辑与地图池分配合并、每轮固定地图池选图（D-218）
+
+- 用户要求：把地图编辑器和地图池分配合并为一个工具，地图池分配中提供地图编辑器同款预览；比赛中每一轮的地图根据种子在不同地图池抽取，第一轮一级地图池、第二轮二级地图池、第三轮三级地图池、第四轮四级地图池。
+- 正式决策：`docs/design_decisions.md` 追加 D-218（`CONFIRMED`，细化并局部取代 D-216 的选池方式与作者工具入口；D-217 已被并行的赛前俯视任务占用，编号顺延）。
+- `scripts/tools/map_editor.gd`：工具栏顶部新增“地图编辑 / 地图池分配”模式切换；地图池分配模式复用同一 `_draw()` 只读预览右侧选中的地图（进入时刷新地图实例，左侧预览区域让出右侧面板宽度），提供池选择、新建/删除池、池 ID/显示名、搜索、成员勾选、单独权重、校验与保存池表；删除独立 `scenes/tools/map_pool_editor.tscn` 与 `scripts/tools/map_pool_editor.gd`（及 `.uid`）。
+- `scripts/run/run_state.gd`：新增 `ROUND_MAP_POOL_IDS = [pool_1, pool_2, pool_3, pool_4]`、`get_round_map_pool_id()` 与 `roll_next_round_map()`；`roll_next_map_from_pool()` 改为显式传入 `pool_id`；移除 `map_pool_id` 字段；保留 `map_pool_tag` 作为轮次无对应池时的兜底。
+- `scripts/flow/game_flow.gd`：`_show_match_prepare()` 按当前赛事轮次调用 `_roll_next_match_map(round_index)`，从该轮对应地图池按权重抽取，池不存在/为空/无正权重时按轮次报错，不跨池抽取。
+- 文档同步：`docs/design_decisions.md`（D-218）、`docs/match.md`、`docs/run.md`、`docs/flow.md`、`project_index.md`、本文件。
+- 只读验证（固定硬超时）：`--headless --import` 退出码 0；`map_editor.gd`、`run_state.gd`、`game_flow.gd` 的 `--check-only` 退出码均为 0；`scenes/tools/map_editor.tscn` 与 `scenes/flow/game_flow.tscn` headless 10 帧 smoke 退出码均为 0，无 `ERROR` / `SCRIPT ERROR`；未做窗口验证、按钮交互、地图池分配预览与实际保存，也未做实际四轮抽图验证。
+
+## 2026-12-27：经验与训练费用指数曲线、冠军页、失败重新挑战与技能浮窗修复（D-221～D-223）
+
+- 用户要求：减少比赛胜利获得的全队经验；升级所需经验与奖金改为指数增长；强化技能奖金前期少后期多；目标为无败绩进入第四轮时约 3～5 名初始队员到达 8 级且两个技能可升到 3 级；夺冠后新增独立页面显示“我们是冠军！”与按为队员花费奖金排名的全局统计；失败结算提供接受失败与重新挑战（获得 500 奖金补贴、保持经验与奖金不变、重开本轮）；修复所有界面技能详情浮窗首次显示纵向拉长的问题。
+- 正式决策：`docs/design_decisions.md` 追加 D-221（指数曲线与胜利经验下调）、D-222（冠军页与重新挑战）、D-223（浮窗首次显示修复）。
+- `scripts/run/unit_profile.gd`：经验阈值改为 `BASE_EXPERIENCE_TO_LEVEL × EXPERIENCE_GROWTH_RATE^(level-1)` 取整；新增 `spent_coins`、全局统计字段、`add_match_statistics()` 与 `gain_experience()` 累计全局经验。
+- `scripts/run/run_state.gd`：胜利/失败结束经验下调；升级费用与强化技能费用改为指数曲线；新增 `RETRY_SUBSIDY`、结算前赛事/招募快照、`can_retry_failed_round()`、`retry_failed_round()`、`get_member_global_ranking()`；结算接收 `player_stats` 并累计个人统计；升级、学习与强化时累计 `spent_coins`。
+- `scripts/run/tournament_state.gd`：新增 `is_player_champion()`、`create_snapshot()`、`restore_snapshot()`。
+- `scripts/match/pitch.gd`：`get_match_player_stats()` 为我方条目补充 `profile_id`。
+- `scripts/flow/match_result.gd` / `scenes/flow/match_result.tscn`：新增 `retry_requested` 信号、重新挑战按钮与补贴说明；`show_summary()` 支持 `show_retry` 与主动作按钮文案。
+- 新增 `scenes/flow/champion_summary.tscn` / `scripts/flow/champion_summary.gd`：冠军总结页面；`scripts/flow/game_flow.gd` 接通夺冠→冠军页→基地与失败→重新挑战→基地（重开本轮）。
+- `scripts/ui/skill_tooltip_panel.gd`：首次显示前先固定自动换行 Label 的宽度并延迟刷新一次尺寸。
+- 文档同步：`docs/design_decisions.md`（D-221～D-223）、`docs/run.md`、`docs/flow.md`、`project_index.md`、本文件。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。
@@ -1149,3 +1311,7 @@
 35. **“语义不变”的性能优化要逐项对照原实现**：几何预编译不能只缓存顶点，内部点判定、法线中心、同距离胜负和来源顺序都要保持；复制数学函数容易写反边方向，优先提取共享判定函数。同帧评估缓存键必须覆盖队伍、技能实例、预测时长和速度缩放等影响结果的参数，共享的 Dictionary/Array 必须只读；跨候选复用障碍数组前要确认模拟过程不会写入它。
 36. **候选级降载要同时看次均成本、候选数量与局面调用次数**：AABB、距离平方、整条路径保守预筛和按需计算球权竞速可降低单次推演成本，但随机瞄准、技能可用时机、进球与冷却会改变候选数；总耗时和帧峰值未必同步下降。删除个体碰撞或敌人未来移动采样属于 AI 行为模型简化，会改变输入与可能决策，不能继续套用 D-167 的“语义不变”口径；应单独记录决策，并明确运行时技能判定是否仍保留原行为。
 37. **硬预算应放在重复基准计算之后、昂贵候选枚举之前**：豆腐评估的无屏障基准路径与双方触球扫描可在同帧共享，首次反弹前的候选路径也能直接复用基准状态；先消除这些重复工作，再限制每次选择和每帧的完整模拟次数，比单纯缩短评分代码更有效。预算耗尽或遇到明确高价值结果时提前接受，意味着不再比较全部方向、不保证全局最优；这种取舍必须作为正式 AI 决策记录，不能混入“结果不变”的安全优化。性能复测还需区分总耗时、次均、最大值和调用数，避免把不同随机对局的差值全部归因于优化。
+38. **`--check-only` 通过后仍要跑目标场景 smoke**：GDScript 的动态属性赋值不会都在解析期报错，`LineEdit`/`SpinBox` 没有 `disabled`，应使用 `editable`；`TabContainer` 在构建首个页面时就可能发出 `tab_changed`，切换回调必须等详情控件创建完成。容器辅助函数若已 `add_child`，不要再把返回控件重复加入同一父节点。
+39. **`Control.scale` 不等于缩小布局占位**：缩放整个 `HBoxContainer` 不会逐张重排卡片，只设 `pivot_offset` 也不能解决；每张卡需要外层固定占位 Control，把卡根节点以左上角为轴缩放，并按缩放后的实际最小尺寸同步外层 `custom_minimum_size`。训练切换角色时的横向跳动要同时固定左右两栏对外宽度，只限制右栏或反复修改左栏最小宽度都会让中央预览继续移动。
+40. **镜像 3D 的可见性不能读 2D 祖先链**：透视模式会隐藏球场的 2D 根节点，`unit.is_visible_in_tree()` 会因此对所有逻辑单位返回 false；只读 3D 表现应判断单位自身的 `visible`，这样既不受 2D 父节点隐藏影响，也能识别拖动落点期间对单个原单位的临时隐藏。
+41. **自动换行浮窗首次显示前要先定宽**：隐藏中的 `Label`（`autowrap`）宽度为 0，直接 `reset_size()` 会按极窄宽度换行，把浮窗纵向撑得很高，第二次显示才恢复正常；首次显示前先写入固定换行宽度并同步 `size.x`，布局后再延迟刷新一次尺寸即可稳定。

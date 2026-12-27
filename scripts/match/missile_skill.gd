@@ -11,8 +11,6 @@ const MISSILE_SCENE: PackedScene = preload("res://scenes/match/skill_missile.tsc
 @export var projectile_speed: float = 420.0
 ## 最大飞行距离，单位：像素；到达后消失。
 @export var max_distance: float = 600.0
-## 轻攻击在目标没有生命值时的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.22
 
 
 func _init() -> void:
@@ -44,7 +42,6 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	missile.max_distance = maxf(max_distance, 0.0)
 	missile.damage = maxf(get_damage(unit), 0.0)
 	missile.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	missile.knockback_duration = maxf(knockback_duration, 0.0)
 	missile.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 
 	field.add_child(missile)

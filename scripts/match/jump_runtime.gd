@@ -237,10 +237,7 @@ func _begin_hop(target_offset: Vector2, cast_range: float, duration: float, skil
 			owner.global_position, jump_direction, jump_distance, owner.get_body_radius(), cast_range)
 
 	owner._cancel_skill_action()
-	owner._knockback_start_velocity = Vector2.ZERO
-	owner._knockback_velocity = Vector2.ZERO
-	owner._knockback_duration = 0.0
-	owner._knockback_remaining = 0.0
+	owner._clear_knockback_state()
 	_target = target_position
 	_start_position = owner.global_position
 	_velocity = (target_position - owner.global_position) / duration

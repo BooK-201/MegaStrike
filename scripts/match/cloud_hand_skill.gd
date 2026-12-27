@@ -10,8 +10,6 @@ extends Skill
 @export var reach: float = 64.0
 ## 矩形垂直于攻击方向的宽度，单位：像素。
 @export var width: float = 44.0
-## 致命轻攻击的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.25
 ## 命中后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.1
 
@@ -72,7 +70,7 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 		var offset := target.global_position - unit.global_position
 		if not _point_in_rect(offset, attack_direction, target.get_body_radius(), attack_reach, half_width):
 			continue
-		target.take_light_hit(skill_damage, attack_direction, skill_knockback, knockback_duration, unit)
+		target.take_light_hit(skill_damage, attack_direction, skill_knockback, unit)
 
 	for node in unit.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 		var turret := node as SkillTurret

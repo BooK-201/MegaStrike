@@ -16,8 +16,6 @@ const PROJECTILE_SCENE: PackedScene = preload("res://scenes/match/skill_slime_pr
 @export var max_distance: float = 280.0
 ## 投射物碰撞半径，单位：像素。
 @export var projectile_radius: float = 8.0
-## 投射物重攻击击退的持续时间，单位：秒。
-@export var knockback_duration: float = 0.22
 
 @export_group("史莱姆召唤物")
 ## 共享的史莱姆召唤物定义；与史莱姆弹跳引用同一实例。
@@ -58,7 +56,6 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	projectile.projectile_radius = maxf(projectile_radius, 1.0)
 	projectile.damage = maxf(get_damage(unit), 0.0)
 	projectile.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	projectile.knockback_duration = maxf(knockback_duration, 0.0)
 	projectile.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	projectile.summon_profile = summon_profile.snapshot() if summon_profile != null else SlimeSummonProfile.new()
 	field.add_child(projectile)

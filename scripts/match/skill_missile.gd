@@ -21,10 +21,9 @@ var speed := 0.0
 ## 最大飞行距离与已飞行距离。
 var max_distance := 0.0
 var _travelled := 0.0
-## 命中角色时的轻攻击参数（目标没有生命值时的击退速度与持续时间）。
+## 命中角色时的轻攻击参数（目标没有生命值时的击退速度）。
 var damage := 0.0
 var knockback_speed := 0.0
-var knockback_duration := 0.0
 ## 命中球时赋予球的速度。
 var ball_kick_speed := 0.0
 
@@ -34,8 +33,6 @@ var _consumed := false
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
 	body_entered.connect(_on_body_entered)
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _consumed:
@@ -58,7 +55,7 @@ func _on_body_entered(body: Node) -> void:
 			return
 		if target.is_invulnerable():
 			return
-		target.take_light_hit(damage, direction, knockback_speed, knockback_duration, owner_unit)
+		target.take_light_hit(damage, direction, knockback_speed, owner_unit)
 		_consume()
 		return
 
@@ -73,7 +70,7 @@ func _on_body_entered(body: Node) -> void:
 			return
 		if not turret.is_alive():
 			return
-		turret.take_light_hit(damage, direction, knockback_speed, knockback_duration)
+		turret.take_light_hit(damage, direction, knockback_speed)
 		_consume()
 		return
 	_consume()
@@ -97,10 +94,6 @@ func dismiss() -> void:
 	set_deferred("monitoring", false)
 	queue_free()
 
-
-func _draw() -> void:
-	draw_line(Vector2.ZERO, -direction * 12.0, TRAIL_COLOR, 2.0, true)
-	draw_circle(Vector2.ZERO, RADIUS, BODY_COLOR)
 
 
 func get_perspective_visual_state() -> Dictionary:

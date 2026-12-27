@@ -17,8 +17,14 @@ extends Resource
 ## 技能冷却，单位：秒；必须大于 0。
 @export var cooldown: float = 0.0
 
-## 技能图标的占位底色；当前没有图标素材，HUD 用该底色加技能名首字表示技能。
+## 技能图标的占位底色；没有可用贴图时，HUD 用该底色加技能名首字表示技能。
 @export var icon_color: Color = Color(0.25, 0.3, 0.38, 1.0)
+
+## 可选技能图标贴图；为空时尝试按技能 id 读取共享图标目录，仍无贴图则使用占位首字。
+@export var icon_texture: Texture2D
+
+var _fallback_icon_texture: Texture2D
+var _fallback_icon_checked := false
 
 ## 技能词条（标签）：用于分类与按词条检索，可填多个；常用取值见下方 TAG_* 常量。
 @export var tags: Array[StringName] = []
@@ -27,12 +33,12 @@ extends Resource
 @export_multiline var description: String = ""
 
 @export_group("伤害与击退")
-## 技能伤害倍率：技能伤害 = 施放者攻击力 × 该倍率；对角色、炮台与球统一使用。
+## 技能基础伤害：每个技能独立配置；技能伤害 = 该基础伤害 + 施放者攻击力 × 伤害倍率。
+@export var base_damage: float = 0.0
+## 技能伤害倍率：每个技能独立配置；与基础伤害相加构成技能伤害，对角色、炮台与球统一使用。
 @export var damage_multiplier: float = 1.0
 ## 击退倍率：击退初速度 = 技能伤害 × 该倍率 × 施放者基础击退参数。
 @export var knockback_multiplier: float = 1.0
-## 吸血比例：技能对敌方实际造成伤害后按该比例回复施放者生命；0 表示不吸血。
-@export_range(0.0, 1.0, 0.01) var lifesteal_ratio: float = 0.0
 
 ## 词条：向瞄准方向发射独立飞行的投射物（飞弹、爆裂飞弹、钩子、连射）。
 const TAG_PROJECTILE: StringName = &"投射物"
@@ -52,7 +58,7 @@ const TAG_FISTS_FEET: StringName = &"拳脚"
 ## 重攻击默认对角色与球同时生效。归属：重拳、超新星、爆裂飞弹、钩子、飞踢、重锤挥击、
 ## 摆锤击、扫堂腿、冰锥、治疗弹、光之刃、激光、闪电冲击；飞弹、连射与云手现为轻攻击。
 const TAG_HEAVY_ATTACK: StringName = &"重攻击"
-## 词条：技能造成伤害时可按比例回复施放者生命（蝙蝠群）；比例由 Skill.lifesteal_ratio 控制。
+## 词条：技能造成伤害时可按比例回复施放者生命（蝙蝠群）；比例由蝙蝠群自己的 lifesteal_ratio 控制。
 const TAG_LIFESTEAL: StringName = &"吸血"
 
 
@@ -61,25 +67,39 @@ func has_tag(tag: StringName) -> bool:
 	return tags.has(tag)
 
 
-## 本次技能的伤害：施放者攻击力 × damage_multiplier。
+## 返回技能图标贴图：优先使用检视面板引用，其次按技能 id 读取约定目录；都没有时返回 null。
+func get_icon_texture() -> Texture2D:
+	if icon_texture != null:
+		return icon_texture
+	if not _fallback_icon_checked:
+		_fallback_icon_checked = true
+		var path := "res://assets/ui/skills/%s.png" % String(id)
+		if ResourceLoader.exists(path, "Texture2D"):
+			_fallback_icon_texture = load(path) as Texture2D
+	return _fallback_icon_texture
+
+
+## 本次技能的伤害：base_damage + 施放者攻击力 × damage_multiplier。
 func get_damage(caster: Unit) -> float:
 	if caster == null:
 		return 0.0
-	return caster.get_skill_damage(damage_multiplier)
+	return caster.get_skill_damage(base_damage, damage_multiplier, caster.find_skill_slot(self))
 
 
-## 本次技能对球初速：按“攻击力 × 技能倍率”走与普通击打相同的换算规则。
+## 本次技能对球初速：以“技能基础伤害 + 攻击力 × 技能伤害倍率”作为有效攻击力，走与普通击打相同的换算规则。
 func get_ball_kick_speed(caster: Unit) -> float:
 	if caster == null:
 		return 0.0
-	return caster.get_skill_ball_kick_speed(damage_multiplier)
+	return caster.get_skill_ball_kick_speed(
+		base_damage, damage_multiplier, caster.find_skill_slot(self))
 
 
 ## 本次技能的击退初速度：技能伤害 × knockback_multiplier × 施放者基础击退参数。
 func get_knockback_speed(caster: Unit) -> float:
 	if caster == null:
 		return 0.0
-	return caster.get_skill_knockback_speed(damage_multiplier, knockback_multiplier)
+	return caster.get_skill_knockback_speed(
+		base_damage, damage_multiplier, knockback_multiplier, caster.find_skill_slot(self))
 
 
 ## 产物是否为屏障（供特质按产物类别识别屏障技能，不依赖具体技能名）；基类默认 false。

@@ -42,8 +42,6 @@ func _ready() -> void:
 	if shape != null:
 		shape.size = barrier_size
 		body_shape.shape = shape
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _dismissed:
@@ -109,9 +107,3 @@ func dismiss() -> void:
 	set_physics_process(false)
 	set_deferred("collision_layer", 0)
 	queue_free()
-
-
-func _draw() -> void:
-	var rect := Rect2(-barrier_size * 0.5, barrier_size)
-	draw_rect(rect, FILL_COLOR)
-	draw_rect(rect, OUTLINE_COLOR, false, 1.0, true)

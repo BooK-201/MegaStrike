@@ -70,35 +70,46 @@ text = "★ 本场 MVP：正在结算…"
 horizontal_alignment = 1
 autowrap_mode = 1
 
-[node name="StatsLabel" type="Label" parent="Scroll/Center/Content"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(840, 0)
+[node name="StatsTitle" type="Label" parent="Scroll/Center/Content"]
+custom_minimum_size = Vector2(960, 0)
 layout_mode = 2
-theme_override_colors/font_color = Color(0.82, 0.88, 0.96, 1)
-theme_override_font_sizes/font_size = 16
+theme_override_colors/font_color = Color(0.95, 0.97, 1, 1)
+theme_override_font_sizes/font_size = 18
 text = "选手数据"
-autowrap_mode = 1
 
-[node name="SummaryLabel" type="Label" parent="Scroll/Center/Content"]
+[node name="StatsContainer" type="HBoxContainer" parent="Scroll/Center/Content"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(840, 0)
+custom_minimum_size = Vector2(960, 0)
 layout_mode = 2
-theme_override_colors/font_color = Color(0.82, 0.88, 0.96, 1)
-theme_override_font_sizes/font_size = 16
-text = "正在结算…"
-horizontal_alignment = 1
-autowrap_mode = 1
+size_flags_horizontal = 3
+theme_override_constants/separation = 28
 
-[node name="FootnoteLabel" type="Label" parent="Scroll/Center/Content"]
+[node name="ExperienceContainer" type="VBoxContainer" parent="Scroll/Center/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(960, 0)
 layout_mode = 2
-custom_minimum_size = Vector2(840, 0)
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="RetryHint" type="Label" parent="Scroll/Center/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
 theme_override_colors/font_color = Color(0.58, 0.65, 0.76, 1)
-theme_override_font_sizes/font_size = 12
-text = "口径：破门＝对对方球门造成的伤害点数；击球＝普通击打或技能命中球。\n对人伤害＝对球员造成的实际扣血（不含炮台）；MVP 从胜方按破门、对人伤害、击球数依次比较。"
-autowrap_mode = 1
+theme_override_font_sizes/font_size = 14
+text = ""
+horizontal_alignment = 1
+autowrap_mode = 3
 
 [node name="Button" type="Button" parent="Scroll/Center/Content"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 4
 text = "查看对阵"
+
+[node name="RetryButton" type="Button" parent="Scroll/Center/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 4
+text = "重新挑战"

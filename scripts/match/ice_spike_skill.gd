@@ -18,8 +18,6 @@ const CHARGE_PREVIEW_NAME := "IceSpikeChargePreview"
 @export var projectile_speed: float = 320.0
 @export var max_distance: float = 260.0
 @export var projectile_radius: float = 5.0
-## 单枚冰锥重攻击的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.24
 ## 每枚冰锥附加的一层冰冻时长与减速比例。
 @export var freeze_duration: float = 1.0
 @export var freeze_slow: float = 0.28
@@ -77,7 +75,6 @@ func release_hold(caster: Node2D, slot: int, direction: Vector2, elapsed: float)
 	volley.radius = maxf(projectile_radius, 1.0)
 	volley.damage = maxf(get_damage(unit), 0.0)
 	volley.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	volley.knockback_duration = maxf(knockback_duration, 0.0)
 	volley.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	volley.freeze_duration = maxf(freeze_duration, 0.0)
 	volley.freeze_slow = clampf(freeze_slow, 0.0, 0.9)

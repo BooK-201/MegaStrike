@@ -17,7 +17,6 @@ var max_distance := 260.0
 var radius := 5.0
 var damage := 14.0
 var knockback_speed := 220.0
-var knockback_duration := 0.24
 ## 重攻击命中球时赋予球的击飞速度，方向沿飞行方向。
 var ball_kick_speed := 0.0
 var freeze_duration := 1.0
@@ -39,8 +38,6 @@ func _ready() -> void:
 	shape_node.shape = circle
 	add_child(shape_node)
 	body_entered.connect(_on_body_entered)
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _consumed:
@@ -61,8 +58,7 @@ func _on_body_entered(body: Node) -> void:
 			return
 		if target.is_invulnerable():
 			return
-		target.take_heavy_hit(
-			damage, direction, knockback_speed, knockback_duration, owner_unit)
+		target.take_heavy_hit(damage, direction, knockback_speed, owner_unit)
 		target.apply_freeze(freeze_duration, freeze_slow)
 		_consume()
 		return
@@ -72,7 +68,7 @@ func _on_body_entered(body: Node) -> void:
 			return
 		if not turret.is_alive():
 			return
-		turret.take_heavy_hit(damage, direction, knockback_speed, knockback_duration)
+		turret.take_heavy_hit(damage, direction, knockback_speed)
 		_consume()
 		return
 	if body is Ball:
@@ -100,19 +96,6 @@ func dismiss() -> void:
 	set_deferred("monitoring", false)
 	queue_free()
 
-
-func _draw() -> void:
-	var half_length := maxf(radius * 1.7, 4.0)
-	var half_width := maxf(radius * 0.75, 2.5)
-	var points := PackedVector2Array([
-		Vector2(half_length, 0.0),
-		Vector2(0.0, -half_width),
-		Vector2(-half_length, 0.0),
-		Vector2(0.0, half_width),
-	])
-	draw_colored_polygon(points, BODY_COLOR)
-	points.append(points[0])
-	draw_polyline(points, OUTLINE_COLOR, 1.25, true)
 
 
 func get_perspective_visual_state() -> Dictionary:

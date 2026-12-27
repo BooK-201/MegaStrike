@@ -24,7 +24,6 @@ var _travelled := 0.0
 var explosion_radius := 0.0
 var damage := 0.0
 var knockback_speed := 0.0
-var knockback_duration := 0.0
 var ball_kick_speed := 0.0
 var visual_duration := 0.2
 
@@ -34,8 +33,6 @@ var _consumed := false
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
 	body_entered.connect(_on_body_entered)
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _consumed:
@@ -75,8 +72,7 @@ func _explode_at_hit_point() -> void:
 	var blast_point := global_position
 	if owner_unit != null and is_instance_valid(owner_unit):
 		SkillArea.apply_blast(
-			owner_unit, blast_point, explosion_radius, damage, knockback_speed,
-			knockback_duration, ball_kick_speed)
+			owner_unit, blast_point, explosion_radius, damage, knockback_speed, ball_kick_speed)
 
 		var field := get_parent()
 		if field != null:
@@ -110,10 +106,6 @@ func dismiss() -> void:
 	set_deferred("monitoring", false)
 	queue_free()
 
-
-func _draw() -> void:
-	draw_line(Vector2.ZERO, -direction * 12.0, TRAIL_COLOR, 2.0, true)
-	draw_circle(Vector2.ZERO, RADIUS, BODY_COLOR)
 
 
 func get_perspective_visual_state() -> Dictionary:

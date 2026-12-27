@@ -1,9 +1,9 @@
 class_name SkillIceRing
 extends Node2D
 
-## 寒冰环：先飞到指定落点（飞行忽略地形与屏障），落地脉冲对敌人造成轻攻击并施加冰冻，
+## 寒冰环：先飞到指定落点（飞行忽略地形与屏障），之后三段脉冲每一段都对范围内敌人造成轻攻击并施加冰冻，
 ## 同时把环内的球沿离开环心方向击飞；环存在期间停留在环内的敌人冰冻剩余时间不减少。
-## 后续脉冲只保留环的视觉脉冲，不再造成伤害、冰冻或击球。碰到环边缘即算命中。
+## 碰到环边缘即算命中。
 
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
 ## 已落地且仍存在的冰环加入该组；Unit 推进状态计时时据此暂停环内敌人的冰冻倒计时。
@@ -20,7 +20,6 @@ var pulse_count := 3
 var pulse_interval := 1.0
 var landing_damage := 16.0
 var landing_knockback_speed := 180.0
-var landing_knockback_duration := 0.2
 var freeze_duration := 2.0
 var freeze_slow := 0.25
 var landing_ball_kick_speed := 220.0
@@ -79,19 +78,17 @@ func _land() -> void:
 	global_position = get_meta("landing_position", global_position)
 	_pulse_timer = maxf(pulse_interval, 0.01)
 	_pulse_visual = 0.25
-	# 落地立即触发带伤害与冰冻的落地脉冲，之后按间隔只触发视觉脉冲。
-	_pulse(true)
+	# 落地立即触发第一段带轻攻击与冰冻的脉冲，之后按间隔触发剩余段数。
+	_pulse()
 	queue_redraw()
 
 
-func _pulse(is_landing: bool = false) -> void:
+func _pulse() -> void:
 	if _pulses_left <= 0 or owner_unit == null or not is_instance_valid(owner_unit):
 		_pulses_left = 0
 		return
 	_pulses_left -= 1
 	_pulse_visual = 0.25
-	if not is_landing:
-		return
 	if owner_unit.get_tree() == null:
 		return
 	for node in owner_unit.get_tree().get_nodes_in_group(Unit.GROUP_NAME):
@@ -104,8 +101,7 @@ func _pulse(is_landing: bool = false) -> void:
 		if hit_direction.is_zero_approx():
 			hit_direction = owner_unit.facing
 		target.take_light_hit(
-			landing_damage, hit_direction, landing_knockback_speed,
-			landing_knockback_duration, owner_unit)
+			landing_damage, hit_direction, landing_knockback_speed, owner_unit)
 		target.apply_freeze(freeze_duration, freeze_slow)
 	var radius := maxf(ring_radius, 0.0)
 	var ball := SkillArea._find_ball_in_region(owner_unit, global_position, radius + 32.0)
@@ -141,8 +137,6 @@ func dismiss() -> void:
 
 func _draw() -> void:
 	_draw_ground_feedback()
-	if not _landed:
-		_draw_flight_body()
 
 
 func _draw_ground_feedback() -> void:
@@ -177,11 +171,6 @@ func _draw_ground_feedback() -> void:
 		PitchDraw.circle(
 			self, Vector2(cos(angle), sin(angle)) * (radius + 8.0),
 			2.2, Color(RING_COLOR, 0.75))
-
-
-func _draw_flight_body() -> void:
-	PitchDraw.circle(self, Vector2.ZERO, 6.0, THROW_COLOR)
-	PitchDraw.arc(self, Vector2.ZERO, 9.0, 0.0, TAU, 20, THROW_COLOR, 1.5, true)
 
 
 func get_perspective_visual_state() -> Dictionary:

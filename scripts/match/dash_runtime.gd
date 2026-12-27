@@ -43,10 +43,7 @@ func start(direction: Vector2, speed: float, duration: float, skill_slot: int = 
 	owner._finish_rocket_charge()
 	finish()
 	owner._cancel_skill_action()
-	owner._knockback_start_velocity = Vector2.ZERO
-	owner._knockback_velocity = Vector2.ZERO
-	owner._knockback_duration = 0.0
-	owner._knockback_remaining = 0.0
+	owner._clear_knockback_state()
 
 	_direction = direction.normalized()
 	_velocity = _direction * speed

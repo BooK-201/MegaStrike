@@ -175,6 +175,8 @@ var field_bounds := Rect2(-240, -144, 480, 288)
 @export var ai_projectile_cooldown_cost_per_second: float = 0.035
 ## 敌方单位生成时对移动速度与攻击力的缩放；1 表示按模板原值。
 @export var ai_enemy_stat_scale: float = 1.0
+## 首轮赛事敌方四项 AI 能力的额外削弱量；只影响反应、预判、决策与执行误差（D-224）。
+@export var ai_first_round_ability_penalty: float = 0.08
 
 ## AI 能力四轴（反应速度、观察预判、决策能力、执行稳定性）的中性默认值与最终范围。
 ## 能力只合并进 AI 的反应/预判/决策/执行误差，不读取或修改属性、技能与物理数值。
@@ -206,6 +208,9 @@ signal camera_view_changed
 ## 透视自动取景的目标区域：全视口、观察区域或赛前预览区域。
 enum PerspectiveFitTarget { FULL_VIEW, OBSERVATION_AREA, PREVIEW_AREA }
 
+## 仅赛前准备使用正上方俯视；暂停概览继续沿用正常比赛俯角。
+const PREVIEW_CAMERA_PITCH_ANGLE := 90.0
+
 const PLAYER_SCENE: PackedScene = preload("res://scenes/match/player.tscn")
 const UNIT_SCENE: PackedScene = preload("res://scenes/match/unit.tscn")
 
@@ -224,9 +229,13 @@ const GOAL_OUTSET := MapPreset.CELL_SIZE * 0.5
 const KEEPER_SPAWN_X_FRACTION := 0.8
 const FORWARD_SPAWN_X_FRACTION := 4.0 / 15.0
 const FORWARD_SPAWN_Y_FRACTION := 2.0 / 3.0
+## 准备阶段角色名字相对头顶血条上沿再上移的视觉高度（逻辑视觉单位）。
+const SPAWN_NAME_ABOVE_BAR_GAP := 6.0
 
 ## 开球倒计时的起始数字，按 3 → 2 → 1 递减。
 const COUNTDOWN_START := 3
+## 基地训练场使用的基础球场 id。
+const TRAINING_GROUND_MAP_ID: StringName = &"standard"
 ## 球突然变向（反弹/被踢）后，球路稳定度恢复到满值所需的时间。
 const BALL_STABILITY_RECOVERY_TIME := 0.2
 ## AI 技能决策事件在内存中保留的最大条数；供 AI 观察场与调试查看。
@@ -284,6 +293,12 @@ var _skill_lab_teammate_enabled := true
 var _skill_lab_homes := {}
 var _skill_lab_ball_home := Vector2.ZERO
 
+## 基地训练场：为 true 时只生成玩家本人与球，不计分、不加时、不结束比赛、不写入 Run 经验，
+## 进球后自动回到初始位置。
+var _training_ground_enabled := false
+## 基地训练场无限冷却开关：开启后玩家普通击打与两个技能栏位无冷却。
+var _training_ground_infinite_cooldown := false
+
 ## 当前地形的只读查询层 / 运行时可见与碰撞节点。
 var _terrain_map: TerrainMap
 var _map_terrain: MapTerrain
@@ -293,6 +308,13 @@ var _units: Array[Unit] = []
 
 ## 我方单位（玩家本人 + 队友），按生成顺序显示在左侧成员列表。
 var _own_units: Array[Unit] = []
+
+## 准备阶段拖动悬停落点的临时 3D 模型；仅表现，不参与逻辑、统计或 AI（D-213）。
+var _preview_drop_ghost: Unit
+var _preview_drop_ghost_slot := -1
+var _preview_drop_ghost_profile_id: StringName = &""
+## 显示幽灵模型时暂时隐藏的目标槽位原有单位；清除后恢复显示。
+var _preview_drop_hidden_unit: Unit
 
 ## 每个单位对应的重生点；重新开球时用它回到原位。
 var _unit_spawns := {}
@@ -326,6 +348,10 @@ var _observation_time_scale := 1.0
 ## 作者观察用的可显示球场区域（视口坐标）；启用后球场画面只占用该区域，不被观察面板遮挡。
 var _observation_view_area := Rect2()
 var _observation_view_framed := false
+## 作者观察用的观察区域缩放倍数；1.0 为默认取景，大于 1 时在观察区域内拉近。
+var _observation_view_zoom := 1.0
+## 作者观察用的观察区域平移偏移（逻辑平面坐标）；零为默认居中，非零时平移焦点而不旋转镜头。
+var _observation_view_pan_offset := Vector2.ZERO
 ## 正常取景的镜头基准；正式流程为原点与 1 倍，观察场按可用区域重算。
 var _base_camera_position := Vector2.ZERO
 var _base_camera_zoom := Vector2.ONE
@@ -404,6 +430,7 @@ func _setup_perspective_view() -> void:
 		add_child(_perspective_view)
 	_projection = PitchProjection.new()
 	_projection.configure(self, _perspective_view)
+	_perspective_view.set_projection(_projection)
 	_setup_feedback_overlay()
 	_apply_perspective_view_mode()
 
@@ -423,6 +450,12 @@ func _setup_feedback_overlay() -> void:
 	_feedback_overlay.z_index = -100
 	_feedback_overlay.setup(self, _projection)
 	feedback_layer.add_child(_feedback_overlay)
+	if _perspective_view != null and _projection != null:
+		_projection.refresh_render_mapping()
+		var render_viewport := _perspective_view.get_render_viewport()
+		if render_viewport != null and render_viewport != get_viewport():
+			# 低分辨率渲染视口：地面投影提示移入该视口按渲染坐标绘制并像素化，本层仅保留清晰的屏幕空间反馈。
+			_feedback_overlay.enable_world_renderer(render_viewport)
 
 
 ## 应用透视开关：关闭时恢复 Camera2D 与 2D 世界视觉（临时回退）；开启时由透视相机接管、隐藏 2D 世界视觉并停用 Camera2D。
@@ -464,14 +497,28 @@ func _set_perspective_fit_target(target: int, keep_pose: bool = false) -> Dictio
 		PerspectiveFitTarget.PREVIEW_AREA:
 			area = _preview_view_area
 	var use_area := area.size.x > 0.0 and area.size.y > 0.0
+	var top_down_preview := (
+		target == PerspectiveFitTarget.PREVIEW_AREA
+		and _flow_preview_mode
+		and not _match_started
+		and not _is_paused
+		and not _paused_overview_active)
+	var target_pitch_angle := (
+		PREVIEW_CAMERA_PITCH_ANGLE if top_down_preview else pitch_angle)
 	if keep_pose:
-		return _perspective_view.switch_fit_view_area(area, use_area)
+		return _perspective_view.switch_fit_view_area(
+			area, use_area, target_pitch_angle)
 	if use_area:
-		_perspective_view.set_fit_view_area(area)
+		_perspective_view.set_fit_view_area(area, target_pitch_angle)
 	else:
-		_perspective_view.clear_fit_view_area()
+		_perspective_view.clear_fit_view_area(target_pitch_angle)
 	_perspective_view.reset_director_state()
-	return {"focus_offset": Vector2.ZERO, "zoom_factor": 1.0}
+	return {
+		"focus_offset": Vector2.ZERO,
+		"zoom_factor": 1.0,
+		"pitch_angle": target_pitch_angle,
+		"target_pitch_angle": target_pitch_angle,
+	}
 
 
 ## 同步透视自动取景基线到当前阶段：暂停概览或赛前预览用预览区域，其余按正常取景目标。
@@ -485,6 +532,11 @@ func _sync_perspective_framing_baseline() -> void:
 	):
 		target = PerspectiveFitTarget.PREVIEW_AREA
 	_set_perspective_fit_target(target, false)
+	if target == PerspectiveFitTarget.OBSERVATION_AREA and (
+		not is_equal_approx(_observation_view_zoom, 1.0)
+		or not _observation_view_pan_offset.is_zero_approx()
+	):
+		_perspective_view.set_director_framing(_observation_view_pan_offset, _observation_view_zoom)
 
 
 ## 切换透视自动取景基线并保留当前画面姿态，供转场补间从返回的偏移平滑过渡到新基线。
@@ -497,6 +549,8 @@ func _tween_perspective_director_to_neutral(
 	tween: Tween,
 	from_focus_offset: Vector2,
 	from_zoom_factor: float,
+	from_pitch_angle: float,
+	to_pitch_angle: float,
 	duration: float,
 	trans: Tween.TransitionType,
 	ease_type: Tween.EaseType
@@ -515,6 +569,12 @@ func _tween_perspective_director_to_neutral(
 			Callable(_perspective_view, "set_director_zoom_factor"),
 			from_zoom_factor,
 			1.0,
+			safe_duration).set_trans(trans).set_ease(ease_type)
+	if not is_equal_approx(from_pitch_angle, to_pitch_angle):
+		tween.tween_method(
+			Callable(_perspective_view, "set_director_pitch_angle"),
+			from_pitch_angle,
+			to_pitch_angle,
 			safe_duration).set_trans(trans).set_ease(ease_type)
 
 
@@ -587,8 +647,23 @@ func _ready() -> void:
 		_skill_lab_ball_home = ball.global_position
 		_is_resetting = false
 		overtime_timer.visible = false
+	elif _training_ground_enabled:
+		_prepare_training_ground_state()
 	else:
 		_start_initial_kickoff()
+
+
+## 基地训练场：进入后直接可操作，不播开场倒计时，隐藏计分与加时显示；
+## 保留与正式比赛相同的我方成员列表（玩家头像、血条与技能）。
+func _prepare_training_ground_state() -> void:
+	_is_resetting = false
+	_match_started = true
+	_match_started_emitted = true
+	scoreboard.visible = false
+	overtime_timer.visible = false
+	if _training_ground_infinite_cooldown and player != null and is_instance_valid(player):
+		player.debug_zero_cooldown = true
+	_hide_countdown()
 
 
 ## 离开场景树时恢复全局时间倍率，避免慢动作或观察倍率泄漏到下一场。
@@ -771,11 +846,16 @@ func _resolve_ai_abilities(controller: AiController, is_enemy: bool) -> Dictiona
 		_ability_deterministic_offset(_opponent_seed, slot_index, 1),
 		_ability_deterministic_offset(_opponent_seed, slot_index, 2),
 		_ability_deterministic_offset(_opponent_seed, slot_index, 3)) * AI_ABILITY_INDIVIDUAL_JITTER
+	var round_modifier := Vector4.ZERO
+	if _run != null and _run.tournament != null and _run.tournament.current_round == 0:
+		var first_round_penalty := -maxf(ai_first_round_ability_penalty, 0.0)
+		round_modifier = Vector4(
+			first_round_penalty, first_round_penalty, first_round_penalty, first_round_penalty)
 	var resolved := Vector4(
-		clampf(AI_ABILITY_NEUTRAL + seed_modifier.x + individual_offset.x, AI_ABILITY_MIN, AI_ABILITY_MAX),
-		clampf(AI_ABILITY_NEUTRAL + seed_modifier.y + individual_offset.y, AI_ABILITY_MIN, AI_ABILITY_MAX),
-		clampf(AI_ABILITY_NEUTRAL + seed_modifier.z + individual_offset.z, AI_ABILITY_MIN, AI_ABILITY_MAX),
-		clampf(AI_ABILITY_NEUTRAL + seed_modifier.w + individual_offset.w, AI_ABILITY_MIN, AI_ABILITY_MAX))
+		clampf(AI_ABILITY_NEUTRAL + seed_modifier.x + individual_offset.x + round_modifier.x, AI_ABILITY_MIN, AI_ABILITY_MAX),
+		clampf(AI_ABILITY_NEUTRAL + seed_modifier.y + individual_offset.y + round_modifier.y, AI_ABILITY_MIN, AI_ABILITY_MAX),
+		clampf(AI_ABILITY_NEUTRAL + seed_modifier.z + individual_offset.z + round_modifier.z, AI_ABILITY_MIN, AI_ABILITY_MAX),
+		clampf(AI_ABILITY_NEUTRAL + seed_modifier.w + individual_offset.w + round_modifier.w, AI_ABILITY_MIN, AI_ABILITY_MAX))
 	return {
 		"reaction_speed": resolved.x,
 		"observation": resolved.y,
@@ -973,6 +1053,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if debug_cheats_enabled:
+			if _is_key(key_event, KEY_P):
+				cycle_pixel_output_debug()
+				get_viewport().set_input_as_handled()
+				return
 			var cheat_index := _cheat_index_for_key(key_event)
 			if cheat_index >= 0:
 				_run_cheat(cheat_index)
@@ -1042,10 +1126,8 @@ func _cheat_direct_score() -> void:
 		return
 	_left_score += 1
 	_update_scoreboard()
-	if _left_score >= score_to_win or _right_score >= score_to_win:
-		_finish_match()
-	else:
-		_start_goal_reaction(right_goal)
+	var is_final_goal := _left_score >= score_to_win or _right_score >= score_to_win
+	_start_goal_reaction(right_goal, is_final_goal)
 
 
 ## 让我方全部单位（玩家与队友）回满生命并解除失衡。
@@ -1152,6 +1234,7 @@ func _update_cheat_panel() -> void:
 		"3 直接得分（我方 +1）",
 		"4 我方回满生命",
 		"5 定身敌方：%s" % ("开" if _cheat_stun_enemies else "关"),
+		"P 像素化输出（循环）：%s" % _pixel_output_status_text(),
 		"Alt+滚轮：切换右键技能",
 	])
 	_cheat_panel_label.text = "\n".join(lines)
@@ -1218,9 +1301,28 @@ func set_observation_view_area(area: Rect2) -> void:
 	_refresh_observation_camera_framing()
 
 
+## 作者观察用：在观察区域取景基础上叠加缩放倍数（1.0 为默认取景，大于 1 拉近）；不改变规则与输入。
+func set_observation_view_zoom(zoom: float) -> void:
+	var safe_zoom := clampf(zoom, 1.0, 8.0)
+	if is_equal_approx(safe_zoom, _observation_view_zoom):
+		return
+	_observation_view_zoom = safe_zoom
+	if _observation_view_framed:
+		_refresh_observation_camera_framing()
+
+
+## 作者观察用：在观察区域取景基础上平移观察中心（逻辑平面偏移，零为默认居中）；只改变相机焦点，不旋转镜头，不改变规则与输入。
+func set_observation_view_pan_offset(offset: Vector2) -> void:
+	if not offset.is_finite() or offset.is_equal_approx(_observation_view_pan_offset):
+		return
+	_observation_view_pan_offset = offset
+	if _observation_view_framed:
+		_refresh_observation_camera_framing()
+
+
 ## 按当前场地范围与指定视口区域重算正常取景基准，并立即应用（进球慢动作期间保留动画）。
 func _refresh_observation_camera_framing() -> void:
-	var framing := _camera_framing_for_area(_observation_view_area)
+	var framing := _camera_framing_for_area(_observation_view_area, _observation_view_zoom, _observation_view_pan_offset)
 	if framing.is_empty():
 		return
 	_base_camera_zoom = framing["zoom"]
@@ -1228,21 +1330,24 @@ func _refresh_observation_camera_framing() -> void:
 	_apply_observation_camera_framing()
 
 
-## 把世界包围盒等比收进指定视口区域，返回相机位置与缩放；区域或视口无效时返回空字典。
-func _camera_framing_for_area(area: Rect2) -> Dictionary:
+## 把世界包围盒等比收进指定视口区域，返回相机位置与缩放；zoom_factor 以区域中心为基准放大取景，pan_offset 平移取景中心；区域或视口无效时返回空字典。
+func _camera_framing_for_area(area: Rect2, zoom_factor: float = 1.0, pan_offset: Vector2 = Vector2.ZERO) -> Dictionary:
 	var viewport_size := get_viewport_rect().size
 	if viewport_size.x <= 0.0 or viewport_size.y <= 0.0:
 		return {}
 	if area.size.x <= 0.0 or area.size.y <= 0.0:
 		return {}
 	var world_bounds := field_bounds.grow(MapPreset.CELL_SIZE * 2.0)
+	var fit_area := Rect2(
+		area.position - area.size * (zoom_factor - 1.0) * 0.5,
+		area.size * zoom_factor)
 	var fit_scale := minf(
-		area.size.x / maxf(world_bounds.size.x, 1.0),
-		area.size.y / maxf(world_bounds.size.y, 1.0)) * 0.96
+		fit_area.size.x / maxf(world_bounds.size.x, 1.0),
+		fit_area.size.y / maxf(world_bounds.size.y, 1.0)) * 0.96
 	fit_scale = clampf(fit_scale, 0.05, 4.0)
 	return {
 		"zoom": Vector2.ONE * fit_scale,
-		"position": world_bounds.get_center() - (area.get_center() - viewport_size * 0.5) / fit_scale,
+		"position": world_bounds.get_center() + pan_offset - (area.get_center() - viewport_size * 0.5) / fit_scale,
 	}
 
 
@@ -1296,10 +1401,16 @@ func _start_camera_transition(
 	if not perspective_from.is_empty():
 		var from_offset: Vector2 = perspective_from.get("focus_offset", Vector2.ZERO)
 		var from_zoom := float(perspective_from.get("zoom_factor", 1.0))
+		var from_pitch := float(perspective_from.get(
+			"pitch_angle", _perspective_view.get_camera_pitch_angle()))
+		var to_pitch := float(perspective_from.get(
+			"target_pitch_angle", from_pitch))
 		_tween_perspective_director_to_neutral(
 			tween,
 			from_offset,
 			from_zoom,
+			from_pitch,
+			to_pitch,
 			safe_duration,
 			trans,
 			ease_type)
@@ -1330,8 +1441,14 @@ func _prepare_preview_state() -> void:
 		# 正式流程暂停转场期间仍由相机自身更新画布变换；比赛实体仍随场景树暂停冻结。
 		camera.process_mode = Node.PROCESS_MODE_ALWAYS
 	_freeze_entities()
+	# 准备阶段所有角色默认朝右；开局移动后由真实输入/AI 更新朝向。
+	for unit in _units:
+		if unit != null and is_instance_valid(unit):
+			unit.facing = Vector2.RIGHT
 	_set_match_hud_visible(false)
 	set_physics_process(false)
+	# 进入准备界面时立即同步一次 3D 表现，角色当帧出现而不是等下一帧。
+	_sync_preview_perspective_now()
 
 
 ## 正式流程开场推近与倒计时共用的时长。
@@ -1399,6 +1516,43 @@ func is_perspective_view_active() -> bool:
 	return _projection != null and _projection.is_perspective_active()
 
 
+## 调试对比：切换透视 3D 画面的低分辨率像素化输出；只改表现渲染尺寸，不改变逻辑、输入或镜头。
+func set_pixel_output_enabled(enabled: bool) -> void:
+	if _perspective_view != null and is_instance_valid(_perspective_view):
+		_perspective_view.set_pixel_output_enabled(enabled)
+	_update_cheat_panel()
+
+
+## 调试一键对比：在 UI 全分辨率与各档低分辨率像素尺寸间循环切换；只改表现渲染尺寸。
+func cycle_pixel_output_debug() -> void:
+	if _perspective_view != null and is_instance_valid(_perspective_view):
+		_perspective_view.cycle_pixel_output_debug()
+	_update_cheat_panel()
+
+
+## 当前是否启用低分辨率像素化输出。
+func is_pixel_output_enabled() -> bool:
+	if _perspective_view == null or not is_instance_valid(_perspective_view):
+		return false
+	return _perspective_view.is_pixel_output_enabled()
+
+
+## 当前渲染视口像素尺寸（像素化档为低分辨率尺寸，全分辨率对比档为 UI 尺寸）。
+func get_pixel_render_size() -> Vector2i:
+	if _perspective_view == null or not is_instance_valid(_perspective_view):
+		return Vector2i.ZERO
+	return _perspective_view.get_pixel_render_size()
+
+
+func _pixel_output_status_text() -> String:
+	var size := get_pixel_render_size()
+	if not is_pixel_output_enabled():
+		if size.x > 0 and size.y > 0:
+			return "关（全分辨率 %d×%d）" % [size.x, size.y]
+		return "关（全分辨率）"
+	return "%d×%d" % [size.x, size.y]
+
+
 ## 当前鼠标位置换算到逻辑平面的坐标；透视路径射线未与地面相交时返回 null。
 func get_mouse_plane_position() -> Variant:
 	if _projection == null:
@@ -1463,6 +1617,14 @@ func plane_to_screen(
 	return viewport.get_canvas_transform() * plane_position
 
 
+## 逻辑平面坐标叠加独立视觉高度后投影到视口 UI 坐标；2D 回退时忽略视觉高度。
+func plane_and_height_to_viewport(plane_position: Vector2, visual_height: float) -> Vector2:
+	if _projection != null:
+		return _projection.plane_and_height_to_screen(
+			plane_position, visual_height, PitchProjection.CoordinateSpace.UI)
+	return world_to_viewport(plane_position)
+
+
 ## 屏幕坐标 → 逻辑平面坐标；透视路径经相机射线与逻辑地面求交，未命中返回 null。
 func screen_to_plane(
 	screen_position: Vector2,
@@ -1482,6 +1644,7 @@ func get_spawn_marker_world_radius() -> float:
 
 
 ## 返回双方 3 个真实重生点的世界坐标与槽位，顺序为我方 3 个、敌方 3 个。
+## 同时附带该重生点当前单位头顶血条上方的名字锚点，供准备交互层把名字放在血量上面。
 func get_spawn_marker_data() -> Array[Dictionary]:
 	var markers: Array[Dictionary] = []
 	if own_goal_spawn == null or enemy_goal_spawn == null:
@@ -1490,20 +1653,63 @@ func get_spawn_marker_data() -> Array[Dictionary]:
 	var enemy_spawns: Array[Marker2D] = [enemy_goal_spawn, enemy_forward_top_spawn, enemy_forward_bottom_spawn]
 	var radius := get_spawn_marker_world_radius()
 	for slot in range(own_spawns.size()):
-		markers.append({
-			"is_own": true,
-			"slot": slot,
-			"world_position": own_spawns[slot].global_position,
-			"world_radius": radius,
-		})
+		markers.append(_make_spawn_marker(true, slot, own_spawns[slot], radius))
 	for slot in range(enemy_spawns.size()):
-		markers.append({
-			"is_own": false,
-			"slot": slot,
-			"world_position": enemy_spawns[slot].global_position,
-			"world_radius": radius,
-		})
+		markers.append(_make_spawn_marker(false, slot, enemy_spawns[slot], radius))
 	return markers
+
+
+## 构造单个重生点标记：有单位时名字锚点位于头顶血条上方，空位退回重生点地面中心。
+func _make_spawn_marker(is_own: bool, slot: int, spawn: Marker2D, radius: float) -> Dictionary:
+	var world_position := spawn.global_position
+	var unit := _spawn_display_unit(spawn, is_own, slot)
+	var marker := {
+		"is_own": is_own,
+		"slot": slot,
+		"world_position": world_position,
+		"world_radius": radius,
+		"has_unit": unit != null,
+		"name_anchor_plane_position": world_position,
+		"name_anchor_visual_height": 0.0,
+	}
+	if unit != null:
+		marker["name_anchor_plane_position"] = world_position + Vector2(unit.health_bar_offset.x, 0.0)
+		marker["name_anchor_visual_height"] = _spawn_name_anchor_height(unit)
+	return marker
+
+
+## 准备阶段某个重生点上当前显示的单位；拖动落点临时模型优先于被它隐藏的原单位。
+func _spawn_display_unit(spawn: Marker2D, is_own: bool, slot: int) -> Unit:
+	if (
+		is_own
+		and _preview_drop_ghost != null
+		and is_instance_valid(_preview_drop_ghost)
+		and _preview_drop_ghost_slot == slot
+	):
+		return _preview_drop_ghost
+	for unit in _units:
+		if unit != null and is_instance_valid(unit) and _unit_spawns.get(unit) == spawn:
+			return unit
+	return null
+
+
+## 重生点角色名字锚点相对地面的视觉高度（逻辑视觉单位）：位于单位胶囊体与头顶血条上沿之上。
+func _spawn_name_anchor_height(unit: Unit) -> float:
+	var capsule_height := 50.0
+	if _perspective_view != null and is_instance_valid(_perspective_view):
+		capsule_height = _perspective_view.unit_visual_height
+	var radius_world := maxf(unit.get_body_radius(), 0.0) * logic_to_world_scale
+	var vertical_scale := maxf(vertical_offset_scale, 0.0001)
+	if radius_world > 0.0:
+		capsule_height = maxf(capsule_height, radius_world * 2.0 / vertical_scale)
+	# 血条高度按逻辑像素绘制，换算成同一视觉高度单位后再叠到胶囊体上方。
+	var bar_height_visual := maxf(unit.health_bar_size.y, 0.0) * logic_to_world_scale / vertical_scale
+	return (
+		capsule_height
+		+ bar_height_visual
+		+ PitchView.HEALTH_BAR_VERTICAL_GAP
+		+ SPAWN_NAME_ABOVE_BAR_GAP
+	)
 
 
 ## 返回当前场上真实单位的实时位置与槽位；暂停只读模式下用于点击队员查看详情。
@@ -1543,6 +1749,7 @@ func sync_preview_lineup() -> bool:
 		return false
 	if _run == null or _skill_lab_enabled:
 		return false
+	clear_preview_drop_ghost()
 	var own_spawns: Array[Marker2D] = [own_goal_spawn, own_forward_top_spawn, own_forward_bottom_spawn]
 	_clear_own_units()
 	_spawn_lineup_units(own_spawns)
@@ -1550,7 +1757,105 @@ func sync_preview_lineup() -> bool:
 	_restore_preview_iteration_order()
 	_freeze_preview_units()
 	team_list.show_members(_own_units)
+	# 立即同步 3D 表现，让落入位置的队员当帧出现在球场上，不等下一帧或开赛（D-213）。
+	_sync_preview_perspective_now()
 	return true
+
+
+## 当前预览取景下，给定体型角色站在某逻辑位置时的屏幕高度（UI 像素，按 3D 胶囊体计算）。
+## 供准备拖动预览按球场角色同比例缩放；非透视或投影不可用时返回 0（D-213）。
+func get_preview_unit_screen_height(plane_position: Vector2, body_scale: float = 1.0) -> float:
+	if _projection == null or _perspective_view == null or not _projection.is_perspective_active():
+		return 0.0
+	var base_radius := 0.0
+	for unit in _own_units:
+		if unit != null and is_instance_valid(unit):
+			base_radius = unit.get_body_radius() / maxf(unit.body_scale, 0.01)
+			break
+	var radius_world := base_radius * maxf(body_scale, 0.01) * logic_to_world_scale
+	var capsule_visual_height := _perspective_view.unit_visual_height
+	if radius_world > 0.0:
+		capsule_visual_height = maxf(
+			capsule_visual_height,
+			radius_world * 2.0 / maxf(vertical_offset_scale, 0.0001))
+	var ground_screen := _projection.plane_to_screen(plane_position)
+	var top_screen := _projection.plane_and_height_to_screen(plane_position, capsule_visual_height)
+	return maxf(ground_screen.y - top_screen.y, 0.0)
+
+
+## 拖动悬停有效前锋位时，在球场内以真实 3D 单位显示落点预览（覆盖原槽位单位，不写 RunState，D-213）。
+func show_preview_drop_ghost(slot: int, profile: UnitProfile) -> bool:
+	if not _flow_preview_mode or _lineup_locked or _match_started:
+		return false
+	if profile == null or slot <= 0 or slot >= 3:
+		clear_preview_drop_ghost()
+		return false
+	if (
+		_preview_drop_ghost != null
+		and is_instance_valid(_preview_drop_ghost)
+		and _preview_drop_ghost_slot == slot
+		and _preview_drop_ghost_profile_id == profile.id
+	):
+		return true
+	clear_preview_drop_ghost()
+	var own_spawns: Array[Marker2D] = [own_goal_spawn, own_forward_top_spawn, own_forward_bottom_spawn]
+	var spawn := own_spawns[slot]
+	if spawn == null:
+		return false
+	var existing := _own_unit_at_spawn(spawn)
+	if existing != null:
+		existing.visible = false
+		_preview_drop_hidden_unit = existing
+	var instance := UNIT_SCENE.instantiate()
+	var unit := instance as Unit
+	if unit == null:
+		instance.free()
+		clear_preview_drop_ghost()
+		return false
+	_apply_profile(unit, profile)
+	unit.team = Unit.TEAM_OWN
+	unit.terrain_map = _terrain_map
+	unit.position = spawn.position
+	add_child(unit)
+	unit.reset_state()
+	unit.facing = Vector2.RIGHT
+	unit.set_physics_process(false)
+	_preview_drop_ghost = unit
+	_preview_drop_ghost_slot = slot
+	_preview_drop_ghost_profile_id = profile.id
+	_sync_preview_perspective_now()
+	return true
+
+
+## 清除拖动落点的临时 3D 模型并恢复被覆盖的原单位显示。
+func clear_preview_drop_ghost() -> void:
+	if _preview_drop_hidden_unit != null and is_instance_valid(_preview_drop_hidden_unit):
+		_preview_drop_hidden_unit.visible = true
+	_preview_drop_hidden_unit = null
+	var ghost := _preview_drop_ghost
+	_preview_drop_ghost = null
+	_preview_drop_ghost_slot = -1
+	_preview_drop_ghost_profile_id = &""
+	if ghost != null and is_instance_valid(ghost):
+		if ghost.get_parent() == self:
+			remove_child(ghost)
+		ghost.queue_free()
+	if _flow_preview_mode and not _match_started:
+		_sync_preview_perspective_now()
+
+
+func _own_unit_at_spawn(spawn: Marker2D) -> Unit:
+	for unit in _own_units:
+		if unit != null and is_instance_valid(unit) and _unit_spawns.get(unit) == spawn:
+			return unit
+	return null
+
+
+func _sync_preview_perspective_now() -> void:
+	if not is_inside_tree():
+		return
+	if _perspective_view != null and is_instance_valid(_perspective_view):
+		_perspective_view.sync_now()
 
 
 ## 重建我方单位后恢复“我方在前、敌方在后”的遍历顺序，保持 AI 与控制器的原有顺序语义。
@@ -1605,6 +1910,8 @@ func _freeze_preview_units() -> void:
 		if unit == null or not is_instance_valid(unit):
 			continue
 		unit.reset_state()
+		# 准备阶段的角色预览默认朝右；开局移动后由真实输入/AI 更新朝向。
+		unit.facing = Vector2.RIGHT
 		unit.set_physics_process(false)
 
 
@@ -1616,6 +1923,7 @@ func start_match_from_preview() -> bool:
 		return false
 	_lineup_locked = true
 	_match_started = true
+	clear_preview_drop_ghost()
 	_prepare_formal_match_state()
 	var perspective_from := _switch_perspective_fit_target_keep_pose(_perspective_base_fit_target())
 	_is_resetting = true
@@ -1640,6 +1948,9 @@ func start_match_from_preview() -> bool:
 
 
 func _prepare_formal_match_state() -> void:
+	for unit in _units:
+		if unit != null and is_instance_valid(unit):
+			unit.show_overhead_name = true
 	_left_score = 0
 	_right_score = 0
 	_is_finished = false
@@ -1993,6 +2304,28 @@ func configure_observation_own_team(team: TeamPreset) -> void:
 	_observation_own_team = team
 
 
+## 基地训练场用：挂载前调用，传入 Run 以使用玩家本人当前的养成数据。
+## 训练场默认使用基础球场（standard），只生成玩家本人与球；不计分、不加时、不结束比赛，
+## 也不写入 Run 经验与战绩；进球后自动回到初始位置。正式比赛不调用。
+func configure_training_ground(run: RunState) -> void:
+	_training_ground_enabled = true
+	_run = run
+	ai_enabled = false
+	ai_control_player = false
+	debug_cheats_enabled = false
+	if _map_preset == null and MAP_TABLE != null:
+		_map_preset = MAP_TABLE.get_by_id(TRAINING_GROUND_MAP_ID)
+
+
+## 基地训练场用：切换无限冷却（玩家普通击打与两个技能栏位无冷却）；仅训练场模式生效，不改 Run 与其他单位。
+func set_training_ground_infinite_cooldown(enabled: bool) -> void:
+	if not _training_ground_enabled:
+		return
+	_training_ground_infinite_cooldown = enabled
+	if player != null and is_instance_valid(player):
+		player.debug_zero_cooldown = enabled
+
+
 ## 作者技能试验场用：挂载前调用，声明施放者角色与靶子开关。
 ## 试验场不启动开球、计分与 AI 行动；沿用同一套 Unit / Skill / 地形规则与正式数值，正式流程不调用。
 func configure_skill_lab(
@@ -2251,6 +2584,10 @@ func _spawn_units() -> void:
 	if _skill_lab_enabled:
 		_spawn_skill_lab_units()
 		return
+	if _training_ground_enabled:
+		# 训练场只有玩家本人与球：不生成队友与敌方。
+		player = _spawn_player(own_goal_spawn)
+		return
 	var own_spawns: Array[Marker2D] = [own_goal_spawn, own_forward_top_spawn, own_forward_bottom_spawn]
 	var enemy_spawns: Array[Marker2D] = [enemy_goal_spawn, enemy_forward_top_spawn, enemy_forward_bottom_spawn]
 
@@ -2427,14 +2764,36 @@ func _spawn_enemies(spawns: Array[Marker2D]) -> void:
 			push_error("Pitch：unit_scene 根节点不是 Unit。")
 			return
 
-		# 敌方不在 Run 队伍里，只借用个体快照把模板数值拷到单位上。
+		# 敌方不在 Run 队伍里，只借用个体快照把模板数值拷到单位上；等级随赛事轮次提高（D-211）。
 		var profile := UnitProfile.from_template(template, false)
+		profile.set_level(_resolve_enemy_level(index))
+		for skill_slot in range(profile.skill_enhancement_levels.size()):
+			profile.skill_enhancement_levels[skill_slot] = _resolve_enemy_skill_enhancement(
+				index, skill_slot)
 		var stat_scale := maxf(ai_enemy_stat_scale, 0.0)
 		profile.move_speed *= stat_scale
 		profile.attack_power *= stat_scale
 		_apply_profile(unit, profile)
 		_register_unit(unit, spawn, false, profile)
 		_tint(unit, enemy_color)
+
+
+## 本场敌方等级：正式流程读取当前轮与单位槽位的确定性等级；观察场、技能试验场与无 Run 调试为 1 级（D-224）。
+func _resolve_enemy_level(unit_slot: int = 0) -> int:
+	if _run != null and _run.tournament != null:
+		return _run.tournament.get_current_enemy_level(unit_slot)
+	return 1
+
+
+## 敌方技能以当前单位等级为基准，按 Run 种子、对手种子、单位与栏位确定性波动一级。
+## 返回内部强化等级（0 为技能 1 级）；观察场、试验场与无 Run 调试不强化（D-212）。
+func _resolve_enemy_skill_enhancement(unit_slot: int, skill_slot: int) -> int:
+	if _run == null or _run.tournament == null:
+		return 0
+	var base_level := _resolve_enemy_level(unit_slot)
+	return UnitProfile.get_enemy_skill_enhancement_level(
+		_run.run_seed, _opponent_seed, base_level, unit_slot, skill_slot
+	)
 
 
 ## 取某个敌方重生点槽位使用的角色模板：预设队伍按槽位顺序取角色；
@@ -2457,6 +2816,7 @@ func _enemy_template_for_slot(slot_index: int) -> CharacterTemplate:
 ## 把个体快照的数值写到单位上；必须在 add_child 前调用，保证攻击范围按新值同步。
 func _apply_profile(unit: Unit, profile: UnitProfile) -> void:
 	unit.display_name = profile.display_name
+	unit.tag = profile.tag
 	unit.move_speed = profile.move_speed
 	unit.attack_power = profile.attack_power
 	unit.max_health = profile.max_health
@@ -2464,9 +2824,7 @@ func _apply_profile(unit: Unit, profile: UnitProfile) -> void:
 	unit.strike_cooldown = profile.strike_cooldown
 	unit.configure_trait(profile.trait_config)
 	unit.configure_skill_slots(profile.skill_ids, SKILL_TABLE)
-	unit.configure_skill_enhancements(
-		profile.skill_enhancement_levels, UnitProfile.SKILL_ENHANCEMENT_COOLDOWN_REDUCTION_PER_LEVEL
-	)
+	unit.configure_skill_enhancements(profile.skill_enhancement_levels)
 	unit.set_level_progress(profile.level, profile.experience, profile.get_experience_to_next_level())
 
 
@@ -2539,7 +2897,7 @@ func _on_unit_damaged(amount: float, source: Unit) -> void:
 
 ## 给指定我方单位的 Run 个体增加经验；敌方、观察场与未映射单位不累积（D-070）。
 func _award_unit_experience(unit: Unit, amount: int) -> void:
-	if _run == null or unit == null or amount <= 0 or not is_instance_valid(unit):
+	if _training_ground_enabled or _run == null or unit == null or amount <= 0 or not is_instance_valid(unit):
 		return
 	var profile: UnitProfile = _unit_profiles.get(unit)
 	if profile == null or not _run.roster.has(profile):
@@ -2549,7 +2907,7 @@ func _award_unit_experience(unit: Unit, amount: int) -> void:
 
 ## 我方进球时给 Run 队伍全体成员增加经验（D-070）。
 func _award_team_experience(amount: int) -> void:
-	if _run == null or amount <= 0:
+	if _training_ground_enabled or _run == null or amount <= 0:
 		return
 	for profile in _run.roster:
 		_gain_profile_experience(profile, amount)
@@ -2620,11 +2978,13 @@ func get_match_player_stats() -> Array[Dictionary]:
 		if unit == null or not is_instance_valid(unit) or not _match_stats.has(unit):
 			continue
 		var stats: Dictionary = _match_stats[unit]
+		var own_profile: UnitProfile = _unit_profiles.get(unit) if unit.team == Unit.TEAM_OWN else null
 		var display_name := unit.display_name.strip_edges()
 		if display_name.is_empty():
 			display_name = "球员"
 		entries.append({
 			"display_name": display_name,
+			"profile_id": own_profile.id if own_profile != null else &"",
 			"is_own": unit.team == Unit.TEAM_OWN,
 			"is_user": unit is Player,
 			"damage_to_players": float(stats.get("damage_to_players", 0.0)),
@@ -2685,6 +3045,12 @@ func _on_goal_depleted(goal: Goal) -> void:
 	if _is_resetting or _is_finished or _is_paused:
 		return
 
+	if _training_ground_enabled:
+		# 训练场无比分与胜负：球门被击破后只播进球演出并自动归位。
+		if goal == left_goal or goal == right_goal:
+			_start_goal_reaction(goal, false)
+		return
+
 	if goal == left_goal:
 		_right_score += 1
 	elif goal == right_goal:
@@ -2698,16 +3064,14 @@ func _on_goal_depleted(goal: Goal) -> void:
 	if goal == right_goal:
 		_award_team_experience(100)
 
-	if _left_score >= score_to_win or _right_score >= score_to_win:
-		_finish_match()
-	else:
-		_start_goal_reaction(goal)
+	var is_final_goal := _left_score >= score_to_win or _right_score >= score_to_win
+	_start_goal_reaction(goal, is_final_goal)
 
 
 ## 球门命中时同步结算：球撞门给最后攻击球的我方单位 +50 经验（D-070、D-179），
 ## 并给攻击对方球门的球员记录 1 点破门数据（D-114）。
 func _on_goal_hit_scoring(by_ball: bool, attacker: Unit, goal: Goal) -> void:
-	if _is_finished or _is_paused:
+	if _training_ground_enabled or _is_finished or _is_paused:
 		return
 	var credited := attacker
 	if by_ball:
@@ -2762,8 +3126,8 @@ func _apply_shake_offset(progress: float) -> void:
 		_perspective_view.set_director_shake_offset(offset)
 
 
-## 进球（未达到结束比分）：不冻结场内物体，球与所有单位继续按缩放后的时间运动，同时把镜头推向球门。
-func _start_goal_reaction(goal: Goal) -> void:
+## 进球：不冻结场内物体，球与所有单位继续按缩放后的时间运动，同时把镜头推向球门；终局球在慢动作结束后直接结束比赛。
+func _start_goal_reaction(goal: Goal, finish_match_after_slow_motion: bool = false) -> void:
 	_is_resetting = true
 	_goal_sequence_active = true
 	_reset_overtime()
@@ -2797,7 +3161,7 @@ func _start_goal_reaction(goal: Goal) -> void:
 			goal_camera_zoom,
 			goal_slow_motion_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	tween.tween_method(_apply_slow_motion_scale, goal_slow_motion_scale_start, goal_slow_motion_scale_end, goal_slow_motion_duration)
-	tween.chain().tween_callback(_finish_goal_reaction)
+	tween.chain().tween_callback(_finish_goal_reaction.bind(finish_match_after_slow_motion))
 
 
 ## 慢动作期间按真实时间推进地调整时间倍率；倍率越小，游戏时间越慢。
@@ -2806,12 +3170,17 @@ func _apply_slow_motion_scale(time_scale: float) -> void:
 	_apply_time_scale()
 
 
-## 慢动作结束：恢复正常时间倍率与物理，冻结并重置实体状态，在镜头回位的同时把球与角色复位，随后进入开球倒计时。
-func _finish_goal_reaction() -> void:
+## 慢动作结束：终局球直接结束比赛；其余进球恢复正常时间倍率，冻结并重置实体状态，随后回位并进入开球倒计时。
+func _finish_goal_reaction(finish_match_after_slow_motion: bool = false) -> void:
 	if _is_slow_motion:
 		_slow_motion_time_scale = 1.0
 		_apply_time_scale()
 		_is_slow_motion = false
+
+	if finish_match_after_slow_motion:
+		_camera_tween = null
+		_finish_match()
+		return
 
 	_freeze_entities()
 	# 开球重置时球会被移回重生点，旧位置的拖尾不应继续保留。
@@ -2829,10 +3198,14 @@ func _finish_goal_reaction() -> void:
 		var keep := _set_perspective_fit_target(_perspective_base_fit_target(), true)
 		var start_focus_offset: Vector2 = keep.get("focus_offset", Vector2.ZERO)
 		var start_zoom_factor := float(keep.get("zoom_factor", 1.0))
+		var start_pitch_angle := float(keep.get("pitch_angle", pitch_angle))
+		var target_pitch_angle := float(keep.get("target_pitch_angle", pitch_angle))
 		_tween_perspective_director_to_neutral(
 			tween,
 			start_focus_offset,
 			start_zoom_factor,
+			start_pitch_angle,
+			target_pitch_angle,
 			goal_camera_return_duration,
 			Tween.TRANS_SINE,
 			Tween.EASE_IN_OUT)
@@ -2842,7 +3215,8 @@ func _finish_goal_reaction() -> void:
 	for unit in _units:
 		var spawn: Marker2D = _unit_spawns[unit]
 		tween.tween_property(unit, "global_position", spawn.global_position, goal_camera_return_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tween.chain().tween_callback(_start_countdown)
+	# 训练场归位后直接恢复操作，不进入开球倒计时。
+	tween.chain().tween_callback(_finish_kickoff if _training_ground_enabled else _start_countdown)
 
 
 ## 任一方达到目标比分：冻结球与所有单位，停止开球流程，发出结束信号。
@@ -2925,7 +3299,7 @@ func _update_scoreboard() -> void:
 
 ## 每物理帧推进加时赛计时：只在正常比赛阶段累计；达到阈值后本次开球内只触发一次。
 func _advance_overtime(delta: float) -> void:
-	if _overtime_active or _is_resetting or _is_finished or _is_slow_motion or _is_paused or _skill_lab_enabled:
+	if _overtime_active or _is_resetting or _is_finished or _is_slow_motion or _is_paused or _skill_lab_enabled or _training_ground_enabled:
 		return
 	_overtime_elapsed += delta
 	if _overtime_elapsed >= overtime_threshold:

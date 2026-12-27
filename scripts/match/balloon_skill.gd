@@ -2,7 +2,8 @@ class_name BalloonSkill
 extends Skill
 
 ## 礼花气球：朝瞄准方向放出一只缓慢飘行的气球召唤物，只在墙上反弹，可越过屏障，会被弹力墙加速。
-## 气球随时间变大，自然到时爆炸；爆炸范围等于当前气球大小；不伤害队友。
+## 气球随时间变大，自然到时爆炸；爆炸范围等于当前气球大小，爆炸伤害、击退与对球初速按当前大小占最大半径的比例缩放，
+## 最小半径为 0%、最大半径为满额；不伤害队友。
 ## 作为召唤物拥有可被攻击的生命值并随时间衰减；生命值归零时提前消失，不触发爆炸。
 
 @export_group("礼花气球")
@@ -11,10 +12,10 @@ extends Skill
 @export var lifetime: float = 3.2
 @export var start_radius: float = 10.0
 @export var max_radius: float = 30.0
-## 爆炸命中敌人的轻攻击击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.2
 ## 撞到弹力墙反射后增加的固定速度。
 @export var bounce_wall_speed_bonus: float = 60.0
+## 爆炸范围视觉的持续时间，单位：秒；效果参考爆裂飞弹的爆炸范围亮显。
+@export var explosion_visual_duration: float = 0.2
 
 @export_group("礼花气球召唤物")
 ## 气球召唤物的生命上限与每秒自然生命衰减。
@@ -49,9 +50,9 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	balloon.max_radius = maxf(max_radius, balloon.start_radius)
 	balloon.damage = maxf(get_damage(unit), 0.0)
 	balloon.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	balloon.knockback_duration = maxf(knockback_duration, 0.0)
 	balloon.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	balloon.bounce_wall_speed_bonus = maxf(bounce_wall_speed_bonus, 0.0)
+	balloon.explosion_visual_duration = maxf(explosion_visual_duration, 0.0)
 	balloon.max_health = maxf(max_health, 1.0)
 	balloon.health_decay_per_second = maxf(health_decay_per_second, 0.0)
 	# 召唤物碰撞体需要在入树前存在，供生命值以外的普通攻击与技能按层 4 命中。

@@ -1,0 +1,142 @@
+[gd_resource type="Resource" script_class="MapPoolTable" format=3 uid="uid://wvoacvi8458c"]
+
+[ext_resource type="Script" uid="uid://djypy2r2s13ad" path="res://scripts/match/map_pool_table.gd" id="1_table"]
+[ext_resource type="Script" uid="uid://buwvjgjlyv8ad" path="res://scripts/match/map_pool.gd" id="1_wigss"]
+[ext_resource type="Script" uid="uid://bdc31vby05qnh" path="res://scripts/match/map_pool_entry.gd" id="2_yxpwc"]
+
+[sub_resource type="Resource" id="Resource_8nm6r"]
+resource_name = "central_walls"
+script = ExtResource("2_yxpwc")
+map_id = &"central_walls"
+
+[sub_resource type="Resource" id="Resource_oiiql"]
+resource_name = "standard"
+script = ExtResource("2_yxpwc")
+map_id = &"standard"
+
+[sub_resource type="Resource" id="Resource_qnlt8"]
+resource_name = "map_bounce"
+script = ExtResource("2_yxpwc")
+map_id = &"map_bounce"
+
+[sub_resource type="Resource" id="Resource_1me6o"]
+resource_name = "map_tilted"
+script = ExtResource("2_yxpwc")
+map_id = &"map_tilted"
+
+[sub_resource type="Resource" id="Resource_60fcs"]
+resource_name = "一级地图池"
+script = ExtResource("1_wigss")
+id = &"pool_1"
+display_name = "一级地图池"
+entries = Array[ExtResource("2_yxpwc")]([SubResource("Resource_8nm6r"), SubResource("Resource_oiiql"), SubResource("Resource_qnlt8"), SubResource("Resource_1me6o")])
+
+[sub_resource type="Resource" id="Resource_3cgpa"]
+resource_name = "wide_court"
+script = ExtResource("2_yxpwc")
+map_id = &"wide_court"
+
+[sub_resource type="Resource" id="Resource_8a5ay"]
+resource_name = "central_walls"
+script = ExtResource("2_yxpwc")
+map_id = &"central_walls"
+
+[sub_resource type="Resource" id="Resource_1odwm"]
+resource_name = "barrier_lanes"
+script = ExtResource("2_yxpwc")
+map_id = &"barrier_lanes"
+
+[sub_resource type="Resource" id="Resource_qj1rd"]
+resource_name = "standard"
+script = ExtResource("2_yxpwc")
+map_id = &"standard"
+
+[sub_resource type="Resource" id="Resource_x105b"]
+resource_name = "compact_court"
+script = ExtResource("2_yxpwc")
+map_id = &"compact_court"
+
+[sub_resource type="Resource" id="Resource_f8sda"]
+resource_name = "map_bounce"
+script = ExtResource("2_yxpwc")
+map_id = &"map_bounce"
+
+[sub_resource type="Resource" id="Resource_8fqqe"]
+resource_name = "map_tilted"
+script = ExtResource("2_yxpwc")
+map_id = &"map_tilted"
+
+[sub_resource type="Resource" id="Resource_kgq8v"]
+resource_name = "二级地图池"
+script = ExtResource("1_wigss")
+id = &"pool_2"
+display_name = "二级地图池"
+entries = Array[ExtResource("2_yxpwc")]([SubResource("Resource_3cgpa"), SubResource("Resource_8a5ay"), SubResource("Resource_1odwm"), SubResource("Resource_qj1rd"), SubResource("Resource_x105b"), SubResource("Resource_f8sda"), SubResource("Resource_8fqqe")])
+
+[sub_resource type="Resource" id="Resource_q3pps"]
+resource_name = "barrier_lanes"
+script = ExtResource("2_yxpwc")
+map_id = &"barrier_lanes"
+
+[sub_resource type="Resource" id="Resource_17qpc"]
+resource_name = "compact_court"
+script = ExtResource("2_yxpwc")
+map_id = &"compact_court"
+
+[sub_resource type="Resource" id="Resource_7cn6u"]
+resource_name = "map_tall"
+script = ExtResource("2_yxpwc")
+map_id = &"map_tall"
+
+[sub_resource type="Resource" id="Resource_syk7q"]
+resource_name = "map_big_curve"
+script = ExtResource("2_yxpwc")
+map_id = &"map_big_curve"
+
+[sub_resource type="Resource" id="Resource_wot1b"]
+resource_name = "三级地图池"
+script = ExtResource("1_wigss")
+id = &"pool_3"
+display_name = "三级地图池"
+entries = Array[ExtResource("2_yxpwc")]([SubResource("Resource_q3pps"), SubResource("Resource_17qpc"), SubResource("Resource_7cn6u"), SubResource("Resource_syk7q")])
+
+[sub_resource type="Resource" id="Resource_wigss"]
+resource_name = "map_fortress"
+script = ExtResource("2_yxpwc")
+map_id = &"map_fortress"
+
+[sub_resource type="Resource" id="Resource_ex3ju"]
+resource_name = "map_tall"
+script = ExtResource("2_yxpwc")
+map_id = &"map_tall"
+
+[sub_resource type="Resource" id="Resource_toqqo"]
+resource_name = "map_big_curve"
+script = ExtResource("2_yxpwc")
+map_id = &"map_big_curve"
+
+[sub_resource type="Resource" id="Resource_op4uh"]
+resource_name = "map_bouncy_pole"
+script = ExtResource("2_yxpwc")
+map_id = &"map_bouncy_pole"
+
+[sub_resource type="Resource" id="Resource_5p2k2"]
+resource_name = "compact_court"
+script = ExtResource("2_yxpwc")
+map_id = &"compact_court"
+
+[sub_resource type="Resource" id="Resource_4qg4y"]
+resource_name = "barrier_lanes"
+script = ExtResource("2_yxpwc")
+map_id = &"barrier_lanes"
+
+[sub_resource type="Resource" id="Resource_yxpwc"]
+resource_name = "四级地图池"
+script = ExtResource("1_wigss")
+id = &"pool_4"
+display_name = "四级地图池"
+entries = Array[ExtResource("2_yxpwc")]([SubResource("Resource_wigss"), SubResource("Resource_ex3ju"), SubResource("Resource_toqqo"), SubResource("Resource_op4uh"), SubResource("Resource_5p2k2"), SubResource("Resource_4qg4y")])
+
+[resource]
+script = ExtResource("1_table")
+pools = Array[ExtResource("1_wigss")]([SubResource("Resource_60fcs"), SubResource("Resource_kgq8v"), SubResource("Resource_wot1b"), SubResource("Resource_yxpwc")])

@@ -1250,6 +1250,8 @@ func _choose_projectile_target(
 						"angle_error": float(shot["angle_error"]),
 						"ball_value": float(route["value"]),
 						"enemy_value": float(blast["value"]),
+						"hit_point": hit_point,
+						"travel_time": float(ball_aim.get("time", 0.0)),
 						"actual_ball_contact": contact,
 					}
 					best_value = net

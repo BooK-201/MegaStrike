@@ -273,9 +273,11 @@ func _draw_cloud_hand(cloud: CloudHandSkill, fill: Color, outline: Color) -> voi
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-## 扫堂腿预览：以自身为中心的近身圆形范围。
+## 扫堂腿预览：以自身为中心的近身圆形范围，半径 = 施放者体型半径 × 体型范围系数。
 func _draw_sweep_leg(sweep: SweepLegSkill, fill: Color, outline: Color) -> void:
-	var radius := maxf(sweep.reach, 0.0)
+	if owner_unit == null:
+		return
+	var radius := sweep.get_attack_radius(owner_unit.get_body_radius())
 	if radius <= 0.0:
 		return
 	PitchDraw.circle(self, Vector2.ZERO, radius, fill)

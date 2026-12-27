@@ -17,7 +17,6 @@ var max_distance := 260.0
 var radius := 5.0
 var damage := 14.0
 var knockback_speed := 220.0
-var knockback_duration := 0.24
 var ball_kick_speed := 0.0
 var freeze_duration := 1.0
 var freeze_slow := 0.28
@@ -85,7 +84,6 @@ func _fire_spike() -> bool:
 	spike.radius = radius
 	spike.damage = damage
 	spike.knockback_speed = knockback_speed
-	spike.knockback_duration = knockback_duration
 	spike.ball_kick_speed = ball_kick_speed
 	spike.freeze_duration = freeze_duration
 	spike.freeze_slow = freeze_slow

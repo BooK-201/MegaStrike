@@ -7,6 +7,7 @@ extends Node
 
 const PITCH_SCENE: PackedScene = preload("res://scenes/match/pitch.tscn")
 const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_table.tres")
+const CHARACTER_POOL_TABLE: CharacterPoolTable = preload("res://scenes/match/character_pool_table.tres")
 const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
 const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
 const TEAM_TABLE: TeamTable = preload("res://scenes/match/team_table.tres")
@@ -21,6 +22,12 @@ const SPEED_OPTIONS: Array[float] = [1.0, 0.5, 0.25, 2.0]
 const UI_LAYER := 20
 ## 右侧信息面板宽度；球场画面只占用其余区域。
 const SIDEBAR_WIDTH := 336.0
+## 顶部调试栏高度；球场取景与右侧栏从它下方开始。
+const TOP_BAR_HEIGHT := 36.0
+## 试验场视角缩放范围与单步倍率：1.0 为默认取景，向上滚轮拉近，向下滚轮回到默认。
+const LAB_VIEW_ZOOM_MIN := 1.0
+const LAB_VIEW_ZOOM_MAX := 4.0
+const LAB_VIEW_ZOOM_STEP := 1.15
 ## 事件记录最多保留的条数。
 const EVENT_LIMIT := 80
 ## 回血事件的最小单次增幅；过滤逐帧缓慢恢复产生的细碎变化。
@@ -35,6 +42,8 @@ const MISSING_TEXT := "未放置"
 const SKILL_TABLE_PATH := "res://scenes/match/skill_table.tres"
 ## 角色表路径；“保存到角色表”按钮会直接写回这里。
 const CHARACTER_TABLE_PATH := "res://scenes/match/character_table.tres"
+## 角色池表路径；角色 id 改名影响池成员时随角色表一起写回。
+const CHARACTER_POOL_TABLE_PATH := "res://scenes/match/character_pool_table.tres"
 ## 队伍表与队伍资源目录；“保存到队伍表”会写回队伍表，并写回本次修改过的队伍文件。
 const TEAM_TABLE_PATH := "res://scenes/match/team_table.tres"
 const TEAMS_DIR := "res://scenes/match/teams"
@@ -51,17 +60,18 @@ const TAB_BALL := 3
 const TAB_TAGS := 4
 const TAB_DESCRIPTION := 5
 const TAB_INFO := 6
-## 角色设计页的可编辑数值字段：属性名、显示标签、分组、范围与步长。
+## 角色设计页的可编辑数值字段：属性名、显示标签、折叠分区（性格/属性）、范围与步长。
 const CHARACTER_NUMBER_FIELDS := [
-	{"property": "ai_aggression", "label": "好斗", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
-	{"property": "ai_showmanship", "label": "表现欲", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
-	{"property": "ai_teamwork", "label": "团队意识", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
-	{"property": "ai_composure", "label": "冷静", "group": "AI 性格", "min": 0.0, "max": 1.0, "step": 0.01},
-	{"property": "ai_chase_priority", "label": "追球主动性", "group": "AI 性格", "min": 0.05, "max": 1.0, "step": 0.01},
-	{"property": "move_speed", "label": "移动速度", "group": "基础属性", "min": 0.0, "max": 1000.0, "step": 0.01},
-	{"property": "attack_power", "label": "攻击力", "group": "基础属性", "min": 0.0, "max": 1000.0, "step": 0.01},
-	{"property": "body_scale", "label": "体型倍率", "group": "基础属性", "min": 0.05, "max": 5.0, "step": 0.01},
-	{"property": "strike_cooldown", "label": "击打冷却", "group": "基础属性", "min": 0.0, "max": 10.0, "step": 0.01},
+	{"property": "ai_aggression", "label": "好斗", "group": "性格", "min": 0.0, "max": 1.0, "step": 0.01},
+	{"property": "ai_showmanship", "label": "表现欲", "group": "性格", "min": 0.0, "max": 1.0, "step": 0.01},
+	{"property": "ai_teamwork", "label": "团队意识", "group": "性格", "min": 0.0, "max": 1.0, "step": 0.01},
+	{"property": "ai_composure", "label": "冷静", "group": "性格", "min": 0.0, "max": 1.0, "step": 0.01},
+	{"property": "ai_chase_priority", "label": "追球主动性", "group": "性格", "min": 0.05, "max": 1.0, "step": 0.01},
+	{"property": "move_speed", "label": "移动速度", "group": "属性", "min": 0.0, "max": 1000.0, "step": 0.01},
+	{"property": "attack_power", "label": "攻击力", "group": "属性", "min": 0.0, "max": 1000.0, "step": 0.01},
+	{"property": "max_health", "label": "血量", "group": "属性", "min": 1.0, "max": 100000.0, "step": 1.0},
+	{"property": "body_scale", "label": "体型倍率", "group": "属性", "min": 0.05, "max": 5.0, "step": 0.01},
+	{"property": "strike_cooldown", "label": "击打冷却", "group": "属性", "min": 0.0, "max": 10.0, "step": 0.01},
 ]
 ## “球”页可编辑的球节点参数：属性名、显示标签、类型、分组与输入范围/步长。
 const BALL_TUNE_FIELDS := [
@@ -76,6 +86,131 @@ const BALL_TUNE_FIELDS := [
 	{"property": "trail_color", "label": "拖尾颜色", "group": "拖尾与外观", "type": TYPE_COLOR},
 	{"property": "overtime_color", "label": "加时赛颜色", "group": "拖尾与外观", "type": TYPE_COLOR},
 ]
+## 技能“数值”页可调参数的中文显示名：只用于界面显示，不改变英文导出变量名；未登记的字段回退为原字段名。
+const TUNE_PARAM_LABELS := {
+	"acceleration_time": "加速时间",
+	"activation_cost": "激活所需热量",
+	"arc_degrees": "扇形角度",
+	"attack_radius": "攻击半径",
+	"attack_radius_extension": "攻击范围外扩",
+	"barrier_count": "屏障数量",
+	"barrier_length": "屏障长度",
+	"barrier_radius": "屏障半径",
+	"barrier_spawn_distance": "屏障生成距离",
+	"barrier_thickness": "屏障厚度",
+	"base_damage": "基础伤害",
+	"bounce_wall_speed_bonus": "弹力墙加速",
+	"burn_damage": "灼伤伤害",
+	"burn_duration": "灼伤时长",
+	"burn_tick_interval": "灼伤间隔",
+	"capture_area_scale": "撞人判定倍率",
+	"cast_range": "施放距离",
+	"chain_base_damage": "连锁基础伤害",
+	"chain_damage_multiplier": "连锁伤害倍率",
+	"chain_radius": "连锁半径",
+	"chain_visual_duration": "连锁特效时长",
+	"charge_duration": "冲锋时长",
+	"charge_speed": "冲锋速度",
+	"charge_time": "蓄力时间",
+	"clear_speed": "解围球速",
+	"cooldown": "冷却",
+	"damage_multiplier": "伤害倍率",
+	"dash_duration": "突进时长",
+	"dash_speed": "突进速度",
+	"deceleration": "减速度",
+	"deploy_distance": "最大部署距离",
+	"deploy_search_step": "部署搜索步长",
+	"dog_body_scale": "狗狗体型倍率",
+	"dog_clear_speed": "狗狗解围球速",
+	"dog_health_decay_per_second": "狗狗每秒生命衰减",
+	"dog_kick_cooldown": "狗狗踢球间隔",
+	"dog_max_health": "狗狗生命上限",
+	"dog_move_speed": "狗狗移动速度",
+	"dog_pass_speed": "狗狗传球球速",
+	"dog_shot_speed": "狗狗射门球速",
+	"duration": "持续时间",
+	"explosion_radius": "爆炸半径",
+	"explosion_visual_duration": "爆炸特效时长",
+	"fade_duration": "淡出时长",
+	"flight_speed": "飘行速度",
+	"freeze_duration": "冰冻时长",
+	"freeze_slow": "冰冻减速比例",
+	"heal_amount": "治疗量",
+	"health_decay_per_second": "每秒生命衰减",
+	"heat_drain_per_second": "每秒热量消耗",
+	"heat_gain_on_ball_hit": "击球热量获取",
+	"heat_gain_per_second": "每秒热量获取",
+	"hit_radius_padding": "命中范围加成",
+	"hit_visual_duration": "命中特效时长",
+	"hold_duration": "包裹时长",
+	"hop_count": "连续跳跃次数",
+	"hop_duration": "单跳滞空时间",
+	"jump_duration": "滞空时间",
+	"kick_cooldown": "踢球间隔",
+	"kick_duration": "冲刺时长",
+	"kick_speed": "冲刺速度",
+	"knockback_multiplier": "击退倍率",
+	"landing_radius": "落地范围半径",
+	"lifesteal_ratio": "吸血比例",
+	"lifetime": "存在时间",
+	"max_active_dogs": "狗狗数量上限",
+	"max_active_turrets": "炮台上限",
+	"max_distance": "最大距离",
+	"max_duration": "最长持续时间",
+	"max_heat": "热量上限",
+	"max_health": "生命上限",
+	"max_radius": "最大半径",
+	"max_turn_radians_per_second": "最大转向角速度",
+	"min_deploy_distance": "最小部署距离",
+	"min_radius": "最小半径",
+	"offset_distance": "偏移距离",
+	"pass_speed": "传球球速",
+	"placement_radius": "部署半径",
+	"projectile_length": "投射物长度",
+	"projectile_radius": "投射物半径",
+	"projectile_speed": "投射物速度",
+	"projectile_width": "投射物宽度",
+	"pulse_count": "脉冲次数",
+	"pulse_interval": "脉冲间隔",
+	"pulse_radius": "冲击半径",
+	"pulse_visual_duration": "冲击特效时长",
+	"radius": "范围半径",
+	"reach": "攻击距离",
+	"reach_multiplier": "体型范围系数",
+	"recovery_duration": "后摇时长",
+	"recovery_time": "后摇时长",
+	"return_speed": "回程速度",
+	"ring_duration": "圆环持续时间",
+	"ring_radius": "圆环半径",
+	"roll_duration": "最长滚动时间",
+	"roll_speed": "滚动速度",
+	"shot_count": "飞弹数量",
+	"shot_interval": "发射间隔",
+	"shot_speed": "射门球速",
+	"spawn_distance": "生成距离",
+	"speed_multiplier": "速度倍率",
+	"spike_count": "冰锥数量",
+	"start_radius": "初始半径",
+	"stop_time": "惯性减速时长",
+	"strip_width": "连接条宽度",
+	"teleport_to_path_end": "瞬移到终点",
+	"throw_speed": "投掷速度",
+	"travel_speed": "飞行速度",
+	"turret_fire_interval": "炮台射击间隔",
+	"turret_fire_range": "炮台射程",
+	"turret_health_decay_per_second": "炮台每秒生命衰减",
+	"turret_max_health": "炮台生命上限",
+	"turret_projectile_max_distance": "炮台射弹最大距离",
+	"turret_projectile_speed": "炮台射弹速度",
+	"turret_startup_time": "炮台启动时间",
+	"turn_radians_per_second": "转向角速度",
+	"visual_duration": "特效时长",
+	"wall_slam_stun_duration": "撞墙眩晕时长",
+	"width": "宽度",
+	"width_scale": "路径宽度倍率",
+	"windup_move_speed_multiplier": "前摇移速倍率",
+	"windup_time": "前摇时长",
+}
 
 ## 球场所在的世界节点；子节点按暂停状态一起停止。
 var _world: Node2D
@@ -84,11 +219,20 @@ var _ui_root: Control
 ## 根窗口与进入场景前的内容缩放设置；离开场景时还原。
 var _window: Window
 var _saved_content_scale_mode := Window.CONTENT_SCALE_MODE_DISABLED
-var _saved_content_scale_aspect := Window.CONTENT_SCALE_ASPECT_KEEP
+var _saved_content_scale_aspect := Window.CONTENT_SCALE_ASPECT_EXPAND
 var _saved_content_scale_size := Vector2i.ZERO
 var _saved_content_scale_factor := 1.0
 ## 当前试验用球场；重建时会替换。
 var _pitch: Pitch
+## 当前视角缩放倍数；1.0 为默认取景，R 重置、布置模式与重建球场后保持。
+var _view_zoom := 1.0
+## 当前视角相对默认取景的平面平移偏移；零为默认居中，R 重置、布置模式与重建球场后保持。
+var _view_pan := Vector2.ZERO
+## 是否正在用 Alt+左键拖动平移视角，以及上一次鼠标的视口坐标。
+var _view_panning := false
+var _view_pan_last_screen := Vector2.ZERO
+## 拖动平移开始时是否由本工具临时关闭了施放者键鼠输入；松开后只恢复这种情况。
+var _view_pan_restore_player_input := false
 
 ## 角色模板、技能选项（第 0 项为空栏位）与当前角色。
 var _characters: Array[CharacterTemplate] = []
@@ -118,18 +262,24 @@ var _tuning_dirty := false
 var _ball_values := {}
 ## 是否有尚未写回球场景的球参数修改。
 var _ball_dirty := false
-## 试验场战斗参数：攻击力球速影响与基础击退参数；即时应用到本场全部试验单位，不写入场景。
+## 试验场战斗参数：攻击力球速影响、基础击退参数、击退衰减时间与击退停止速度；即时应用到本场全部试验单位，不写入场景。
 var _attack_power_speed_influence := 0.0
 var _base_knockback_strength := 0.0
+var _knockback_decay_time := 0.0
+var _knockback_stop_speed := 0.0
 var _attack_influence_spin: SpinBox
 var _base_knockback_spin: SpinBox
+var _knockback_decay_time_spin: SpinBox
+var _knockback_stop_speed_spin: SpinBox
 ## 是否有尚未写回角色表的角色修改（属性、描述、名称、特质或默认技能）。
 var _character_dirty := false
 ## 是否有尚未写回队伍表的队伍修改；_dirty_teams 记录具体需要写回文件的队伍。
 var _team_dirty := false
 var _dirty_teams: Array[TeamPreset] = []
-## 角色 id 改名后，角色表与引用它的队伍文件必须一起写回；在成功写回前保持为 true。
+## 角色 id 改名后，角色表与引用它的队伍文件、角色池表必须一起写回；在成功写回前保持为 true。
 var _character_id_changed := false
+## 本次改名是否影响了角色池成员；只在确有池引用变化时额外保存池表。
+var _character_pool_references_changed := false
 ## 数值页最近一次操作提示（已应用、保存结果）。
 var _tune_notice := ""
 ## 无限冷却开关：开启时每帧清零施放者两个技能栏位的剩余冷却。
@@ -187,6 +337,8 @@ var _tag_rows_box: VBoxContainer
 var _tag_inputs: Array[LineEdit] = []
 ## 技能简介输入框：多行文本，即时写入当前技能的 description。
 var _description_input: TextEdit
+## 数值页“技能介绍”折叠栏输入框；与“简介”页编辑同一字段。
+var _tune_description_input: TextEdit
 ## 角色设计页：当前施放者对应的角色模板输入框、数值控件与摘要。
 var _character_summary_label: Label
 var _character_name_input: LineEdit
@@ -232,7 +384,7 @@ func _ready() -> void:
 	_create_pitch()
 
 
-## 让试验场界面与球场随窗口一起缩放；只改本场景打开期间的窗口设置，离开时还原。
+## 试验场界面与球场随窗口缩放；保持与全局一致的连续缩放规则（canvas_items + expand），离开时还原。
 func _apply_content_scale() -> void:
 	_window = get_window()
 	if _window == null:
@@ -242,7 +394,8 @@ func _apply_content_scale() -> void:
 	_saved_content_scale_size = _window.content_scale_size
 	_saved_content_scale_factor = _window.content_scale_factor
 	_window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
-	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	# 只拉宽/拉高时 UI 与文字大小不变，仅扩展可见范围；整体按基准视口连续缩放。
+	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	_window.content_scale_size = Vector2i(
 		int(ProjectSettings.get_setting("display/window/size/viewport_width")),
 		int(ProjectSettings.get_setting("display/window/size/viewport_height")))
@@ -257,6 +410,12 @@ func _restore_content_scale() -> void:
 	_window.content_scale_aspect = _saved_content_scale_aspect
 	_window.content_scale_size = _saved_content_scale_size
 	_window.content_scale_factor = _saved_content_scale_factor
+
+
+## 窗口失去焦点时结束视角拖动，避免松键事件丢失后施放者输入一直停用。
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_end_view_pan()
 
 
 ## 离开场景树时解除暂停并还原窗口缩放设置，避免影响随后运行的场景。
@@ -352,7 +511,8 @@ func _build_ui() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_ui_root = root
 
-	# 右侧分两块独立面板：上方控制面板，下方修改/信息面板，中间留空。
+	# 顶部栏显示播放/调试选项；右侧分两块独立面板：上方控制面板，下方修改/信息面板，中间留空。
+	_build_top_bar(root)
 	var column := VBoxContainer.new()
 	column.name = "SideColumn"
 	column.anchor_left = 1.0
@@ -360,7 +520,7 @@ func _build_ui() -> void:
 	column.anchor_bottom = 1.0
 	column.offset_left = -SIDEBAR_WIDTH + 4.0
 	column.offset_right = -4.0
-	column.offset_top = 4.0
+	column.offset_top = TOP_BAR_HEIGHT + 8.0
 	column.offset_bottom = -4.0
 	# 万一内容最小宽度超过侧栏宽度，也向左扩展，保证右边缘始终留在画面内。
 	column.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -374,6 +534,93 @@ func _build_ui() -> void:
 	_refresh_character_fields()
 	_refresh_team_fields()
 	_on_lower_tab_changed(_lower_tabs.current_tab)
+
+
+## 顶部调试栏：播放/场地控制与无限冷却、靶子、敌方失衡等调试开关。
+func _build_top_bar(root: Control) -> void:
+	var bar := PanelContainer.new()
+	bar.name = "TopBar"
+	bar.anchor_left = 0.0
+	bar.anchor_right = 1.0
+	bar.offset_left = 4.0
+	bar.offset_right = -4.0
+	bar.offset_top = 4.0
+	bar.offset_bottom = 4.0 + TOP_BAR_HEIGHT
+	root.add_child(bar)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 8)
+	margin.add_theme_constant_override("margin_right", 8)
+	margin.add_theme_constant_override("margin_top", 3)
+	margin.add_theme_constant_override("margin_bottom", 3)
+	bar.add_child(margin)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	margin.add_child(row)
+
+	_pause_button = _make_top_bar_button("暂停", _on_pause_pressed)
+	row.add_child(_pause_button)
+	_step_button = _make_top_bar_button("单步", _on_step_pressed)
+	row.add_child(_step_button)
+	_speed_button = _make_top_bar_button("速度 1x", _on_speed_pressed)
+	row.add_child(_speed_button)
+	_reset_button = _make_top_bar_button("重置（R）", _on_reset_pressed)
+	row.add_child(_reset_button)
+	_clear_cooldown_button = _make_top_bar_button("清空冷却", _on_clear_cooldown_pressed)
+	row.add_child(_clear_cooldown_button)
+	_layout_button = Button.new()
+	_layout_button.text = "布置靶子"
+	_layout_button.focus_mode = Control.FOCUS_NONE
+	_layout_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_layout_button.add_theme_font_size_override("font_size", 11)
+	_layout_button.toggle_mode = true
+	_layout_button.toggled.connect(_on_layout_toggled)
+	row.add_child(_layout_button)
+
+	row.add_child(VSeparator.new())
+	_infinite_cd_button = _make_checkbox("无限冷却", false, _on_infinite_cd_toggled)
+	row.add_child(_infinite_cd_button)
+	_enemy_check = _make_checkbox("敌方靶子", _enemy_enabled, _on_enemy_toggled)
+	row.add_child(_enemy_check)
+	_teammate_check = _make_checkbox("队友靶子", _teammate_enabled, _on_teammate_toggled)
+	row.add_child(_teammate_check)
+	row.add_child(VSeparator.new())
+	_enemy_imbalance_check = _make_checkbox("敌方失衡", _enemy_imbalanced, _on_enemy_imbalance_toggled)
+	row.add_child(_enemy_imbalance_check)
+
+
+func _make_top_bar_button(text: String, callback: Callable) -> Button:
+	var button := _make_button(text, callback)
+	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	return button
+
+
+## 创建可展开/收起的折叠分区：返回内容容器，点击标题切换显隐。
+func _make_collapsible_section(parent: Control, title: String, expanded: bool) -> VBoxContainer:
+	var header := Button.new()
+	header.name = "CollapsibleHeader"
+	header.focus_mode = Control.FOCUS_NONE
+	header.toggle_mode = true
+	header.flat = true
+	header.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_theme_font_size_override("font_size", 11)
+	header.set_pressed_no_signal(expanded)
+	header.text = _collapsible_section_title(title, expanded)
+	parent.add_child(header)
+	var body := VBoxContainer.new()
+	body.name = "CollapsibleBody"
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 3)
+	body.visible = expanded
+	parent.add_child(body)
+	header.toggled.connect(func(pressed: bool) -> void:
+		body.visible = pressed
+		header.text = _collapsible_section_title(title, pressed))
+	return body
+
+
+func _collapsible_section_title(title: String, expanded: bool) -> String:
+	return ("▼ " if expanded else "▶ ") + title
 
 
 ## 创建右侧独立面板并返回其内容容器；控制面板不纵向扩展，修改/信息面板占满剩余高度。
@@ -397,45 +644,9 @@ func _make_side_panel(parent: Control, panel_name: String, expand_vertical: bool
 	return box
 
 
-## 控制面板：只放播放/场地控制、靶子开关、施放者与两个技能栏位选择。
+## 右侧控制面板：施放者与两个技能栏位选择，以及可展开收起的全局参数栏位。
 func _build_control_panel(column: VBoxContainer) -> void:
 	var box := _make_side_panel(column, "ControlPanel", false)
-	var controls := GridContainer.new()
-	controls.columns = 3
-	controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_child(controls)
-	_pause_button = _make_button("暂停", _on_pause_pressed)
-	controls.add_child(_pause_button)
-	_step_button = _make_button("单步", _on_step_pressed)
-	controls.add_child(_step_button)
-	_speed_button = _make_button("速度 1x", _on_speed_pressed)
-	controls.add_child(_speed_button)
-	_reset_button = _make_button("重置（R）", _on_reset_pressed)
-	controls.add_child(_reset_button)
-	_clear_cooldown_button = _make_button("清空冷却", _on_clear_cooldown_pressed)
-	controls.add_child(_clear_cooldown_button)
-	_layout_button = Button.new()
-	_layout_button.text = "布置靶子"
-	_layout_button.focus_mode = Control.FOCUS_NONE
-	_layout_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_layout_button.add_theme_font_size_override("font_size", 11)
-	_layout_button.toggle_mode = true
-	_layout_button.toggled.connect(_on_layout_toggled)
-	controls.add_child(_layout_button)
-
-	var quick_row := HBoxContainer.new()
-	box.add_child(quick_row)
-	_infinite_cd_button = _make_checkbox("无限冷却", false, _on_infinite_cd_toggled)
-	quick_row.add_child(_infinite_cd_button)
-	_enemy_check = _make_checkbox("敌方靶子", _enemy_enabled, _on_enemy_toggled)
-	quick_row.add_child(_enemy_check)
-	_teammate_check = _make_checkbox("队友靶子", _teammate_enabled, _on_teammate_toggled)
-	quick_row.add_child(_teammate_check)
-
-	var imbalance_row := HBoxContainer.new()
-	box.add_child(imbalance_row)
-	_enemy_imbalance_check = _make_checkbox("敌方失衡", _enemy_imbalanced, _on_enemy_imbalance_toggled)
-	imbalance_row.add_child(_enemy_imbalance_check)
 
 	# 施放者选择：换角色后用该角色的默认技能重建场地。
 	var caster_row := HBoxContainer.new()
@@ -478,14 +689,21 @@ func _build_control_panel(column: VBoxContainer) -> void:
 		row.add_child(tune_button)
 		_skill_selectors.append(option)
 
-	# 战斗参数：即时作用于本场全部试验单位，用于观察攻击力—球速与击退强度。
+	# 全局参数：收到一个可展开/收起的栏位里，即时作用于本场全部试验单位。
+	var global_params := _make_collapsible_section(box, "全局参数", false)
 	_attack_influence_spin = _add_combat_param_row(
-		box, "攻击力球速影响", 0.0, 1.0, 0.01, _attack_power_speed_influence,
+		global_params, "攻击力球速影响", 0.0, 1.0, 0.01, _attack_power_speed_influence,
 		_on_attack_influence_changed)
 	_attack_influence_spin.allow_greater = false
 	_base_knockback_spin = _add_combat_param_row(
-		box, "基础击退参数", 0.0, 1000.0, 0.01, _base_knockback_strength,
+		global_params, "基础击退参数", 0.0, 1000.0, 0.01, _base_knockback_strength,
 		_on_base_knockback_changed)
+	_knockback_decay_time_spin = _add_combat_param_row(
+		global_params, "击退衰减时间", 0.0, 5.0, 0.01, _knockback_decay_time,
+		_on_knockback_decay_time_changed)
+	_knockback_stop_speed_spin = _add_combat_param_row(
+		global_params, "击退停止速度", 0.0, 1000.0, 1.0, _knockback_stop_speed,
+		_on_knockback_stop_speed_changed)
 
 
 ## 在控制面板追加一行战斗参数（标签 + 数值框）；返回值便于后续同步显示。
@@ -637,7 +855,7 @@ func _build_edit_panel(column: VBoxContainer) -> void:
 	save_row.add_child(_make_button("保存到技能表", _on_save_table_pressed))
 
 
-## 角色页：编辑当前施放者对应角色模板的名称、特质、描述、AI 性格与基础属性。
+## 角色页：分“基础信息 / 性格 / 属性”三个可折叠分区，编辑当前施放者对应角色模板。
 func _build_character_ui(parent: VBoxContainer) -> void:
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -649,12 +867,13 @@ func _build_character_ui(parent: VBoxContainer) -> void:
 	_character_fields_box.add_theme_constant_override("separation", 3)
 	scroll.add_child(_character_fields_box)
 
+	var info_box := _make_collapsible_section(_character_fields_box, "基础信息", true)
 	_character_summary_label = Label.new()
 	_character_summary_label.add_theme_font_size_override("font_size", 10)
 	_character_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_character_summary_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var character_header := HBoxContainer.new()
-	_character_fields_box.add_child(character_header)
+	info_box.add_child(character_header)
 	character_header.add_child(_character_summary_label)
 	var add_character_button := _make_button("新建角色", _on_add_character_pressed)
 	add_character_button.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -663,23 +882,23 @@ func _build_character_ui(parent: VBoxContainer) -> void:
 
 	_character_id_input = _make_id_line_edit(
 		"输入角色 ID（字母、数字、下划线）", _on_character_id_submitted, _on_character_id_focus_exited)
-	_character_fields_box.add_child(_make_labeled_row("ID", _character_id_input))
+	info_box.add_child(_make_labeled_row("ID", _character_id_input))
 	_character_name_input = _make_character_line_edit("输入角色名", _on_character_name_changed)
-	_character_fields_box.add_child(_make_labeled_row("名称", _character_name_input))
-	_character_tag_input = _make_character_line_edit("输入特质分类", _on_character_tag_changed)
-	_character_fields_box.add_child(_make_labeled_row("特质", _character_tag_input))
+	info_box.add_child(_make_labeled_row("名称", _character_name_input))
+	_character_tag_input = _make_character_line_edit("输入职业分类", _on_character_tag_changed)
+	info_box.add_child(_make_labeled_row("职业", _character_tag_input))
 	_character_trait_effect_option = OptionButton.new()
 	_character_trait_effect_option.add_theme_font_size_override("font_size", 10)
 	for type in TraitConfig.get_all_effect_types():
 		_character_trait_effect_option.add_item(TraitConfig.get_effect_type_name(type))
 	_fit_option_width(_character_trait_effect_option)
 	_character_trait_effect_option.item_selected.connect(_on_character_trait_effect_selected)
-	_character_fields_box.add_child(_make_labeled_row("特质效果", _character_trait_effect_option))
+	info_box.add_child(_make_labeled_row("特质效果", _character_trait_effect_option))
 
 	var description_label := Label.new()
 	description_label.text = "描述"
 	description_label.add_theme_font_size_override("font_size", 11)
-	_character_fields_box.add_child(description_label)
+	info_box.add_child(description_label)
 	_character_description_input = TextEdit.new()
 	_character_description_input.placeholder_text = "输入角色描述"
 	_character_description_input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
@@ -689,18 +908,18 @@ func _build_character_ui(parent: VBoxContainer) -> void:
 	_character_description_input.text_changed.connect(_on_character_description_changed)
 	_character_description_input.focus_entered.connect(_on_text_input_focus_entered)
 	_character_description_input.focus_exited.connect(_on_text_input_focus_exited)
-	_character_fields_box.add_child(_character_description_input)
+	info_box.add_child(_character_description_input)
 
-	var shown_groups := {}
+	var personality_box := _make_collapsible_section(_character_fields_box, "性格", true)
+	_add_character_number_group(personality_box, "性格")
+	var attribute_box := _make_collapsible_section(_character_fields_box, "属性", true)
+	_add_character_number_group(attribute_box, "属性")
+
+
+func _add_character_number_group(parent: VBoxContainer, group_title: String) -> void:
 	for info in CHARACTER_NUMBER_FIELDS:
-		var group_title := String(info["group"])
-		if not shown_groups.has(group_title):
-			shown_groups[group_title] = true
-			var group_label := Label.new()
-			group_label.text = group_title
-			group_label.add_theme_font_size_override("font_size", 11)
-			_character_fields_box.add_child(group_label)
-		_add_character_number_row(info)
+		if String(info["group"]) == group_title:
+			_add_character_number_row(parent, info)
 
 
 ## 角色页的单行文本输入框：与技能简介、词条共用“聚焦时暂停施放者输入”的焦点回调。
@@ -740,10 +959,10 @@ func _make_labeled_row(text: String, control: Control) -> HBoxContainer:
 	return row
 
 
-func _add_character_number_row(info: Dictionary) -> void:
+func _add_character_number_row(parent: VBoxContainer, info: Dictionary) -> void:
 	var prop_name := String(info["property"])
 	var row := HBoxContainer.new()
-	_character_fields_box.add_child(row)
+	parent.add_child(row)
 	var label := Label.new()
 	label.text = String(info["label"])
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1212,6 +1431,8 @@ func _load_combat_values() -> void:
 		return
 	_attack_power_speed_influence = probe.attack_power_speed_influence
 	_base_knockback_strength = probe.base_knockback_strength
+	_knockback_decay_time = probe.knockback_decay_time
+	_knockback_stop_speed = probe.knockback_stop_speed
 	probe.free()
 
 
@@ -1224,6 +1445,8 @@ func _apply_combat_values() -> void:
 			continue
 		unit.attack_power_speed_influence = _attack_power_speed_influence
 		unit.base_knockback_strength = _base_knockback_strength
+		unit.knockback_decay_time = _knockback_decay_time
+		unit.knockback_stop_speed = _knockback_stop_speed
 
 
 func _on_attack_influence_changed(value: float) -> void:
@@ -1241,6 +1464,24 @@ func _on_base_knockback_changed(value: float) -> void:
 	_base_knockback_strength = value
 	_apply_combat_values()
 	_tune_notice = "已应用：基础击退参数 = %.2f（仅本次技能试验场）" % value
+	_refresh_tuning_status()
+
+
+func _on_knockback_decay_time_changed(value: float) -> void:
+	if _syncing_ui:
+		return
+	_knockback_decay_time = value
+	_apply_combat_values()
+	_tune_notice = "已应用：击退衰减时间 = %.2f（仅本次技能试验场）" % value
+	_refresh_tuning_status()
+
+
+func _on_knockback_stop_speed_changed(value: float) -> void:
+	if _syncing_ui:
+		return
+	_knockback_stop_speed = value
+	_apply_combat_values()
+	_tune_notice = "已应用：击退停止速度 = %.2f（仅本次技能试验场）" % value
 	_refresh_tuning_status()
 
 
@@ -1422,6 +1663,12 @@ func _get_tune_skill() -> Skill:
 	return _selected_skills[_tune_slot]
 
 
+## 可调参数的界面显示名：只取中文名（不附说明）；嵌套字段“资源.字段”按最后一段查。
+func _tune_param_label(prop_name: String) -> String:
+	var field_name := prop_name.get_slice(".", prop_name.get_slice_count(".") - 1)
+	return String(TUNE_PARAM_LABELS.get(field_name, field_name))
+
+
 ## 列出某技能的数值 / 布尔导出参数（@export 的脚本变量，跳过名字、词条等非数值字段）；
 ## 资源型导出参数（如共享的史莱姆召唤物配置）把其数值 / 布尔字段展开为“属性名.字段名”。
 func _editable_properties(skill: Skill) -> Array[Dictionary]:
@@ -1437,11 +1684,15 @@ func _editable_properties(skill: Skill) -> Array[Dictionary]:
 		if prop_name.is_empty():
 			continue
 		if prop_type == TYPE_FLOAT or prop_type == TYPE_INT or prop_type == TYPE_BOOL:
-			if prop_name == "cooldown" or prop_name == "damage_multiplier" \
-					or prop_name == "knockback_multiplier":
-				base_defs.append({"name": prop_name, "type": prop_type})
+			if prop_name == "cooldown" or prop_name == "base_damage" \
+					or prop_name == "damage_multiplier" or prop_name == "knockback_multiplier":
+				base_defs.append({
+					"name": prop_name, "type": prop_type,
+					"label": _tune_param_label(prop_name), "common": true})
 			else:
-				subclass_defs.append({"name": prop_name, "type": prop_type})
+				subclass_defs.append({
+					"name": prop_name, "type": prop_type,
+					"label": _tune_param_label(prop_name), "common": false})
 			continue
 		if prop_type != TYPE_OBJECT:
 			continue
@@ -1466,15 +1717,17 @@ func _editable_properties(skill: Skill) -> Array[Dictionary]:
 			subclass_defs.append({
 				"name": "%s.%s" % [prop_name, sub_name],
 				"type": sub_type,
-				"label": sub_name,
+				"label": _tune_param_label(sub_name),
 				"group": nested_group,
+				"common": false,
 			})
 	result.append_array(base_defs)
 	result.append_array(subclass_defs)
 	return result
 
 
-## 重建数值页字段列表：只显示当前栏位实际装备的技能；冷却排第一，再列技能参数。
+## 重建数值页字段列表：只显示当前栏位实际装备的技能；通用数值与技能特有参数各收入一个折叠栏，
+## 末尾再提供一个可折叠的技能介绍输入区。
 func _refresh_tune_fields() -> void:
 	if _tune_fields_box == null:
 		return
@@ -1482,6 +1735,7 @@ func _refresh_tune_fields() -> void:
 	for child in _tune_fields_box.get_children():
 		_tune_fields_box.remove_child(child)
 		child.queue_free()
+	_tune_description_input = null
 	_tag_inputs.clear()
 	if _tag_rows_box != null:
 		for child in _tag_rows_box.get_children():
@@ -1505,7 +1759,7 @@ func _refresh_tune_fields() -> void:
 	for info in defs:
 		defs_by_name[String(info["name"])] = info
 
-	# 属性列表里导出变量先于基类变量出现；先记下每个参数所属的导出分组，再按“冷却 → 技能参数”的顺序排。
+	# 属性列表里导出变量先于基类变量出现；先记下每个参数所属的导出分组，供技能特有参数分组显示。
 	var group_by_prop := {}
 	var current_group := ""
 	for entry in skill.get_property_list():
@@ -1516,20 +1770,24 @@ func _refresh_tune_fields() -> void:
 		var prop_name := String(entry.get("name", ""))
 		if defs_by_name.has(prop_name):
 			group_by_prop[prop_name] = current_group
-	if group_by_prop.has("cooldown"):
-		group_by_prop["cooldown"] = ""
 	_syncing_ui = true
+	var common_box := _make_collapsible_section(_tune_fields_box, "通用数值", true)
+	var specific_box := _make_collapsible_section(_tune_fields_box, "技能特有", true)
 	var shown_groups := {}
 	for info in defs:
 		var prop_name := String(info["name"])
+		if bool(info.get("common", false)):
+			_add_tune_field_row(skill, info, common_box)
+			continue
 		var group_title := String(group_by_prop.get(prop_name, String(info.get("group", ""))))
 		if not group_title.is_empty() and not shown_groups.has(group_title):
 			shown_groups[group_title] = true
 			var group_label := Label.new()
 			group_label.text = group_title
 			group_label.add_theme_font_size_override("font_size", 11)
-			_tune_fields_box.add_child(group_label)
-		_add_tune_field_row(skill, info)
+			specific_box.add_child(group_label)
+		_add_tune_field_row(skill, info, specific_box)
+	_build_tune_description_section(skill)
 	for tag in skill.tags:
 		_append_tag_row(skill, String(tag))
 	if _description_input != null:
@@ -1538,13 +1796,30 @@ func _refresh_tune_fields() -> void:
 	_refresh_tuning_status()
 
 
-func _add_tune_field_row(skill: Skill, info: Dictionary) -> void:
+## 数值页的“技能介绍”折叠栏：多行文本框即时写入当前技能 description，与“简介”页同步。
+func _build_tune_description_section(skill: Skill) -> void:
+	var description_box := _make_collapsible_section(_tune_fields_box, "技能介绍", true)
+	var input := TextEdit.new()
+	input.placeholder_text = "输入技能介绍"
+	input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	input.custom_minimum_size = Vector2(0.0, 72.0)
+	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	input.add_theme_font_size_override("font_size", 10)
+	input.text = skill.description
+	input.text_changed.connect(_on_tune_description_text_changed)
+	input.focus_entered.connect(_on_text_input_focus_entered)
+	input.focus_exited.connect(_on_text_input_focus_exited)
+	description_box.add_child(input)
+	_tune_description_input = input
+
+
+func _add_tune_field_row(skill: Skill, info: Dictionary, parent: Control) -> void:
 	var prop_name := String(info["name"])
 	var prop_type := int(info["type"])
 	var row := HBoxContainer.new()
-	_tune_fields_box.add_child(row)
+	parent.add_child(row)
 	var label := Label.new()
-	label.text = String(info.get("label", prop_name))
+	label.text = String(info.get("label", _tune_param_label(prop_name)))
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.add_theme_font_size_override("font_size", 10)
 	row.add_child(label)
@@ -1598,6 +1873,7 @@ func _append_tag_row(skill: Skill, text: String) -> LineEdit:
 
 ## 编辑词条或简介文本框时暂停施放者的键鼠输入，避免输入字母时同时移动或释放技能；离开文本框后恢复。
 func _on_text_input_focus_entered() -> void:
+	_view_pan_restore_player_input = false
 	if _pitch != null and is_instance_valid(_pitch) and _pitch.player != null:
 		_pitch.player.input_enabled = false
 		_pitch.player.move_in_direction(Vector2.ZERO)
@@ -1608,6 +1884,33 @@ func _on_text_input_focus_exited() -> void:
 
 
 func _restore_player_input() -> void:
+	if _view_panning:
+		_view_pan_restore_player_input = true
+		return
+	if _pitch != null and is_instance_valid(_pitch) and _pitch.player != null and is_instance_valid(_pitch.player):
+		_pitch.player.input_enabled = true
+
+
+## 开始拖动平移时暂时关闭施放者键鼠输入，避免 Alt+左键被当成击打；只记录开始时启用的输入。
+func _begin_view_pan() -> void:
+	_view_pan_restore_player_input = false
+	if _pitch == null or not is_instance_valid(_pitch) or _pitch.player == null or not is_instance_valid(_pitch.player):
+		return
+	if _pitch.player.input_enabled:
+		_view_pan_restore_player_input = true
+		_pitch.player.input_enabled = false
+		_pitch.player.move_in_direction(Vector2.ZERO)
+
+
+## 结束拖动平移并恢复由本次拖动关闭的施放者输入；文本框仍聚焦时不恢复。
+func _end_view_pan() -> void:
+	_view_panning = false
+	if not _view_pan_restore_player_input:
+		return
+	_view_pan_restore_player_input = false
+	var focus_owner := get_viewport().gui_get_focus_owner()
+	if focus_owner is LineEdit or focus_owner is TextEdit:
+		return
 	if _pitch != null and is_instance_valid(_pitch) and _pitch.player != null and is_instance_valid(_pitch.player):
 		_pitch.player.input_enabled = true
 
@@ -1669,12 +1972,30 @@ func _apply_tag_inputs_to_skill(skill: Skill) -> void:
 
 ## 简介输入框：文本即时写入共享技能资源的 description，与词条共用保存按钮。
 func _on_description_text_changed() -> void:
-	if _syncing_ui or _description_input == null:
+	_apply_description_text(_description_input)
+
+
+## 数值页“技能介绍”折叠栏输入框：与“简介”页编辑同一字段。
+func _on_tune_description_text_changed() -> void:
+	_apply_description_text(_tune_description_input)
+
+
+## 把来源文本框的内容写入当前技能简介，并同步另一处简介输入框。
+func _apply_description_text(source: TextEdit) -> void:
+	if _syncing_ui or source == null or not is_instance_valid(source):
 		return
 	var skill := _get_tune_skill()
 	if skill == null:
 		return
-	skill.description = _description_input.text
+	skill.description = source.text
+	_syncing_ui = true
+	if _description_input != null and is_instance_valid(_description_input) \
+			and _description_input != source and _description_input.text != source.text:
+		_description_input.text = source.text
+	if _tune_description_input != null and is_instance_valid(_tune_description_input) \
+			and _tune_description_input != source and _tune_description_input.text != source.text:
+		_tune_description_input.text = source.text
+	_syncing_ui = false
 	_tuning_dirty = true
 	var text := skill.description.strip_edges()
 	if text.is_empty():
@@ -1731,7 +2052,7 @@ func _on_tune_value_changed(value: float, prop_name: String, prop_type: int, ski
 		new_value = int(round(value))
 	_set_tune_value(skill, prop_name, new_value)
 	_tuning_dirty = true
-	_tune_notice = "已应用：%s.%s = %s（之后的释放生效）" % [_skill_display_name(skill), prop_name, str(new_value)]
+	_tune_notice = "已应用：%s.%s = %s（之后的释放生效）" % [_skill_display_name(skill), _tune_param_label(prop_name), str(new_value)]
 	_refresh_tuning_status()
 
 
@@ -1743,7 +2064,7 @@ func _on_tune_bool_changed(pressed: bool, prop_name: String, skill_id: StringNam
 		return
 	_set_tune_value(skill, prop_name, pressed)
 	_tuning_dirty = true
-	_tune_notice = "已应用：%s.%s = %s（之后的释放生效）" % [_skill_display_name(skill), prop_name, str(pressed)]
+	_tune_notice = "已应用：%s.%s = %s（之后的释放生效）" % [_skill_display_name(skill), _tune_param_label(prop_name), str(pressed)]
 	_refresh_tuning_status()
 
 
@@ -1900,12 +2221,14 @@ func _save_team_state() -> String:
 	return ""
 
 
-## 角色 id 改动后，角色表与引用它的队伍文件必须一起落盘；任一写入失败时恢复写入前的文件。
-## 成功返回空字符串并清除角色表、队伍表的未保存标记；失败返回给用户看的原因。
+## 角色 id 改动后，角色表与引用它的队伍文件、角色池表必须一起落盘；任一写入失败时恢复写入前的文件。
+## 成功返回空字符串并清除相关未保存标记；失败返回给用户看的原因。
 func _save_character_and_team_tables() -> String:
 	var save_teams: Array[TeamPreset] = []
 	var team_paths: Array[String] = []
 	var paths: Array[String] = [CHARACTER_TABLE_PATH, TEAM_TABLE_PATH]
+	if _character_pool_references_changed:
+		paths.append(CHARACTER_POOL_TABLE_PATH)
 	for team in _dirty_teams:
 		if team == null:
 			continue
@@ -1930,10 +2253,16 @@ func _save_character_and_team_tables() -> String:
 	if character_error != OK:
 		_restore_files(snapshots)
 		return "角色表文件未能写入（错误码 %d），已恢复保存前的文件" % character_error
+	if _character_pool_references_changed:
+		var pool_error := ResourceSaver.save(CHARACTER_POOL_TABLE, CHARACTER_POOL_TABLE_PATH)
+		if pool_error != OK:
+			_restore_files(snapshots)
+			return "角色池表文件未能写入（错误码 %d），已恢复保存前的文件" % pool_error
 	_dirty_teams.clear()
 	_team_dirty = false
 	_character_dirty = false
 	_character_id_changed = false
+	_character_pool_references_changed = false
 	return ""
 
 
@@ -2189,7 +2518,7 @@ func _refresh_caster_option_text() -> void:
 
 
 ## 把当前角色模板中会影响当前施放者的属性立即应用到场上单位。
-## 名称、移动速度、攻击力、击打冷却与体型倍率直接写入；体型变化后重算碰撞、外观与攻击范围。
+## 名称、移动速度、攻击力、血量、击打冷却与体型倍率直接写入；血量变化时回满，体型变化后重算碰撞、外观与攻击范围。
 func _apply_character_design_to_caster() -> void:
 	if _pitch == null or not is_instance_valid(_pitch) or _pitch.player == null:
 		return
@@ -2200,6 +2529,14 @@ func _apply_character_design_to_caster() -> void:
 	caster.display_name = character.name
 	caster.move_speed = character.move_speed
 	caster.attack_power = character.attack_power
+	var new_max_health := maxf(character.max_health, 1.0)
+	if not is_equal_approx(caster.max_health, new_max_health):
+		var was_resetting := _resetting
+		_resetting = true
+		caster.max_health = new_max_health
+		caster.reset_health()
+		_health_prev[caster] = caster.get_health()
+		_resetting = was_resetting
 	caster.body_scale = character.body_scale
 	caster.strike_cooldown = character.strike_cooldown
 	caster.configure_trait(character.get_resolved_trait_config())
@@ -2254,21 +2591,24 @@ func _apply_character_id_input() -> void:
 		if team_changed:
 			_mark_team_dirty(team)
 			changed_teams += 1
-	if changed_teams > 0:
-		# 角色表与这些队伍文件必须同一次写回；单独保存任一表时都会走成对保存。
+	var changed_pool_entries := CHARACTER_POOL_TABLE.rename_character_id(old_id, new_id)
+	if changed_teams > 0 or changed_pool_entries > 0:
+		# 角色表与这些引用文件必须同一次写回；单独保存任一表时都会走联动保存。
 		_character_id_changed = true
+	if changed_pool_entries > 0:
+		_character_pool_references_changed = true
 	_character_id_input.text = candidate
 	_refresh_caster_option_text()
 	_refresh_character_summary()
 	_refresh_team_slot_options()
 	_refresh_team_summary()
-	_tune_notice = "已应用：角色 ID %s → %s（同步更新 %d 支队伍的成员引用）" % [
-		String(old_id), candidate, changed_teams]
-	if changed_teams > 0:
-		_tune_notice += "；保存时角色表与队伍文件一起写回"
+	_tune_notice = "已应用：角色 ID %s → %s（同步更新 %d 支队伍、%d 处池成员引用）" % [
+		String(old_id), candidate, changed_teams, changed_pool_entries]
+	if changed_teams > 0 or changed_pool_entries > 0:
+		_tune_notice += "；保存时角色表与受影响的引用数据一起写回"
 	_refresh_tuning_status()
-	_append_event("角色 ID 改名：%s → %s（同步更新 %d 支队伍）" % [
-		String(old_id), candidate, changed_teams])
+	_append_event("角色 ID 改名：%s → %s（同步更新 %d 支队伍、%d 处池成员）" % [
+		String(old_id), candidate, changed_teams, changed_pool_entries])
 
 
 func _on_character_name_changed(new_text: String) -> void:
@@ -2431,6 +2771,7 @@ func _slot_label(slot: int) -> String:
 
 ## 按当前设置重建试验球场：保留已选技能、角色、靶子开关、暂停状态与速度。
 func _create_pitch() -> void:
+	_end_view_pan()
 	_drag_target = null
 	if _pitch != null and is_instance_valid(_pitch):
 		_world.remove_child(_pitch)
@@ -2456,7 +2797,7 @@ func _create_pitch() -> void:
 	_world.add_child(_pitch)
 	_pitch.set_observation_hud_visible(false)
 	_pitch.set_observation_time_scale(_current_speed())
-	_pitch.set_observation_view_area(_lab_view_area())
+	_apply_lab_view()
 	_apply_ball_values()
 	_apply_combat_values()
 
@@ -2506,15 +2847,26 @@ func _current_speed() -> float:
 	return SPEED_OPTIONS[_speed_index]
 
 
-## 技能试验场可用区域：右侧面板宽度之外的全部视口。
+## 技能试验场可用区域：顶部栏下方、右侧面板宽度之外的区域。
 func _lab_view_area() -> Rect2:
 	var viewport_size := get_viewport().get_visible_rect().size
-	return Rect2(Vector2.ZERO, Vector2(maxf(viewport_size.x - SIDEBAR_WIDTH, 1.0), viewport_size.y))
+	var top_offset := TOP_BAR_HEIGHT + 8.0
+	return Rect2(
+		Vector2(0.0, top_offset),
+		Vector2(maxf(viewport_size.x - SIDEBAR_WIDTH, 1.0), maxf(viewport_size.y - top_offset, 1.0)))
 
 
 func _on_viewport_size_changed() -> void:
-	if _pitch != null and is_instance_valid(_pitch) and _pitch.is_inside_tree():
-		_pitch.set_observation_view_area(_lab_view_area())
+	_apply_lab_view()
+
+
+## 把当前视角缩放、平移与可用区域应用到球场取景；重建球场与窗口尺寸变化时保留视角状态。
+func _apply_lab_view() -> void:
+	if _pitch == null or not is_instance_valid(_pitch) or not _pitch.is_inside_tree():
+		return
+	_pitch.set_observation_view_zoom(_view_zoom)
+	_pitch.set_observation_view_pan_offset(_view_pan)
+	_pitch.set_observation_view_area(_lab_view_area())
 
 
 func _append_event(text: String) -> void:
@@ -2955,7 +3307,19 @@ func _on_teammate_toggled(pressed: bool) -> void:
 
 
 ## 全局快捷键：R 复位（随时可用，包括暂停与布置模式；文本框正在编辑词条时不触发，避免输入的字母触发复位）。
+## 鼠标在球场区域滚动滚轮缩放视角、Alt+左键拖动平移视角（不旋转）；R 复位不重置视角。
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var button_event := event as InputEventMouseButton
+		if _handle_view_pan_button(button_event):
+			get_viewport().set_input_as_handled()
+			return
+		if _handle_view_zoom_input(button_event):
+			get_viewport().set_input_as_handled()
+			return
+	elif event is InputEventMouseMotion and _handle_view_pan_motion(event as InputEventMouseMotion):
+		get_viewport().set_input_as_handled()
+		return
 	var focus_owner := get_viewport().gui_get_focus_owner()
 	if focus_owner is LineEdit or focus_owner is TextEdit:
 		return
@@ -2970,6 +3334,76 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
+## 鼠标在球场区域滚动滚轮缩放视角：上滚拉近、下滚回到默认取景；右侧面板与文本框上的滚轮不处理。
+func _handle_view_zoom_input(event: InputEventMouseButton) -> bool:
+	if not event.pressed:
+		return false
+	var direction := 0
+	if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+		direction = 1
+	elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		direction = -1
+	else:
+		return false
+	if not _lab_view_area().has_point(event.position):
+		return false
+	if get_viewport().gui_get_hovered_control() != null:
+		return false
+	var step := LAB_VIEW_ZOOM_STEP if direction > 0 else 1.0 / LAB_VIEW_ZOOM_STEP
+	var next_zoom := clampf(_view_zoom * step, LAB_VIEW_ZOOM_MIN, LAB_VIEW_ZOOM_MAX)
+	if is_equal_approx(next_zoom, _view_zoom):
+		return true
+	_view_zoom = next_zoom
+	_apply_lab_view()
+	return true
+
+
+## Alt+左键在球场区域按下开始拖动平移视角，松开结束；右侧面板与文本框上的按下不拦截。
+func _handle_view_pan_button(event: InputEventMouseButton) -> bool:
+	if event.button_index != MOUSE_BUTTON_LEFT:
+		return false
+	if not event.pressed:
+		if not _view_panning:
+			return false
+		_end_view_pan()
+		return true
+	if _view_panning:
+		_view_pan_last_screen = event.position
+		return true
+	if not event.alt_pressed:
+		return false
+	if _pitch == null or not is_instance_valid(_pitch) or not _pitch.is_inside_tree():
+		return false
+	if not _lab_view_area().has_point(event.position):
+		return false
+	if get_viewport().gui_get_hovered_control() != null:
+		return false
+	_view_panning = true
+	_view_pan_last_screen = event.position
+	_begin_view_pan()
+	return true
+
+
+## Alt+左键拖动中按前后光标下的逻辑平面位移平移观察视角，保持抓取的地面点跟随光标；只移动不旋转。
+func _handle_view_pan_motion(event: InputEventMouseMotion) -> bool:
+	if not _view_panning:
+		return false
+	if (event.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+		_end_view_pan()
+		return false
+	if _pitch == null or not is_instance_valid(_pitch) or not _pitch.is_inside_tree():
+		_end_view_pan()
+		return false
+	var from_plane: Variant = _pitch.screen_to_plane(_view_pan_last_screen, PitchProjection.CoordinateSpace.UI)
+	var to_plane: Variant = _pitch.screen_to_plane(event.position, PitchProjection.CoordinateSpace.UI)
+	_view_pan_last_screen = event.position
+	if not (from_plane is Vector2 and to_plane is Vector2):
+		return true
+	_view_pan += (from_plane as Vector2) - (to_plane as Vector2)
+	_pitch.set_observation_view_pan_offset(_view_pan)
+	return true
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not _layout_mode or _pitch == null or not is_instance_valid(_pitch):
 		return
@@ -2978,12 +3412,23 @@ func _unhandled_input(event: InputEvent) -> void:
 		if button.button_index != MOUSE_BUTTON_LEFT:
 			return
 		if button.pressed:
-			_begin_drag(_pitch.get_global_mouse_position())
+			var plane: Variant = _pitch.screen_to_plane(
+				button.position,
+				PitchProjection.CoordinateSpace.UI
+			)
+			if plane is Vector2:
+				_begin_drag(plane as Vector2)
 		else:
 			_drag_target = null
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _drag_target != null:
-		_drag_to(_pitch.get_global_mouse_position())
+		var motion := event as InputEventMouseMotion
+		var plane: Variant = _pitch.screen_to_plane(
+			motion.position,
+			PitchProjection.CoordinateSpace.UI
+		)
+		if plane is Vector2:
+			_drag_to(plane as Vector2)
 		get_viewport().set_input_as_handled()
 
 

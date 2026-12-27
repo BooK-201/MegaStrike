@@ -3,11 +3,11 @@ extends Area2D
 
 ## 风刃：可穿透多个敌方角色与球的轻攻击射弹，对每个目标只结算一次。
 ## 命中球时沿飞行方向把球击飞，风刃继续飞行；队友与跳跃空中单位不被命中；
-## 墙、球门或临时屏障会使其消失。
+## 墙、球门或临时屏障会使其消失。透视表现使用与技能预览相同的月牙形，而非矩形。
 
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
 const BODY_COLOR := Color(0.55, 0.95, 0.78, 0.9)
-const OUTLINE_COLOR := Color(0.86, 1.0, 0.94, 0.95)
+const OUTLINE_COLOR := Color(0.86, 1.0, 0.93, 0.95)
 ## 宽月牙的几何常量：外弧半径、内凹弧半径与圆心后移量；单位为局部像素。
 const CRESCENT_OUTER_RADIUS := 24.0
 const CRESCENT_INNER_RADIUS := 20.0
@@ -23,7 +23,6 @@ var max_distance := 380.0
 var radius := 7.0
 var damage := 16.0
 var knockback_speed := 190.0
-var knockback_duration := 0.2
 ## 命中球时赋予球的击飞速度；轻攻击只击飞球，不消耗风刃。
 var ball_kick_speed := 0.0
 
@@ -34,7 +33,6 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
-	PitchDraw.register(self)
 	collision_layer = 0
 	collision_mask = 15
 	monitoring = true
@@ -45,8 +43,6 @@ func _ready() -> void:
 	shape_node.shape = circle
 	add_child(shape_node)
 	body_entered.connect(_on_body_entered)
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _consumed:
@@ -68,8 +64,7 @@ func _on_body_entered(body: Node) -> void:
 		if _hit_targets.has(target.get_instance_id()):
 			return
 		_hit_targets[target.get_instance_id()] = true
-		target.take_light_hit(
-			damage, direction, knockback_speed, knockback_duration, owner_unit)
+		target.take_light_hit(damage, direction, knockback_speed, owner_unit)
 		return
 	if body is SkillTurret:
 		var turret := body as SkillTurret
@@ -78,7 +73,7 @@ func _on_body_entered(body: Node) -> void:
 		if _hit_targets.has(turret.get_instance_id()):
 			return
 		_hit_targets[turret.get_instance_id()] = true
-		turret.take_light_hit(damage, direction, knockback_speed, knockback_duration)
+		turret.take_light_hit(damage, direction, knockback_speed)
 		return
 	# 球不阻挡可穿透的风刃，但会被轻攻击沿飞行方向击飞一次；墙、球门与屏障会消耗风刃。
 	if body is Ball:
@@ -109,8 +104,14 @@ func dismiss() -> void:
 	queue_free()
 
 
-func _draw() -> void:
-	draw_crescent(self, Vector2.ZERO, 0.0, Color(BODY_COLOR, 0.8), OUTLINE_COLOR, 1.75)
+func get_perspective_visual_state() -> Dictionary:
+	return {
+		"kind": "crescent",
+		"body_color": BODY_COLOR,
+		"outline_color": OUTLINE_COLOR,
+		"direction": direction,
+	}
+
 
 
 ## 在任意画布上绘制宽月牙：外凸圆弧与后移的内凹圆弧围成刀身，默认朝 +x。

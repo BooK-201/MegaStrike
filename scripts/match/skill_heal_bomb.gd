@@ -19,7 +19,6 @@ var heal_amount := 25.0
 var pulse_radius := 58.0
 var pulse_damage := 18.0
 var pulse_knockback_speed := 220.0
-var pulse_knockback_duration := 0.25
 var pulse_ball_speed := 240.0
 var pulse_visual_duration := 0.35
 
@@ -84,7 +83,7 @@ func _impact() -> void:
 	target_unit.heal(maxf(heal_amount, 0.0))
 	SkillArea.apply_blast(
 		owner_unit, impact_position, pulse_radius, pulse_damage,
-		pulse_knockback_speed, pulse_knockback_duration, pulse_ball_speed)
+		pulse_knockback_speed, pulse_ball_speed)
 	var field := get_parent()
 	if field != null:
 		var visual := SkillHealPulse.new()
@@ -118,7 +117,6 @@ func dismiss() -> void:
 
 func _draw() -> void:
 	_draw_ground_feedback()
-	_draw_body()
 
 
 func _draw_ground_feedback() -> void:
@@ -129,16 +127,6 @@ func _draw_ground_feedback() -> void:
 	PitchDraw.arc(
 		self, target_local, target_unit.get_body_radius() + 7.0,
 		0.0, TAU, 28, TRACK_COLOR, 2.0, true)
-
-
-func _draw_body() -> void:
-	var radius_resolved := maxf(radius, 1.0)
-	PitchDraw.circle(self, Vector2.ZERO, radius_resolved, BODY_COLOR)
-	PitchDraw.arc(
-		self, Vector2.ZERO, radius_resolved + 2.0,
-		0.0, TAU, 20, Color(0.9, 1.0, 0.94, 0.9), 1.5, true)
-	PitchDraw.line(self, Vector2(-3.5, 0.0), Vector2(3.5, 0.0), Color.WHITE, 1.6, true)
-	PitchDraw.line(self, Vector2(0.0, -3.5), Vector2(0.0, 3.5), Color.WHITE, 1.6, true)
 
 
 func get_perspective_visual_state() -> Dictionary:

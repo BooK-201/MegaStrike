@@ -1,0 +1,170 @@
+[gd_resource type="Resource" script_class="CharacterPoolTable" format=3 uid="uid://ceb0sem277blt"]
+
+[ext_resource type="Script" uid="uid://cngrjy7d1l5b0" path="res://scripts/match/character_pool_table.gd" id="1_pool_table"]
+[ext_resource type="Script" uid="uid://dfr6cq0r7m0xv" path="res://scripts/match/character_pool.gd" id="2_pool"]
+[ext_resource type="Script" uid="uid://c5m0csrnf3c0n" path="res://scripts/match/character_pool_entry.gd" id="2_sx6n3"]
+
+[sub_resource type="Resource" id="Resource_sx6n3"]
+resource_name = "alex"
+script = ExtResource("2_sx6n3")
+character_id = &"alex"
+
+[sub_resource type="Resource" id="Resource_b4cm0"]
+resource_name = "juggler"
+script = ExtResource("2_sx6n3")
+character_id = &"juggler"
+
+[sub_resource type="Resource" id="Resource_jeq60"]
+resource_name = "slime"
+script = ExtResource("2_sx6n3")
+character_id = &"slime"
+
+[sub_resource type="Resource" id="Resource_oi8il"]
+resource_name = "ice_mage"
+script = ExtResource("2_sx6n3")
+character_id = &"ice_mage"
+has_weight_override = true
+
+[sub_resource type="Resource" id="Resource_g0w54"]
+resource_name = "brigitte"
+script = ExtResource("2_sx6n3")
+character_id = &"brigitte"
+has_weight_override = true
+weight_override = 0.5
+
+[sub_resource type="Resource" id="Resource_dj88k"]
+resource_name = "henry"
+script = ExtResource("2_sx6n3")
+character_id = &"henry"
+
+[sub_resource type="Resource" id="Resource_ymkfr"]
+resource_name = "reinhardt"
+script = ExtResource("2_sx6n3")
+character_id = &"reinhardt"
+has_weight_override = true
+weight_override = 0.1
+
+[sub_resource type="Resource" id="Resource_vvny7"]
+resource_name = "wind_mage"
+script = ExtResource("2_sx6n3")
+character_id = &"wind_mage"
+
+[sub_resource type="Resource" id="Resource_y1l1k"]
+resource_name = "spellblade"
+script = ExtResource("2_sx6n3")
+character_id = &"spellblade"
+has_weight_override = true
+weight_override = 0.2
+
+[sub_resource type="Resource" id="Resource_v8xma"]
+resource_name = "torbjorn"
+script = ExtResource("2_sx6n3")
+character_id = &"torbjorn"
+has_weight_override = true
+weight_override = 0.1
+
+[sub_resource type="Resource" id="Resource_o6wk0"]
+resource_name = "era"
+script = ExtResource("2_sx6n3")
+character_id = &"era"
+has_weight_override = true
+weight_override = 0.1
+
+[sub_resource type="Resource" id="Resource_h3nxa"]
+resource_name = "dubu"
+script = ExtResource("2_sx6n3")
+character_id = &"dubu"
+has_weight_override = true
+weight_override = 0.1
+
+[sub_resource type="Resource" id="Resource_fjau1"]
+resource_name = "grandma"
+script = ExtResource("2_sx6n3")
+character_id = &"grandma"
+has_weight_override = true
+weight_override = 0.1
+
+[sub_resource type="Resource" id="Resource_6bxqw"]
+resource_name = "juliet"
+script = ExtResource("2_sx6n3")
+character_id = &"juliet"
+has_weight_override = true
+weight_override = 0.1
+
+[sub_resource type="Resource" id="Resource_mrect"]
+resource_name = "ben"
+script = ExtResource("2_sx6n3")
+character_id = &"ben"
+
+[sub_resource type="Resource" id="Resource_jevqk"]
+resource_name = "chris"
+script = ExtResource("2_sx6n3")
+character_id = &"chris"
+
+[sub_resource type="Resource" id="Resource_cvcgb"]
+resource_name = "david"
+script = ExtResource("2_sx6n3")
+character_id = &"david"
+
+[sub_resource type="Resource" id="Resource_3xekk"]
+resource_name = "emma"
+script = ExtResource("2_sx6n3")
+character_id = &"emma"
+
+[sub_resource type="Resource" id="Resource_ey4gb"]
+resource_name = "Frank"
+script = ExtResource("2_sx6n3")
+character_id = &"Frank"
+
+[sub_resource type="Resource" id="Resource_egi0p"]
+resource_name = "ivy"
+script = ExtResource("2_sx6n3")
+character_id = &"ivy"
+
+[sub_resource type="Resource" id="Resource_jkkmy"]
+resource_name = "jack"
+script = ExtResource("2_sx6n3")
+character_id = &"jack"
+
+[sub_resource type="Resource" id="Resource_k1xrg"]
+resource_name = "Kris"
+script = ExtResource("2_sx6n3")
+character_id = &"Kris"
+
+[sub_resource type="Resource" id="Resource_os82k"]
+resource_name = "zhou_mu"
+script = ExtResource("2_sx6n3")
+character_id = &"zhou_mu"
+
+[sub_resource type="Resource" id="Resource_2oqkp"]
+resource_name = "zhao_chuang"
+script = ExtResource("2_sx6n3")
+character_id = &"zhao_chuang"
+
+[sub_resource type="Resource" id="Resource_txh4f"]
+resource_name = "lin_he"
+script = ExtResource("2_sx6n3")
+character_id = &"lin_he"
+
+[sub_resource type="Resource" id="Resource_j2mcg"]
+resource_name = "dick"
+script = ExtResource("2_sx6n3")
+character_id = &"dick"
+
+[sub_resource type="Resource" id="Resource_11h8y"]
+resource_name = "grey"
+script = ExtResource("2_sx6n3")
+character_id = &"grey"
+has_weight_override = true
+weight_override = 0.1
+
+[sub_resource type="Resource" id="CharacterPool_initial"]
+resource_name = "初始角色池"
+script = ExtResource("2_pool")
+id = &"initial"
+display_name = "初始角色池"
+entries = Array[ExtResource("2_sx6n3")]([SubResource("Resource_sx6n3"), SubResource("Resource_b4cm0"), SubResource("Resource_jeq60"), SubResource("Resource_oi8il"), SubResource("Resource_g0w54"), SubResource("Resource_dj88k"), SubResource("Resource_ymkfr"), SubResource("Resource_vvny7"), SubResource("Resource_y1l1k"), SubResource("Resource_v8xma"), SubResource("Resource_o6wk0"), SubResource("Resource_h3nxa"), SubResource("Resource_fjau1"), SubResource("Resource_6bxqw"), SubResource("Resource_mrect"), SubResource("Resource_jevqk"), SubResource("Resource_cvcgb"), SubResource("Resource_3xekk"), SubResource("Resource_ey4gb"), SubResource("Resource_egi0p"), SubResource("Resource_jkkmy"), SubResource("Resource_k1xrg"), SubResource("Resource_os82k"), SubResource("Resource_2oqkp"), SubResource("Resource_txh4f"), SubResource("Resource_j2mcg"), SubResource("Resource_11h8y")])
+
+[resource]
+script = ExtResource("1_pool_table")
+pools = Array[ExtResource("2_pool")]([SubResource("CharacterPool_initial")])

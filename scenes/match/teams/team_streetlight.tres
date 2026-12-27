@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="TeamPreset" format=3]
+
+[ext_resource type="Script" path="res://scripts/match/team_preset.gd" id="1_2dc7f"]
+
+[resource]
+resource_name = "路灯队"
+script = ExtResource("1_2dc7f")
+id = &"streetlight"
+display_name = "路灯队"
+character_ids = Array[StringName]([&"zhou_mu", &"zhao_chuang", &"lin_he"])

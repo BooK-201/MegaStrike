@@ -9,8 +9,6 @@ extends Skill
 @export var kick_speed: float = 520.0
 ## 冲刺持续时间，单位：秒。
 @export var kick_duration: float = 0.18
-## 命中角色时的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.25
 ## 命中矩形在角色体型半径之外额外增加的半宽，单位：像素。
 @export var hit_radius_padding: float = 10.0
 
@@ -32,8 +30,7 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	var started := unit.start_fly_kick(
 		kick_direction, maxf(kick_speed, 0.0), maxf(kick_duration, 0.0),
 		maxf(get_damage(unit), 0.0), maxf(get_knockback_speed(unit), 0.0),
-		maxf(knockback_duration, 0.0), maxf(get_ball_kick_speed(unit), 0.0),
-		maxf(hit_radius_padding, 0.0), slot)
+		maxf(get_ball_kick_speed(unit), 0.0), maxf(hit_radius_padding, 0.0), slot)
 	if not started:
 		return false
 

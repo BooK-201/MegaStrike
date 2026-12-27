@@ -246,7 +246,7 @@ func _simulate_roll(
 ) -> Dictionary:
 	var speed := maxf(roll.roll_speed, 0.0)
 	var body_radius := maxf(self_state.body_radius, 0.0)
-	var attack_radius := maxf(roll.attack_radius, 0.0)
+	var attack_radius := roll.get_attack_radius(body_radius)
 	var start := self_state.position
 	var previous := start
 	var last_ball_index := ball_path.size() - 1
@@ -453,11 +453,13 @@ func _race_after_impact(
 			var knock_direction := (position_at_impact - center).normalized()
 			if knock_direction.is_zero_approx():
 				knock_direction = (ball_position - center).normalized()
-			var displacement := knock_direction * maxf(roll.get_knockback_speed(self_state.unit), 0.0) \
-				* maxf(roll.knockback_duration, 0.0) * 0.5
+			var knockback_speed := maxf(roll.get_knockback_speed(self_state.unit), 0.0)
+			var knockback_travel := self_state.unit.get_knockback_distance(knockback_speed)
+			var knockback_control := self_state.unit.get_knockback_control_time(knockback_speed)
+			var displacement := knock_direction * knockback_travel
 			var after_position := position_at_impact + displacement
 			var after_geom := maxf(after_position.distance_to(ball_position) - reach, 0.0) / move_speed
-			control_time = maxf(maxf(roll.knockback_duration, 0.0) + after_geom, cooldown_delay)
+			control_time = maxf(knockback_control + after_geom, cooldown_delay)
 		enemy_time = minf(enemy_time, control_time)
 	return {"own": own_time, "enemy": enemy_time}
 
@@ -502,7 +504,7 @@ func _roll_may_stop_ball(
 	self_state: WorldView.UnitSnapshot, roll: RollingAttackSkill, direction: Vector2,
 	ball_path: Array[Vector2], roll_steps: int, ball_radius: float
 ) -> bool:
-	var reach := maxf(roll.attack_radius, 0.0) + maxf(ball_radius, 0.0) + 0.001
+	var reach := roll.get_attack_radius(self_state.body_radius) + maxf(ball_radius, 0.0) + 0.001
 	var reach_squared := reach * reach
 	var from_position := self_state.position
 	var to_position := from_position + direction * maxf(roll.roll_speed, 0.0) \

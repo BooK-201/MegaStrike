@@ -1,9 +1,11 @@
 extends Control
 
-## 作者用地图编辑工具：在项目内直接绘制地图预设的墙/屏障/弹力墙（方块/斜面/圆柱/圆角）与重生点，并写回 .tres。
-## 只用于开发编辑，不参与比赛运行；运行时仍读取原 MapPreset 数据。
+## 作者用地图编辑与地图池分配工具：在地图编辑模式绘制地图预设的墙/屏障/弹力墙（方块/斜面/圆柱/圆角）与重生点并写回 .tres；
+## 在地图池分配模式维护地图池成员与权重，并用同一套地图绘制只读预览选中地图。
+## 只用于开发编辑，不参与比赛运行；运行时仍读取原 MapPreset 与 MapPoolTable 数据。
 
 const MAP_TABLE_PATH := "res://scenes/match/map_table.tres"
+const MAP_POOL_TABLE_PATH := "res://scenes/match/map_pool_table.tres"
 const MAPS_DIR := "res://scenes/match/maps"
 const CELL_SIZE := 32.0
 const GRID_MARGIN := 24.0
@@ -12,6 +14,8 @@ const GOAL_RING_WIDTH := MapPreset.CELL_SIZE
 const TOP_BAR_HEIGHT := 264.0
 const MIN_FIELD_CELLS := 5
 const MAX_FIELD_CELLS := 40
+## 地图池分配模式右侧成员面板宽度；左侧预览区域相应让出这块宽度。
+const POOL_PANEL_WIDTH := 560.0
 
 const BACKGROUND_COLOR := Color(0.16, 0.18, 0.22, 1.0)
 const FIELD_COLOR := Color(0.93, 0.95, 0.98, 1.0)
@@ -75,6 +79,11 @@ enum BrushShape {
 	ROUND_WALL,
 }
 
+enum ToolMode {
+	EDIT,
+	POOL,
+}
+
 const ORIENTATION_NAMES := ["左上", "右上", "左下", "右下"]
 
 var _map_paths: Array[String] = []
@@ -119,6 +128,29 @@ var _tag_dialog: ConfirmationDialog
 var _tag_input: LineEdit
 var _tag_list: ItemList
 
+var _tool_mode := ToolMode.EDIT
+var _pool_table: MapPoolTable
+var _selected_pool: MapPool
+var _preview_map: MapPreset
+var _pool_dirty := false
+var _pool_notice := ""
+var _pool_building := false
+var _pool_mode_active := false
+var _edit_mode_button: Button
+var _pool_mode_button: Button
+var _edit_rows_box: VBoxContainer
+var _pool_rows_box: VBoxContainer
+var _pool_panel: PanelContainer
+var _pool_option: OptionButton
+var _pool_id_edit: LineEdit
+var _pool_name_edit: LineEdit
+var _pool_search: LineEdit
+var _pool_entries_scroll: ScrollContainer
+var _pool_entries_box: VBoxContainer
+var _pool_status_label: Label
+var _pool_issue_text: TextEdit
+var _delete_pool_dialog: ConfirmationDialog
+
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -126,14 +158,27 @@ func _ready() -> void:
 	_update_active_brush()
 	_build_confirm_dialog()
 	_build_delete_map_dialog()
+	_build_delete_pool_dialog()
 	_build_tag_dialog()
 	resized.connect(queue_redraw)
 	_load_map_table()
+	_load_pool_table()
+	_apply_tool_mode()
 
 
-## 跟踪鼠标所在格，用于半透明绘制预览；鼠标离开网格时清空。
+## 当前画面绘制的预览地图：编辑模式为正在编辑的地图，地图池分配模式为选中的预览地图。
+func _displayed_map() -> MapPreset:
+	if _tool_mode == ToolMode.POOL:
+		return _preview_map
+	return _working_map
+
+
+## 跟踪鼠标所在格，用于半透明绘制预览；鼠标离开网格或处于地图池分配模式时清空。
 func _process(_delta: float) -> void:
-	if _working_map == null:
+	if _tool_mode != ToolMode.EDIT or _working_map == null:
+		if _hover_cell != Vector2i(-1, -1):
+			_hover_cell = Vector2i(-1, -1)
+			queue_redraw()
 		return
 	var cell := _cell_from_position(get_local_mouse_position())
 	if cell != _hover_cell:
@@ -144,64 +189,65 @@ func _process(_delta: float) -> void:
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND_COLOR)
 
-	if _working_map != null:
+	var map := _displayed_map()
+	if map != null:
 		var grid := _grid_rect()
 		if grid.size.x > 0.0 and grid.size.y > 0.0:
 			var cell_size := _cell_pixel_size()
 			draw_rect(grid, FIELD_COLOR)
 
-			for cell in _working_map.wall_cells:
+			for cell in map.wall_cells:
 				draw_rect(_cell_rect(cell, grid, cell_size), WALL_COLOR)
 
 			for orientation in MapPreset.SLOPE_ORIENTATIONS:
-				for cell in _working_map.get_slope_cells(orientation):
+				for cell in map.get_slope_cells(orientation):
 					var slope_rect := _cell_rect(cell, grid, cell_size)
 					var slope_points := MapPreset.slope_triangle_points(slope_rect, orientation)
 					draw_colored_polygon(slope_points, WALL_COLOR)
-				for cell in _working_map.get_round_wall_cells(orientation):
+				for cell in map.get_round_wall_cells(orientation):
 					draw_colored_polygon(
 						MapPreset.round_wall_polygon_points(_cell_rect(cell, grid, cell_size), orientation),
 						WALL_COLOR
 					)
 			var wall_radius := minf(cell_size.x, cell_size.y) * 0.5
-			for cell in _working_map.cylinder_cells:
+			for cell in map.cylinder_cells:
 				draw_circle(_cell_center(cell, grid, cell_size), wall_radius, WALL_COLOR)
 
-			for cell in _working_map.barrier_cells:
+			for cell in map.barrier_cells:
 				var barrier_rect := _cell_rect(cell, grid, cell_size)
 				draw_rect(barrier_rect, BARRIER_FILL_COLOR)
 				draw_rect(barrier_rect, BARRIER_OUTLINE_COLOR, false, 1.0)
 			for orientation in MapPreset.SLOPE_ORIENTATIONS:
-				for cell in _working_map.get_barrier_slope_cells(orientation):
+				for cell in map.get_barrier_slope_cells(orientation):
 					_draw_barrier_polygon(
 						MapPreset.slope_triangle_points(_cell_rect(cell, grid, cell_size), orientation)
 					)
-				for cell in _working_map.get_barrier_round_wall_cells(orientation):
+				for cell in map.get_barrier_round_wall_cells(orientation):
 					_draw_barrier_polygon(
 						MapPreset.round_wall_polygon_points(_cell_rect(cell, grid, cell_size), orientation)
 					)
-			for cell in _working_map.barrier_cylinder_cells:
+			for cell in map.barrier_cylinder_cells:
 				var barrier_center := _cell_center(cell, grid, cell_size)
 				draw_circle(barrier_center, wall_radius, BARRIER_FILL_COLOR)
 				draw_arc(barrier_center, wall_radius, 0.0, TAU, 24, BARRIER_OUTLINE_COLOR, 1.0)
 
-			for cell in _working_map.bounce_wall_cells:
+			for cell in map.bounce_wall_cells:
 				draw_rect(_cell_rect(cell, grid, cell_size), BOUNCE_WALL_COLOR)
 
 			for orientation in MapPreset.SLOPE_ORIENTATIONS:
-				for cell in _working_map.get_bounce_slope_cells(orientation):
+				for cell in map.get_bounce_slope_cells(orientation):
 					var bounce_slope_rect := _cell_rect(cell, grid, cell_size)
 					var bounce_slope_points := MapPreset.slope_triangle_points(bounce_slope_rect, orientation)
 					draw_colored_polygon(bounce_slope_points, BOUNCE_WALL_COLOR)
-				for cell in _working_map.get_bounce_round_wall_cells(orientation):
+				for cell in map.get_bounce_round_wall_cells(orientation):
 					draw_colored_polygon(
 						MapPreset.round_wall_polygon_points(_cell_rect(cell, grid, cell_size), orientation),
 						BOUNCE_WALL_COLOR
 					)
-			for cell in _working_map.bounce_cylinder_cells:
+			for cell in map.bounce_cylinder_cells:
 				draw_circle(_cell_center(cell, grid, cell_size), wall_radius, BOUNCE_WALL_COLOR)
 
-			for x in range(_working_map.width_cells + 1):
+			for x in range(map.width_cells + 1):
 				var line_x := grid.position.x + float(x) * cell_size.x
 				draw_line(
 					Vector2(line_x, grid.position.y),
@@ -209,7 +255,7 @@ func _draw() -> void:
 					GRID_LINE_COLOR,
 					1.0
 				)
-			for y in range(_working_map.height_cells + 1):
+			for y in range(map.height_cells + 1):
 				var line_y := grid.position.y + float(y) * cell_size.y
 				draw_line(
 					Vector2(grid.position.x, line_y),
@@ -220,12 +266,12 @@ func _draw() -> void:
 
 			draw_rect(grid, GRID_BORDER_COLOR, false, 2.0)
 
-			var left_opening_start := _working_map.get_goal_opening_start()
-			var right_opening_start := _working_map.get_right_goal_opening_start()
-			var goal_height := float(_working_map.get_goal_length_cells()) * cell_size.y
+			var left_opening_start := map.get_goal_opening_start()
+			var right_opening_start := map.get_right_goal_opening_start()
+			var goal_height := float(map.get_goal_length_cells()) * cell_size.y
 			var left_goal_top := grid.position.y + float(left_opening_start) * cell_size.y
 			var right_goal_top := grid.position.y + float(right_opening_start) * cell_size.y
-			var goal_health_text := str(_working_map.get_goal_health())
+			var goal_health_text := str(map.get_goal_health())
 			for goal_rect in [
 				Rect2(Vector2(grid.position.x - cell_size.x, left_goal_top), Vector2(cell_size.x, goal_height)),
 				Rect2(Vector2(grid.position.x + grid.size.x, right_goal_top), Vector2(cell_size.x, goal_height)),
@@ -235,27 +281,33 @@ func _draw() -> void:
 				_draw_goal_health_number(goal_rect, goal_health_text)
 
 			var spawn_radius := minf(cell_size.x, cell_size.y) * 0.24
-			for cell in _working_map.ball_spawn_cells:
+			for cell in map.ball_spawn_cells:
 				var ball_center := _cell_center(cell, grid, cell_size)
 				draw_circle(ball_center, spawn_radius, BALL_SPAWN_FILL_COLOR)
 				draw_arc(ball_center, spawn_radius, 0.0, TAU, 20, BALL_SPAWN_OUTLINE_COLOR, 2.0)
 
 			var character_labels := _character_spawn_slot_numbers()
-			for cell in _working_map.goalkeeper_spawn_cells:
+			for cell in map.goalkeeper_spawn_cells:
 				_draw_character_spawn_marker(
 					cell, true, grid, cell_size, spawn_radius, character_labels
 				)
-			for cell in _working_map.forward_spawn_cells:
+			for cell in map.forward_spawn_cells:
 				_draw_character_spawn_marker(
 					cell, false, grid, cell_size, spawn_radius, character_labels
 				)
 
-			_draw_brush_preview(grid, cell_size)
+			if _tool_mode == ToolMode.EDIT:
+				_draw_brush_preview(grid, cell_size)
 
+	var hint_text := (
+		"左键绘制 · 右键擦除 · 滚轮切换斜面/圆角方向 · 角色点编号 1=门将（我方为玩家）"
+		if _tool_mode == ToolMode.EDIT
+		else "地图池分配 · 点击右侧地图名在左侧预览（只读）"
+	)
 	draw_string(
 		ThemeDB.fallback_font,
 		Vector2(GRID_MARGIN, size.y - 8.0),
-		"左键绘制 · 右键擦除 · 滚轮切换斜面/圆角方向 · 角色点编号 1=门将（我方为玩家）",
+		hint_text,
 		HORIZONTAL_ALIGNMENT_LEFT,
 		-1,
 		14,
@@ -300,8 +352,10 @@ func _draw_character_spawn_marker(
 	labels: Dictionary
 ) -> void:
 	var character_center := _cell_center(cell, grid, cell_size)
+	var displayed_map := _displayed_map()
+	var map_width := displayed_map.width_cells if displayed_map != null else 0
 	var character_color := (
-		OWN_SPAWN_COLOR if _is_left_half_cell(cell, _working_map.width_cells) else ENEMY_SPAWN_COLOR
+		OWN_SPAWN_COLOR if _is_left_half_cell(cell, map_width) else ENEMY_SPAWN_COLOR
 	)
 	draw_circle(character_center, spawn_radius, character_color)
 	draw_arc(character_center, spawn_radius, 0.0, TAU, 20, Color.WHITE, 2.0 if is_goalkeeper else 1.5)
@@ -410,6 +464,8 @@ func _draw_preview_cell(
 
 
 func _gui_input(event: InputEvent) -> void:
+	if _tool_mode != ToolMode.EDIT:
+		return
 	if event is InputEventMouseButton:
 		var mouse_button := event as InputEventMouseButton
 		if mouse_button.pressed and mouse_button.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -453,6 +509,28 @@ func _build_toolbar() -> void:
 	rows.add_theme_constant_override("separation", 4)
 	margin.add_child(rows)
 
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 8)
+	rows.add_child(mode_row)
+	mode_row.add_child(_make_label("模式 |"))
+	var mode_group := ButtonGroup.new()
+	_edit_mode_button = _make_toggle_button("地图编辑", mode_group, "编辑地图预设：地形、球门、重生点与标签")
+	_edit_mode_button.button_pressed = true
+	_edit_mode_button.pressed.connect(_on_mode_pressed.bind(ToolMode.EDIT))
+	mode_row.add_child(_edit_mode_button)
+	_pool_mode_button = _make_toggle_button("地图池分配", mode_group, "分配地图池成员与权重，并在左侧预览选中地图")
+	_pool_mode_button.pressed.connect(_on_mode_pressed.bind(ToolMode.POOL))
+	mode_row.add_child(_pool_mode_button)
+
+	_edit_rows_box = VBoxContainer.new()
+	_edit_rows_box.add_theme_constant_override("separation", 4)
+	rows.add_child(_edit_rows_box)
+
+	_pool_rows_box = VBoxContainer.new()
+	_pool_rows_box.add_theme_constant_override("separation", 4)
+	rows.add_child(_pool_rows_box)
+	_build_pool_toolbar_rows(_pool_rows_box)
+
 	var row_one := HBoxContainer.new()
 	row_one.add_theme_constant_override("separation", 8)
 	rows.add_child(row_one)
@@ -487,7 +565,7 @@ func _build_toolbar() -> void:
 
 	var row_goal := HBoxContainer.new()
 	row_goal.add_theme_constant_override("separation", 8)
-	rows.add_child(row_goal)
+	_edit_rows_box.add_child(row_goal)
 
 	row_goal.add_child(_make_label("球门"))
 	row_goal.add_child(_make_label("长度（格）"))
@@ -512,7 +590,7 @@ func _build_toolbar() -> void:
 
 	var row_two := HBoxContainer.new()
 	row_two.add_theme_constant_override("separation", 8)
-	rows.add_child(row_two)
+	_edit_rows_box.add_child(row_two)
 
 	row_two.add_child(_make_label("类型 |"))
 	var material_group := ButtonGroup.new()
@@ -522,7 +600,7 @@ func _build_toolbar() -> void:
 
 	var row_three := HBoxContainer.new()
 	row_three.add_theme_constant_override("separation", 8)
-	rows.add_child(row_three)
+	_edit_rows_box.add_child(row_three)
 
 	row_three.add_child(_make_label("形状 |"))
 	var shape_group := ButtonGroup.new()
@@ -546,7 +624,7 @@ func _build_toolbar() -> void:
 
 	var row_four := HBoxContainer.new()
 	row_four.add_theme_constant_override("separation", 8)
-	rows.add_child(row_four)
+	_edit_rows_box.add_child(row_four)
 
 	row_four.add_child(_make_label("工具 |"))
 	var special_group := ButtonGroup.new()
@@ -575,7 +653,7 @@ func _build_toolbar() -> void:
 
 	var row_five := HBoxContainer.new()
 	row_five.add_theme_constant_override("separation", 8)
-	rows.add_child(row_five)
+	_edit_rows_box.add_child(row_five)
 
 	row_five.add_child(_make_label("地图信息"))
 	row_five.add_child(_make_label("ID"))
@@ -595,7 +673,7 @@ func _build_toolbar() -> void:
 	_map_tags_button = Button.new()
 	_map_tags_button.custom_minimum_size.x = 180.0
 	_map_tags_button.text = "编辑标签（0）"
-	_map_tags_button.tooltip_text = "打开标签编辑：可添加多个标签，每个标签就是一个地图池"
+	_map_tags_button.tooltip_text = "打开标签编辑：可添加多个标签，每个标签就是一个标签地图池；显式地图池在地图池编辑器中维护"
 	_map_tags_button.pressed.connect(_on_tags_button_pressed)
 	row_five.add_child(_map_tags_button)
 
@@ -610,8 +688,122 @@ func _build_toolbar() -> void:
 	row_five.add_child(delete_map_button)
 
 	# 地图信息行置顶，工具行在类型/形状之上；类型与形状放到最下方常用位。
-	rows.move_child(row_five, 0)
-	rows.move_child(row_four, 3)
+	_edit_rows_box.move_child(row_five, 0)
+	_edit_rows_box.move_child(row_four, 3)
+	_build_pool_panel()
+
+
+func _build_pool_toolbar_rows(parent: VBoxContainer) -> void:
+	var row_one := HBoxContainer.new()
+	row_one.add_theme_constant_override("separation", 8)
+	parent.add_child(row_one)
+
+	row_one.add_child(_make_label("地图池"))
+	_pool_option = OptionButton.new()
+	_pool_option.custom_minimum_size.x = 180.0
+	_pool_option.item_selected.connect(_on_pool_option_selected)
+	row_one.add_child(_pool_option)
+
+	var new_pool_button := Button.new()
+	new_pool_button.text = "新建池"
+	new_pool_button.pressed.connect(_on_new_pool_pressed)
+	row_one.add_child(new_pool_button)
+
+	var delete_pool_button := Button.new()
+	delete_pool_button.text = "删除池"
+	delete_pool_button.pressed.connect(_on_delete_pool_pressed)
+	row_one.add_child(delete_pool_button)
+
+	var validate_button := Button.new()
+	validate_button.text = "校验"
+	validate_button.pressed.connect(_on_pool_validate_pressed)
+	row_one.add_child(validate_button)
+
+	var save_pool_button := Button.new()
+	save_pool_button.text = "保存池表"
+	save_pool_button.tooltip_text = "只保存地图池表；地图本身仍用“地图编辑”模式的保存按钮"
+	save_pool_button.pressed.connect(_on_save_pool_pressed)
+	row_one.add_child(save_pool_button)
+
+	_pool_status_label = _make_label("")
+	_pool_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pool_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_pool_status_label.clip_text = true
+	row_one.add_child(_pool_status_label)
+
+	var row_two := HBoxContainer.new()
+	row_two.add_theme_constant_override("separation", 8)
+	parent.add_child(row_two)
+
+	row_two.add_child(_make_label("池 ID"))
+	_pool_id_edit = LineEdit.new()
+	_pool_id_edit.custom_minimum_size.x = 150.0
+	_pool_id_edit.tooltip_text = "稳定引用 id；比赛按轮次使用 pool_1～pool_4。"
+	_pool_id_edit.text_changed.connect(_on_pool_id_changed)
+	row_two.add_child(_pool_id_edit)
+
+	row_two.add_child(_make_label("显示名称"))
+	_pool_name_edit = LineEdit.new()
+	_pool_name_edit.custom_minimum_size.x = 170.0
+	_pool_name_edit.text_changed.connect(_on_pool_name_changed)
+	row_two.add_child(_pool_name_edit)
+
+	row_two.add_child(_make_label("搜索地图"))
+	_pool_search = LineEdit.new()
+	_pool_search.custom_minimum_size.x = 180.0
+	_pool_search.placeholder_text = "地图名、id 或标签"
+	_pool_search.text_changed.connect(_on_pool_search_changed)
+	row_two.add_child(_pool_search)
+
+	var row_three := HBoxContainer.new()
+	row_three.add_theme_constant_override("separation", 8)
+	parent.add_child(row_three)
+	var hint := _make_label("勾选右侧地图加入当前池；未勾选的“单独权重”不生效；点击地图名在左侧预览；标签在地图编辑模式编辑。")
+	hint.modulate = Color(0.82, 0.86, 0.92, 0.9)
+	row_three.add_child(hint)
+
+
+func _build_pool_panel() -> void:
+	_pool_panel = PanelContainer.new()
+	_pool_panel.name = "PoolPanel"
+	_pool_panel.anchor_left = 1.0
+	_pool_panel.anchor_right = 1.0
+	_pool_panel.anchor_top = 0.0
+	_pool_panel.anchor_bottom = 1.0
+	_pool_panel.offset_left = -POOL_PANEL_WIDTH
+	_pool_panel.offset_right = -8.0
+	_pool_panel.offset_top = TOP_BAR_HEIGHT + 8.0
+	_pool_panel.offset_bottom = -8.0
+	add_child(_pool_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 8)
+	margin.add_theme_constant_override("margin_right", 8)
+	margin.add_theme_constant_override("margin_top", 8)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	_pool_panel.add_child(margin)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	margin.add_child(box)
+	box.add_child(_make_label("当前池地图成员（点击地图名预览）"))
+
+	_pool_entries_scroll = ScrollContainer.new()
+	_pool_entries_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_pool_entries_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pool_entries_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(_pool_entries_scroll)
+
+	_pool_entries_box = VBoxContainer.new()
+	_pool_entries_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pool_entries_box.add_theme_constant_override("separation", 4)
+	_pool_entries_scroll.add_child(_pool_entries_box)
+
+	box.add_child(_make_label("校验结果"))
+	_pool_issue_text = TextEdit.new()
+	_pool_issue_text.editable = false
+	_pool_issue_text.custom_minimum_size = Vector2(0, 84)
+	box.add_child(_pool_issue_text)
 
 
 func _build_confirm_dialog() -> void:
@@ -648,7 +840,7 @@ func _build_tag_dialog() -> void:
 	container.add_theme_constant_override("separation", 8)
 	_tag_dialog.add_child(container)
 
-	container.add_child(_make_label("每个标签就是一个地图池；同一地图可添加多个标签。"))
+	container.add_child(_make_label("每个标签就是一个标签地图池；同一地图可添加多个标签。显式地图池在地图池编辑器中维护。"))
 
 	var add_row := HBoxContainer.new()
 	add_row.add_theme_constant_override("separation", 8)
@@ -674,6 +866,431 @@ func _build_tag_dialog() -> void:
 	remove_button.pressed.connect(_on_tag_remove_pressed)
 	container.add_child(remove_button)
 	_tag_dialog.min_size = Vector2i(420, 320)
+
+
+func _build_delete_pool_dialog() -> void:
+	_delete_pool_dialog = ConfirmationDialog.new()
+	_delete_pool_dialog.title = "删除地图池"
+	_delete_pool_dialog.ok_button_text = "删除"
+	_delete_pool_dialog.cancel_button_text = "取消"
+	_delete_pool_dialog.exclusive = true
+	_delete_pool_dialog.confirmed.connect(_on_delete_pool_confirmed)
+	add_child(_delete_pool_dialog)
+
+
+# ---------------------------------------------------------------------------
+# 地图池分配
+# ---------------------------------------------------------------------------
+
+func _load_pool_table() -> void:
+	if not FileAccess.file_exists(MAP_POOL_TABLE_PATH):
+		_pool_table = MapPoolTable.new()
+		_pool_dirty = true
+		_pool_notice = "池表不存在，已新建内存数据；保存后写入目标路径。"
+	else:
+		_pool_table = load(MAP_POOL_TABLE_PATH) as MapPoolTable
+		if _pool_table == null:
+			_pool_table = MapPoolTable.new()
+			_pool_dirty = true
+			_pool_notice = "池表读取失败，已新建内存数据；保存后写入目标路径。"
+	_selected_pool = null
+	if _pool_table.pools.size() > 0:
+		_selected_pool = _pool_table.pools[0]
+	_refresh_pool_ui()
+
+
+func _on_mode_pressed(mode: int) -> void:
+	_tool_mode = mode
+	_apply_tool_mode()
+
+
+func _apply_tool_mode() -> void:
+	var pool_mode := _tool_mode == ToolMode.POOL
+	if pool_mode and not _pool_mode_active:
+		_refresh_pool_preview_maps()
+	_pool_mode_active = pool_mode
+	if _edit_rows_box != null:
+		_edit_rows_box.visible = not pool_mode
+	if _pool_rows_box != null:
+		_pool_rows_box.visible = pool_mode
+	if _pool_panel != null:
+		_pool_panel.visible = pool_mode
+	if _edit_mode_button != null:
+		_edit_mode_button.set_pressed_no_signal(not pool_mode)
+	if _pool_mode_button != null:
+		_pool_mode_button.set_pressed_no_signal(pool_mode)
+	if pool_mode:
+		if _preview_map == null:
+			_preview_map = _pick_initial_preview_map()
+		_refresh_pool_ui()
+	_hover_cell = Vector2i(-1, -1)
+	queue_redraw()
+
+
+## 进入地图池分配模式时从磁盘刷新地图实例，保证预览与已保存的地图一致。
+func _refresh_pool_preview_maps() -> void:
+	if _map_table == null:
+		return
+	var preview_id := _preview_map.id if _preview_map != null else &""
+	for index in range(_map_table.maps.size()):
+		var map := _map_table.maps[index]
+		if map == null or map.resource_path.is_empty():
+			continue
+		var fresh_map := ResourceLoader.load(map.resource_path, "", ResourceLoader.CACHE_MODE_REPLACE) as MapPreset
+		if fresh_map != null:
+			_map_table.maps[index] = fresh_map
+	_preview_map = null
+	if preview_id != &"":
+		_preview_map = _map_table.get_by_id(preview_id)
+
+
+func _pick_initial_preview_map() -> MapPreset:
+	if _selected_pool != null and _map_table != null:
+		for map_id in _selected_pool.get_map_ids():
+			var map := _map_table.get_by_id(map_id)
+			if map != null:
+				return map
+	if _working_map != null:
+		return _working_map
+	if _map_table != null:
+		for map in _map_table.maps:
+			if map != null:
+				return map
+	return null
+
+
+func _refresh_pool_ui() -> void:
+	if _pool_option == null:
+		return
+	if _preview_map != null and _map_table != null and _map_table.get_by_id(_preview_map.id) == null:
+		_preview_map = null
+	if _preview_map == null and _tool_mode == ToolMode.POOL:
+		_preview_map = _pick_initial_preview_map()
+	_refresh_pool_option()
+	_refresh_pool_detail()
+	_update_pool_status()
+	_validate_pool()
+
+
+func _refresh_pool_option() -> void:
+	_pool_building = true
+	_pool_option.clear()
+	var selected_index := -1
+	if _pool_table != null:
+		for pool in _pool_table.pools:
+			if pool == null:
+				continue
+			var index := _pool_option.item_count
+			_pool_option.add_item(_pool_display_name(pool))
+			_pool_option.set_item_metadata(index, pool)
+			if pool == _selected_pool:
+				selected_index = index
+	if selected_index < 0 and _pool_option.item_count > 0:
+		selected_index = 0
+		_selected_pool = _pool_option.get_item_metadata(0) as MapPool
+	elif _pool_option.item_count == 0:
+		_selected_pool = null
+	if selected_index >= 0:
+		_pool_option.select(selected_index)
+	_pool_building = false
+
+
+func _refresh_pool_option_text() -> void:
+	if _pool_option == null or _selected_pool == null:
+		return
+	var index := _pool_option.selected
+	if index >= 0 and index < _pool_option.item_count:
+		_pool_option.set_item_text(index, _pool_display_name(_selected_pool))
+
+
+func _refresh_pool_detail() -> void:
+	if _pool_id_edit == null:
+		return
+	var has_pool := _selected_pool != null
+	_pool_building = true
+	_pool_id_edit.editable = has_pool
+	_pool_name_edit.editable = has_pool
+	_pool_id_edit.text = String(_selected_pool.id) if has_pool else ""
+	_pool_name_edit.text = _selected_pool.display_name if has_pool else ""
+	_pool_building = false
+	_rebuild_pool_entries()
+
+
+func _rebuild_pool_entries() -> void:
+	if _pool_entries_box == null:
+		return
+	var old_scroll := _pool_entries_scroll.scroll_vertical
+	_clear_children(_pool_entries_box)
+	if _selected_pool == null or _map_table == null:
+		var hint := _make_label("请选择或新建地图池。")
+		hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_pool_entries_box.add_child(hint)
+		return
+	var filter := _pool_search.text if _pool_search != null else ""
+	for map in _map_table.maps:
+		if map == null or not _matches_pool_map_filter(map, filter):
+			continue
+		var entry := _selected_pool.get_entry(map.id)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_pool_entries_box.add_child(row)
+
+		var member_check := CheckBox.new()
+		member_check.text = "加入"
+		member_check.button_pressed = entry != null
+		member_check.toggled.connect(_on_pool_member_toggled.bind(map.id))
+		row.add_child(member_check)
+
+		var preview_button := Button.new()
+		var name_text := _map_display_name(map)
+		if map == _preview_map:
+			name_text = "▶ " + name_text
+		preview_button.text = "%s · %s" % [name_text, String(map.id)]
+		preview_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		preview_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		preview_button.clip_text = true
+		preview_button.tooltip_text = "在左侧预览该地图"
+		preview_button.pressed.connect(_on_pool_preview_map_pressed.bind(map))
+		row.add_child(preview_button)
+
+		var tags_label := _make_label(_map_tags_text(map))
+		tags_label.custom_minimum_size = Vector2(80, 0)
+		tags_label.clip_text = true
+		row.add_child(tags_label)
+
+		var override_check := CheckBox.new()
+		override_check.text = "单独权重"
+		override_check.button_pressed = entry != null and entry.has_weight_override
+		override_check.disabled = entry == null
+		override_check.toggled.connect(_on_pool_override_toggled.bind(map.id))
+		row.add_child(override_check)
+
+		var displayed_weight := MapPoolTable.DEFAULT_ENTRY_WEIGHT
+		if entry != null:
+			displayed_weight = _pool_table.get_entry_weight(entry)
+		var weight_spin := _make_pool_weight_spin(displayed_weight)
+		weight_spin.editable = entry != null and entry.has_weight_override
+		weight_spin.value_changed.connect(_on_pool_weight_changed.bind(map.id))
+		row.add_child(weight_spin)
+	_pool_entries_scroll.scroll_vertical = old_scroll
+
+
+func _make_pool_weight_spin(value: float) -> SpinBox:
+	var spin := SpinBox.new()
+	spin.min_value = 0.0
+	spin.max_value = 1000000.0
+	spin.step = 0.05
+	spin.value = value
+	spin.custom_minimum_size.x = 96.0
+	spin.update_on_text_changed = true
+	spin.tooltip_text = "抽取时使用的绝对权重；0 表示保留在池中但不会被抽中。"
+	return spin
+
+
+func _on_pool_option_selected(index: int) -> void:
+	if _pool_building or index < 0:
+		return
+	var pool = _pool_option.get_item_metadata(index)
+	if pool is MapPool:
+		_selected_pool = pool
+		_refresh_pool_detail()
+		_update_pool_status()
+		_validate_pool()
+
+
+func _on_pool_id_changed(new_text: String) -> void:
+	if _pool_building or _selected_pool == null:
+		return
+	_selected_pool.id = StringName(new_text)
+	_mark_pool_dirty()
+	_refresh_pool_option_text()
+
+
+func _on_pool_name_changed(new_text: String) -> void:
+	if _pool_building or _selected_pool == null:
+		return
+	_selected_pool.display_name = new_text
+	_mark_pool_dirty()
+	_refresh_pool_option_text()
+
+
+func _on_pool_search_changed(_new_text: String) -> void:
+	_rebuild_pool_entries()
+
+
+func _on_pool_preview_map_pressed(map: MapPreset) -> void:
+	if map == null:
+		return
+	_preview_map = map
+	_rebuild_pool_entries()
+	queue_redraw()
+
+
+func _on_pool_member_toggled(pressed: bool, map_id: StringName) -> void:
+	if _selected_pool == null:
+		return
+	if pressed:
+		_selected_pool.add_map(map_id)
+	else:
+		_selected_pool.remove_map(map_id)
+	_mark_pool_dirty()
+	if _preview_map == null and _map_table != null:
+		_preview_map = _map_table.get_by_id(map_id)
+	_rebuild_pool_entries()
+	_validate_pool()
+	queue_redraw()
+
+
+func _on_pool_override_toggled(pressed: bool, map_id: StringName) -> void:
+	if _selected_pool == null or _pool_table == null:
+		return
+	var entry := _selected_pool.get_entry(map_id)
+	if entry == null:
+		return
+	if pressed and not entry.has_weight_override:
+		entry.weight_override = _pool_table.get_entry_weight(entry)
+	entry.has_weight_override = pressed
+	_mark_pool_dirty()
+	_rebuild_pool_entries()
+
+
+func _on_pool_weight_changed(value: float, map_id: StringName) -> void:
+	if _selected_pool == null:
+		return
+	var entry := _selected_pool.get_entry(map_id)
+	if entry == null or not entry.has_weight_override:
+		return
+	entry.weight_override = value
+	_mark_pool_dirty()
+
+
+func _on_new_pool_pressed() -> void:
+	if _pool_table == null:
+		return
+	var index := 1
+	var candidate := StringName("pool_%d" % index)
+	while _pool_table.get_pool(candidate) != null:
+		index += 1
+		candidate = StringName("pool_%d" % index)
+	var pool := MapPool.new()
+	pool.id = candidate
+	pool.display_name = "新地图池"
+	_pool_table.pools.append(pool)
+	_selected_pool = pool
+	_mark_pool_dirty()
+	_refresh_pool_ui()
+	_pool_id_edit.grab_focus()
+	_pool_id_edit.select_all()
+
+
+func _on_delete_pool_pressed() -> void:
+	if _selected_pool == null or _delete_pool_dialog == null:
+		return
+	_delete_pool_dialog.dialog_text = (
+		"确定删除地图池「%s」？只删除池定义，不删除地图，也不影响地图标签。"
+		% _pool_display_name(_selected_pool)
+	)
+	_delete_pool_dialog.popup_centered()
+
+
+func _on_delete_pool_confirmed() -> void:
+	if _pool_table == null or _selected_pool == null:
+		return
+	for index in range(_pool_table.pools.size()):
+		if _pool_table.pools[index] == _selected_pool:
+			_pool_table.pools.remove_at(index)
+			break
+	_selected_pool = null
+	_mark_pool_dirty()
+	_refresh_pool_ui()
+
+
+func _on_pool_validate_pressed() -> void:
+	var problems := _validate_pool()
+	_pool_notice = "校验发现 %d 条提示" % problems.size() if not problems.is_empty() else "校验通过"
+	_update_pool_status()
+
+
+func _validate_pool() -> PackedStringArray:
+	var problems := PackedStringArray()
+	if _pool_table == null:
+		problems.append("地图池表未载入。")
+	else:
+		problems = _pool_table.validate(_map_table)
+		if _map_table == null:
+			problems.append("地图表未载入，无法校验地图引用。")
+	if _pool_issue_text != null:
+		if problems.is_empty():
+			_pool_issue_text.text = "校验通过：未发现问题。"
+		else:
+			_pool_issue_text.text = "\n".join(problems)
+	return problems
+
+
+func _on_save_pool_pressed() -> void:
+	if _pool_table == null:
+		_pool_notice = "保存失败：地图池表未正确载入。"
+		_update_pool_status()
+		return
+	_validate_pool()
+	if not _pool_dirty:
+		_pool_notice = "没有需要保存的修改"
+		_update_pool_status()
+		return
+	var err := ResourceSaver.save(_pool_table, MAP_POOL_TABLE_PATH)
+	if err == OK:
+		_pool_dirty = false
+		_pool_notice = "池表已写入文件"
+	else:
+		_pool_notice = "池表保存失败（错误 %d）" % err
+	_update_pool_status()
+
+
+func _mark_pool_dirty() -> void:
+	_pool_dirty = true
+	_pool_notice = ""
+	_update_pool_status()
+
+
+func _update_pool_status() -> void:
+	if _pool_status_label == null:
+		return
+	var text := "池表已保存" if not _pool_dirty else "池表有未保存修改"
+	if not _pool_notice.is_empty():
+		text += " · " + _pool_notice
+	_pool_status_label.text = text
+
+
+func _matches_pool_map_filter(map: MapPreset, filter: String) -> bool:
+	if filter.is_empty():
+		return true
+	var tag_text := PackedStringArray()
+	for tag in map.tags:
+		tag_text.append(String(tag))
+	var haystack := "%s %s %s" % [String(map.id), map.display_name, " ".join(tag_text)]
+	return haystack.to_lower().contains(filter.to_lower())
+
+
+func _map_tags_text(map: MapPreset) -> String:
+	if map == null or map.tags.is_empty():
+		return "—"
+	var names := PackedStringArray()
+	for tag in map.tags:
+		names.append(String(tag))
+	return "、".join(names)
+
+
+func _pool_display_name(pool: MapPool) -> String:
+	if pool == null:
+		return "（空池）"
+	return pool.display_name if not pool.display_name.is_empty() else String(pool.id)
+
+
+func _clear_children(box: Node) -> void:
+	for child in box.get_children():
+		box.remove_child(child)
+		child.queue_free()
 
 
 func _make_label(text: String) -> Label:
@@ -730,6 +1347,7 @@ func _load_map_table(select_path: String = "") -> void:
 		_update_map_info_controls()
 		_update_goal_controls()
 		_refresh_status()
+		_refresh_pool_ui()
 		queue_redraw()
 		return
 
@@ -751,12 +1369,14 @@ func _load_map_table(select_path: String = "") -> void:
 		_update_map_info_controls()
 		_update_goal_controls()
 		_refresh_status()
+		_refresh_pool_ui()
 		queue_redraw()
 		return
 
 	var target_index := preferred_index if preferred_index >= 0 else 0
 	_map_option.select(target_index)
 	_load_map(target_index)
+	_refresh_pool_ui()
 
 
 func _load_map(map_index: int) -> void:
@@ -834,7 +1454,7 @@ func _on_map_info_changed(_text: String) -> void:
 func _update_tags_tooltip() -> void:
 	if _map_tags_button == null:
 		return
-	var tooltip := "打开标签编辑：可添加多个标签，每个标签就是一个地图池"
+	var tooltip := "打开标签编辑：可添加多个标签，每个标签就是一个标签地图池；显式地图池在地图池编辑器中维护"
 	if _working_map != null and not _working_map.tags.is_empty():
 		var current := PackedStringArray()
 		for tag in _working_map.tags:
@@ -1078,17 +1698,19 @@ func _refresh_status() -> void:
 
 
 func _grid_rect() -> Rect2:
-	if _working_map == null:
+	var map := _displayed_map()
+	if map == null:
 		return Rect2()
 
 	var horizontal_margin := GRID_MARGIN + GOAL_RING_WIDTH
+	var right_inset := POOL_PANEL_WIDTH + GRID_MARGIN if _tool_mode == ToolMode.POOL else 0.0
 	var area := Rect2(
 		horizontal_margin,
 		TOP_BAR_HEIGHT + GRID_MARGIN,
-		maxf(size.x - horizontal_margin * 2.0, 1.0),
+		maxf(size.x - horizontal_margin * 2.0 - right_inset, 1.0),
 		maxf(size.y - TOP_BAR_HEIGHT - GRID_MARGIN * 2.0, 1.0)
 	)
-	var grid_size := Vector2(_working_map.width_cells, _working_map.height_cells) * CELL_SIZE
+	var grid_size := Vector2(map.width_cells, map.height_cells) * CELL_SIZE
 	var scale_factor := minf(
 		1.0,
 		minf(
@@ -1101,12 +1723,13 @@ func _grid_rect() -> Rect2:
 
 
 func _cell_pixel_size() -> Vector2:
-	if _working_map == null:
+	var map := _displayed_map()
+	if map == null:
 		return Vector2.ZERO
 	var grid := _grid_rect()
 	return Vector2(
-		grid.size.x / float(maxi(_working_map.width_cells, 1)),
-		grid.size.y / float(maxi(_working_map.height_cells, 1))
+		grid.size.x / float(maxi(map.width_cells, 1)),
+		grid.size.y / float(maxi(map.height_cells, 1))
 	)
 
 
@@ -1121,16 +1744,17 @@ func _cell_center(cell: Vector2i, grid: Rect2, cell_size: Vector2) -> Vector2:
 ## 角色重生点槽位编号：每方独立编号，门将为 1（我方 1 为玩家），前锋按排序从 2 开始。
 func _character_spawn_slot_numbers() -> Dictionary:
 	var labels := {}
-	if _working_map == null:
+	var map := _displayed_map()
+	if map == null:
 		return labels
 
-	for cell in _working_map.goalkeeper_spawn_cells:
+	for cell in map.goalkeeper_spawn_cells:
 		labels[cell] = 1
 
 	var own_forwards: Array[Vector2i] = []
 	var enemy_forwards: Array[Vector2i] = []
-	for cell in _working_map.forward_spawn_cells:
-		if _is_left_half_cell(cell, _working_map.width_cells):
+	for cell in map.forward_spawn_cells:
+		if _is_left_half_cell(cell, map.width_cells):
 			own_forwards.append(cell)
 		else:
 			enemy_forwards.append(cell)
@@ -1162,7 +1786,8 @@ func _compare_enemy_spawn_cells(left: Vector2i, right: Vector2i) -> bool:
 
 
 func _cell_from_position(local_position: Vector2) -> Vector2i:
-	if _working_map == null:
+	var map := _displayed_map()
+	if map == null:
 		return Vector2i(-1, -1)
 	var grid := _grid_rect()
 	if not grid.has_point(local_position):
@@ -1175,7 +1800,7 @@ func _cell_from_position(local_position: Vector2) -> Vector2i:
 	var local_offset := local_position - grid.position
 	var cell_x := int(floor(local_offset.x / cell_size.x))
 	var cell_y := int(floor(local_offset.y / cell_size.y))
-	if cell_x < 0 or cell_y < 0 or cell_x >= _working_map.width_cells or cell_y >= _working_map.height_cells:
+	if cell_x < 0 or cell_y < 0 or cell_x >= map.width_cells or cell_y >= map.height_cells:
 		return Vector2i(-1, -1)
 	return Vector2i(cell_x, cell_y)
 
@@ -1523,6 +2148,7 @@ func _on_delete_map_confirmed() -> void:
 		return
 
 	var map_name := _map_display_name(_working_map)
+	var deleted_map_id := _working_map.id
 	var path := _working_map.resource_path
 	var index := _map_table.maps.find(_working_map)
 	if index < 0:
@@ -1550,6 +2176,9 @@ func _on_delete_map_confirmed() -> void:
 		err = DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 		if err != OK:
 			delete_notice += "（文件删除失败，错误 %d）" % err
+	var pool_notice := _remove_map_pool_references(deleted_map_id)
+	if not pool_notice.is_empty():
+		delete_notice += "；" + pool_notice
 
 	_load_map_table(fallback_path)
 	_notice = delete_notice
@@ -1753,6 +2382,7 @@ func _has_corner_cell(getter: Callable, cell: Vector2i) -> bool:
 func _on_save_pressed() -> void:
 	if _working_map == null:
 		return
+	var previous_id := _working_map.id
 	if not _apply_map_info_from_fields():
 		return
 
@@ -1768,8 +2398,58 @@ func _on_save_pressed() -> void:
 	_notice = "已写入文件"
 	if ignored_spawns > 0:
 		_notice += "（忽略 %d 个多余重生点）" % ignored_spawns
+	if previous_id != _working_map.id:
+		var pool_notice := _migrate_map_pool_references(previous_id, _working_map.id)
+		if not pool_notice.is_empty():
+			_notice += "；" + pool_notice
 	_refresh_status()
 	queue_redraw()
+
+
+## 地图 id 改名后同步迁移地图池表中的成员引用并写回；返回附加提示，无需迁移时返回空字符串。
+func _migrate_map_pool_references(old_id: StringName, new_id: StringName) -> String:
+	if old_id == new_id:
+		return ""
+	if _pool_table == null:
+		_pool_table = _load_map_pool_table()
+	if _pool_table == null:
+		return "地图池表读取失败，未迁移池成员引用"
+	var changed := _pool_table.rename_map_id(old_id, new_id)
+	if changed <= 0:
+		return ""
+	var err := ResourceSaver.save(_pool_table, MAP_POOL_TABLE_PATH)
+	if err != OK:
+		return "地图池表写入失败（错误 %d），请在地图池分配中校验" % err
+	_pool_dirty = false
+	_refresh_pool_ui()
+	return "已迁移 %d 处地图池成员引用" % changed
+
+
+## 地图删除后从地图池表中移除它的成员条目并写回；返回附加提示，无需处理时返回空字符串。
+func _remove_map_pool_references(map_id: StringName) -> String:
+	if map_id == &"":
+		return ""
+	if _pool_table == null:
+		_pool_table = _load_map_pool_table()
+	if _pool_table == null:
+		return ""
+	var removed := _pool_table.remove_map_id(map_id)
+	if removed <= 0:
+		return ""
+	var err := ResourceSaver.save(_pool_table, MAP_POOL_TABLE_PATH)
+	if err != OK:
+		return "地图池表写入失败（错误 %d），请在地图池分配中校验" % err
+	_pool_dirty = false
+	if _preview_map != null and _preview_map.id == map_id:
+		_preview_map = null
+	_refresh_pool_ui()
+	return "已从地图池移除 %d 处成员引用" % removed
+
+
+func _load_map_pool_table() -> MapPoolTable:
+	if not FileAccess.file_exists(MAP_POOL_TABLE_PATH):
+		return null
+	return load(MAP_POOL_TABLE_PATH) as MapPoolTable
 
 
 ## 保存时裁剪角色重生点：门将每方只保留排序后第 1 个，前锋每方只保留前 2 个；返回被丢弃的数量。

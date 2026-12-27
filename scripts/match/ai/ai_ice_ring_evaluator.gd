@@ -1,7 +1,7 @@
 extends AiSkillEvaluator
 
 ## 寒冰环：预测投掷飞行时间后的敌人位置，寻找落地脉冲能覆盖最多有效敌人的落点。
-## 落地脉冲带一次轻攻击与一次冰冻，后续脉冲无控制效果；灼伤中的敌人会抵消冰冻，因此不计入覆盖。
+## 三段脉冲都会造成轻攻击与冰冻；灼伤中的敌人会抵消冰冻，因此不计入覆盖。
 
 func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var skill_name := "寒冰环"

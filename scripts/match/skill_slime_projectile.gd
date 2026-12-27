@@ -20,7 +20,6 @@ var max_distance := 0.0
 var projectile_radius := 8.0
 var damage := 0.0
 var knockback_speed := 0.0
-var knockback_duration := 0.0
 var ball_kick_speed := 0.0
 var summon_profile: SlimeSummonProfile
 
@@ -37,8 +36,6 @@ func _ready() -> void:
 		circle.radius = maxf(projectile_radius, 1.0)
 		collision_shape.shape = circle
 	body_entered.connect(_on_body_entered)
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _consumed:
@@ -61,8 +58,7 @@ func _on_body_entered(body: Node) -> void:
 			and target.team != owner_unit.team
 			and not target.is_invulnerable()
 		):
-			target.take_heavy_hit(
-				damage, direction, knockback_speed, knockback_duration, owner_unit)
+			target.take_heavy_hit(damage, direction, knockback_speed, owner_unit)
 		_consume(true)
 		return
 	if body is SkillTurret:
@@ -71,8 +67,7 @@ func _on_body_entered(body: Node) -> void:
 			return
 		if turret.team == team:
 			return
-		turret.take_heavy_hit(
-			damage, direction, knockback_speed, knockback_duration)
+		turret.take_heavy_hit(damage, direction, knockback_speed)
 		_consume(true)
 		return
 	if body is Ball:
@@ -127,15 +122,6 @@ func dismiss() -> void:
 	set_deferred("monitoring", false)
 	queue_free()
 
-
-func _draw() -> void:
-	var trail := Color(body_color.r, body_color.g, body_color.b, 0.45)
-	draw_line(Vector2.ZERO, -direction * 14.0, trail, 4.0, true)
-	draw_circle(Vector2.ZERO, maxf(projectile_radius, 1.0), body_color)
-	draw_circle(
-		Vector2(-direction.y, direction.x) * projectile_radius * 0.32,
-		projectile_radius * 0.28,
-		Color(1.0, 1.0, 1.0, 0.55))
 
 
 ## 透视表现只读状态；落点生成与命中仍由原 2D 实体负责。

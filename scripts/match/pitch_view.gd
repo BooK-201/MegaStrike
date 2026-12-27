@@ -13,6 +13,19 @@ const CAMERA_NODE_NAME: StringName = &"PerspectiveCamera"
 const TERRAIN_ROOT_NAME: StringName = &"TerrainVisual"
 ## 单位、球与地面提示等动态视觉根节点名。
 const DYNAMIC_ROOT_NAME: StringName = &"DynamicVisuals"
+## 低分辨率 3D 渲染视口节点名；透视相机、静态地形、动态视觉与地面投影提示都在其内渲染。
+const PIXEL_VIEWPORT_NAME: StringName = &"PixelRenderViewport"
+## 低分辨率画面显示层与显示节点名；位于根视口 UI 层之下、HUD 与清晰文字层之下。
+const PIXEL_OUTPUT_LAYER_NAME: StringName = &"PixelOutputLayer"
+const PIXEL_OUTPUT_NODE_NAME: StringName = &"PixelOutput"
+## 低分辨率画面显示层在根视口的 CanvasLayer 层级（低于球场 UILayer 与作者工具面板）。
+const PIXEL_OUTPUT_LAYER := 0
+## 低分辨率渲染视口的最小像素边长。
+const PIXEL_RENDER_MIN_SIZE := 1
+## 当前标准低分辨率输出高度；UI 像素贴图共用这一网格基准，场景导出仍可单独覆盖。
+const DEFAULT_PIXEL_RENDER_HEIGHT := 256
+## 读取项目基准视口尺寸失败时的兜底值；像素网格与居中的基准视场都按基准逻辑视口计算。
+const BASE_UI_SIZE_FALLBACK := Vector2(960, 640)
 
 ## 地面盒体厚度，3D 世界单位。
 const GROUND_THICKNESS := 0.25
@@ -23,11 +36,14 @@ const SHADOW_RENDER_PRIORITY := 0
 const GROUND_HINT_FILL_RENDER_PRIORITY := 5
 const GROUND_HINT_OUTLINE_RENDER_PRIORITY := 6
 
-## 贴地层高度偏移，避免与地面共面闪烁。
-const SHADOW_DECAL_Y := 0.003
+## 贴地层高度偏移，避免与地面共面闪烁；阴影圆盘抬高到低分辨率深度缓冲也能稳定区分的高度。
+const SHADOW_DECAL_Y := 0.008
 const JUMP_RING_Y := 0.018
 const PREVIEW_FILL_Y := 0.021
 const PREVIEW_OUTLINE_Y := 0.024
+## 共享材质缓存与动态视觉条目池的上限，防止长时间对局无限增长。
+const MATERIAL_CACHE_LIMIT := 256
+const VISUAL_POOL_LIMIT := 16
 
 ## 环形贴花内圈比例与圆盘细分段数。
 const DECAL_RING_INNER_SCALE := 0.94
@@ -35,7 +51,7 @@ const DISC_SEGMENTS := 48
 ## 地面线段盒体的厚度，3D 世界单位。
 const TRAIL_THICKNESS := 0.012
 ## 血条底部与模型顶部之间的视觉间隙。
-const HEALTH_BAR_VERTICAL_GAP := 4.0
+const HEALTH_BAR_VERTICAL_GAP := 12.0
 ## 弹簧跳跃预览连线宽度（逻辑单位，与 2D 线宽一致）。
 const SPRING_PREVIEW_TRAIL_WIDTH := 1.6
 ## 弹簧跳跃预览垫底中心点相对单位本体半径的最小逻辑半径（与 2D 提示一致）。
@@ -45,6 +61,14 @@ const SPRING_PREVIEW_CENTER_MIN_RADIUS := 3.0
 const PREVIEW_TARGET_ALPHA := 0.55
 ## 场地地面默认颜色。
 const DEFAULT_FIELD_GROUND_COLOR := Color(0.3, 0.3, 0.3, 1.0)
+## 背景地面占位颜色（与界面底色一致）；可在节点导出调整，正式背景美术另行替换。
+const DEFAULT_BACKGROUND_COLOR := Color(0.047, 0.055, 0.078, 1.0)
+## 外围背景地面的水平尺寸与相对球场地面的下沉量（世界单位，避免低分辨率深度缓冲下与球场地面共面）。
+const BACKGROUND_GROUND_EXTENT := 800.0
+const BACKGROUND_GROUND_DROP := 0.1
+## 背景地面棋盘格尺寸（世界单位）与浅色格子的提亮比例；占位背景纹理，与界面底色同色系。
+const BACKGROUND_GROUND_CELL_SIZE := 2.5
+const BACKGROUND_CHECKER_LIGHTEN := 0.06
 ## 自动取景求解的数值容差与迭代上限。
 const FIT_EPSILON := 0.00001
 const FIT_CENTER_TOLERANCE := 0.002
@@ -58,6 +82,8 @@ signal camera_pose_changed
 
 ## 透视地面底色；可在节点导出调整。
 @export var field_ground_color: Color = DEFAULT_FIELD_GROUND_COLOR
+## 视场外背景地面与环境底色；可在节点导出调整。
+@export var background_color: Color = DEFAULT_BACKGROUND_COLOR
 ## 墙体与球门的视觉高度（逻辑单位，经独立视觉高度比例换算）。
 @export var wall_visual_height: float = 36.0
 ## 角色胶囊体的视觉高度（逻辑单位）。
@@ -68,6 +94,12 @@ signal camera_pose_changed
 @export var shadow_opacity: float = 0.28
 ## 自动取景时在目标区域四周保留的内缩比例，使取景略大于刚好完整装下球场。
 @export var view_fit_margin_ratio: float = 0.05
+## 是否启用透视 3D 统一像素化输出（低分辨率 SubViewport + 最近邻放大铺满 UI）；关闭时直接渲染到根视口。
+@export var pixel_output_enabled: bool = true
+## 低分辨率渲染视口的竖直像素数；宽度按当前根视口 UI 可见区域宽高比自动换算。
+@export var pixel_render_height: int = DEFAULT_PIXEL_RENDER_HEIGHT
+## 调试一键对比循环的各档低分辨率高度（竖直像素数，宽度按 UI 宽高比换算）；0 或非正值忽略。
+@export var pixel_debug_height_presets: PackedInt32Array = PackedInt32Array([320, 256, 213, 160])
 
 ## 逻辑平面单位到 3D 世界单位的换算比例。
 var logic_to_world_scale: float = 1.0
@@ -94,18 +126,41 @@ var _map_terrain: MapTerrain
 var _terrain_root: Node3D
 var _dynamic_root: Node3D
 
+## 低分辨率渲染视口与根视口最近邻显示层；未启用像素化输出时保持为 null。
+var _pixel_viewport: SubViewport
+var _pixel_output_layer: CanvasLayer
+var _pixel_output_rect: TextureRect
+var _pixel_render_size := Vector2i.ZERO
+## 当前生效的低分辨率渲染高度（竖直像素数）；0 表示调试对比的全分辨率（按 UI 尺寸渲染）。
+## 初始取导出 pixel_render_height；调试循环可在全分辨率与各档高度间切换。
+var _pixel_render_height_now := 0
+## 由 Pitch 写入的局部投影适配层；用于自动取景目标区域从 UI 坐标换算到渲染视口坐标。
+var _projection: PitchProjection
+
 var _unit_box_mesh: BoxMesh
+var _background_ground_mesh: PlaneMesh
 var _unit_cylinder_mesh: CylinderMesh
 var _unit_sphere_mesh: SphereMesh
 var _unit_disc_mesh: ArrayMesh
 var _unit_ring_mesh: ArrayMesh
+var _unit_crescent_mesh: ArrayMesh
 
 var _ground_material: StandardMaterial3D
+var _background_material: StandardMaterial3D
+var _background_environment: Environment
+var _background_texture_color := Color.WHITE
+var _has_background_texture := false
 var _wall_material: StandardMaterial3D
 var _barrier_material: StandardMaterial3D
 var _bounce_material: StandardMaterial3D
 var _goal_material: StandardMaterial3D
 var _shadow_material: StandardMaterial3D
+## 按颜色/渲染优先级/深度测试缓存共享的无光照材质；动态变色实体保留自有材质。
+var _shared_materials := {}
+## 动态视觉条目池：按产物种类复用根节点与子网格，减少高频生成/销毁的节点分配。
+var _visual_pools := {}
+## 最近一次构建静态地形的 MapTerrain，同一实例重复绑定时跳过重建。
+var _built_terrain: MapTerrain
 
 var _unit_visuals := {}
 var _ball_visuals := {}
@@ -124,6 +179,8 @@ var _has_fit_view_area := false
 var _fit_focus_plane := Vector2.ZERO
 var _fit_camera_distance := 10.0
 var _fit_valid := false
+## 当前自动取景与相机姿态使用的俯角；负值表示尚未由流程覆盖，沿用 pitch_angle。
+var _camera_pitch_angle := -1.0
 
 ## 导演状态：逻辑平面焦点偏移（相对自动取景基线焦点）。
 var _director_focus_offset := Vector2.ZERO
@@ -140,12 +197,15 @@ func _ready() -> void:
 	_viewport = get_viewport()
 	if _viewport != null and not _viewport.size_changed.is_connected(_on_viewport_size_changed):
 		_viewport.size_changed.connect(_on_viewport_size_changed)
+	_pixel_render_height_now = pixel_render_height if pixel_output_enabled else 0
+	_ensure_render_surface()
 	refresh_camera()
 	_ensure_visual_roots()
 	_ensure_visual_resources()
 	visible = false
 	_active = false
 	set_process(false)
+	_update_pixel_output_state()
 
 
 func _exit_tree() -> void:
@@ -153,10 +213,21 @@ func _exit_tree() -> void:
 		if _viewport.size_changed.is_connected(_on_viewport_size_changed):
 			_viewport.size_changed.disconnect(_on_viewport_size_changed)
 	_viewport = null
+	_pixel_viewport = null
+	_pixel_output_layer = null
+	_pixel_output_rect = null
+	_visual_pools.clear()
 
 
 func _process(_delta: float) -> void:
 	if not _active:
+		return
+	_sync_all()
+
+
+## 立即同步一次只读 3D 表现；供阵容变化等需要在当帧显示新单位时调用。
+func sync_now() -> void:
+	if not _active or not is_inside_tree():
 		return
 	_sync_all()
 
@@ -166,6 +237,66 @@ func get_perspective_camera() -> Camera3D:
 	return _perspective_camera
 
 
+## 由 Pitch 写入局部投影适配层；自动取景区域换算复用同一坐标桥接。
+func set_projection(projection: PitchProjection) -> void:
+	_projection = projection
+
+
+## 返回当前 3D 渲染所在视口：启用像素化输出时为低分辨率 SubViewport，否则为根视口。
+func get_render_viewport() -> Viewport:
+	if _pixel_viewport != null and is_instance_valid(_pixel_viewport):
+		return _pixel_viewport
+	return _viewport
+
+
+## 当前是否启用低分辨率像素化渲染；关闭时（调试对比）按 UI 全分辨率渲染到同一视口。
+func is_pixel_output_enabled() -> bool:
+	return (
+		_pixel_viewport != null
+		and is_instance_valid(_pixel_viewport)
+		and _pixel_render_height_now > 0)
+
+
+## 当前低分辨率渲染视口像素尺寸；全分辨率对比档返回 UI 尺寸，未启用像素化输出时返回 ZERO。
+func get_pixel_render_size() -> Vector2i:
+	if _pixel_viewport == null or not is_instance_valid(_pixel_viewport):
+		return Vector2i.ZERO
+	return _pixel_render_size
+
+
+## 调试对比开关：在默认低分辨率像素化与 UI 全分辨率之间切换；不改变相机姿态、逻辑或输入映射。
+func set_pixel_output_enabled(enabled: bool) -> void:
+	if _pixel_viewport == null or not is_instance_valid(_pixel_viewport):
+		pixel_output_enabled = enabled
+		_pixel_render_height_now = pixel_render_height if enabled else 0
+		return
+	_apply_pixel_render_height(pixel_render_height if enabled else 0)
+
+
+## 调试一键对比：按导出档位循环切换 UI 全分辨率与各档低分辨率渲染尺寸；不改相机姿态、逻辑或输入映射。
+func cycle_pixel_output_debug() -> void:
+	if _pixel_viewport == null or not is_instance_valid(_pixel_viewport):
+		return
+	var modes: Array[int] = [0]
+	for preset in pixel_debug_height_presets:
+		if preset > 0 and not modes.has(preset):
+			modes.append(preset)
+	var current_index := modes.find(_pixel_render_height_now)
+	var next_index := 0
+	if current_index >= 0:
+		next_index = (current_index + 1) % modes.size()
+	_apply_pixel_render_height(modes[next_index])
+
+
+func _apply_pixel_render_height(height: int) -> void:
+	var normalized := maxi(height, 0)
+	if _pixel_render_height_now == normalized:
+		return
+	_pixel_render_height_now = normalized
+	_update_pixel_render_size()
+	refresh_view_mapping()
+
+
 ## 由 Pitch 控制激活状态：开启时显示并每帧只读同步 3D 表现，关闭时隐藏并停止同步（临时回退到 2D）。
 func set_active(active: bool) -> void:
 	_active = active
@@ -173,15 +304,134 @@ func set_active(active: bool) -> void:
 	set_process(active)
 	if not is_inside_tree():
 		return
+	_ensure_render_surface()
 	_ensure_visual_roots()
 	_ensure_visual_resources()
 	if active:
 		refresh_camera()
 		_sync_all()
+	_update_pixel_output_state()
+
+
+## 首次启用像素化输出时创建低分辨率 SubViewport 与根视口最近邻显示层；关闭该导出时保持旧直接渲染路径。
+func _ensure_render_surface() -> void:
+	if not pixel_output_enabled:
+		return
+	if _pixel_viewport == null or not is_instance_valid(_pixel_viewport):
+		_pixel_viewport = SubViewport.new()
+		_pixel_viewport.name = PIXEL_VIEWPORT_NAME
+		# 共享根视口 World3D，3D 子节点仍由透视相机在同一世界内渲染；不改变项目渲染器或环境。
+		_pixel_viewport.own_world_3d = false
+		_pixel_viewport.transparent_bg = false
+		_pixel_viewport.gui_disable_input = true
+		_pixel_viewport.handle_input_locally = false
+		_pixel_viewport.msaa_3d = Viewport.MSAA_DISABLED
+		_pixel_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		_pixel_viewport.use_taa = false
+		_pixel_viewport.use_debanding = false
+		_pixel_viewport.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+		_pixel_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		add_child(_pixel_viewport)
+	if _pixel_output_layer == null or not is_instance_valid(_pixel_output_layer):
+		_pixel_output_layer = CanvasLayer.new()
+		_pixel_output_layer.name = PIXEL_OUTPUT_LAYER_NAME
+		_pixel_output_layer.layer = PIXEL_OUTPUT_LAYER
+		_pixel_output_layer.visible = false
+		add_child(_pixel_output_layer)
+		_pixel_output_rect = TextureRect.new()
+		_pixel_output_rect.name = PIXEL_OUTPUT_NODE_NAME
+		_pixel_output_rect.texture = _pixel_viewport.get_texture()
+		_pixel_output_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_pixel_output_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_pixel_output_rect.stretch_mode = TextureRect.STRETCH_SCALE
+		_pixel_output_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pixel_output_layer.add_child(_pixel_output_rect)
+		_pixel_output_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+## 按基准逻辑像素大小与根视口 UI 可见区域换算低分辨率渲染尺寸；关闭像素化对比时按 UI 全分辨率渲染到同一视口。
+func _update_pixel_render_size() -> void:
+	if _pixel_viewport == null or not is_instance_valid(_pixel_viewport):
+		return
+	var ui_size := _get_ui_viewport_size()
+	if ui_size.x <= 0.0 or ui_size.y <= 0.0:
+		return
+	var target := Vector2i.ZERO
+	if _pixel_render_height_now > 0:
+		# 固定单像素的逻辑大小：只扩宽/扩高时增加低分辨率像素数，不放大像素颗粒。
+		var base_height := get_base_ui_height()
+		var height := maxi(
+			roundi(float(_pixel_render_height_now) * ui_size.y / base_height),
+			PIXEL_RENDER_MIN_SIZE)
+		var width := maxi(roundi(float(height) * ui_size.x / ui_size.y), PIXEL_RENDER_MIN_SIZE)
+		target = Vector2i(width, height)
+	else:
+		target = Vector2i(
+			maxi(roundi(ui_size.x), PIXEL_RENDER_MIN_SIZE),
+			maxi(roundi(ui_size.y), PIXEL_RENDER_MIN_SIZE))
+	if _pixel_render_size == target:
+		return
+	_pixel_render_size = target
+	_pixel_viewport.size = target
+
+
+## 基准逻辑视口尺寸（项目视口尺寸）；窗口扩宽/扩高时逻辑可见区域变大，但基准视场与像素网格逻辑尺寸保持不变。
+static func get_base_ui_size() -> Vector2:
+	var width: Variant = ProjectSettings.get_setting(
+		"display/window/size/viewport_width", BASE_UI_SIZE_FALLBACK.x)
+	var height: Variant = ProjectSettings.get_setting(
+		"display/window/size/viewport_height", BASE_UI_SIZE_FALLBACK.y)
+	var size_x := float(BASE_UI_SIZE_FALLBACK.x) if width == null else maxf(float(width), 1.0)
+	var size_y := float(BASE_UI_SIZE_FALLBACK.y) if height == null else maxf(float(height), 1.0)
+	return Vector2(size_x, size_y)
+
+
+static func get_base_ui_height() -> float:
+	return get_base_ui_size().y
+
+
+## UI 像素贴图每 1 个源像素对应的逻辑 UI 单位；与低分辨率 3D 像素网格共用基准逻辑高度。
+static func get_ui_pixel_scale() -> float:
+	if DEFAULT_PIXEL_RENDER_HEIGHT <= 0:
+		return 1.0
+	return get_base_ui_height() / float(DEFAULT_PIXEL_RENDER_HEIGHT)
+
+
+## 根视口 UI 可见区域尺寸（内容缩放后的 Canvas 坐标；未启用内容缩放时即窗口客户区逻辑尺寸）。
+func _get_ui_viewport_size() -> Vector2:
+	var viewport: Viewport = null
+	if _viewport != null and is_instance_valid(_viewport):
+		viewport = _viewport
+	elif is_inside_tree():
+		viewport = get_viewport()
+	if viewport == null:
+		return Vector2.ZERO
+	return viewport.get_visible_rect().size
+
+
+## 同步低分辨率画面显示层与渲染视口更新模式；停用或回退 2D 时停止离屏渲染并隐藏显示层。
+func _update_pixel_output_state() -> void:
+	if _pixel_viewport == null or not is_instance_valid(_pixel_viewport):
+		return
+	if _pixel_output_layer != null and is_instance_valid(_pixel_output_layer):
+		_pixel_output_layer.visible = _active
+	if _pixel_output_rect != null and is_instance_valid(_pixel_output_rect):
+		_pixel_output_rect.visible = _active
+	_pixel_viewport.render_target_update_mode = (
+		SubViewport.UPDATE_ALWAYS if _active else SubViewport.UPDATE_DISABLED)
 
 
 ## 绑定由 MapPreset 与碰撞共用的 MapTerrain；布局只从这里读取，不复制地图数据。
 func set_map_terrain(terrain: MapTerrain) -> void:
+	if (
+		terrain != null
+		and terrain == _built_terrain
+		and _terrain_root != null
+		and is_instance_valid(_terrain_root)
+		and _terrain_root.get_child_count() > 0
+	):
+		_map_terrain = terrain
+		return
 	_map_terrain = terrain
 	if not is_inside_tree():
 		return
@@ -191,24 +441,32 @@ func set_map_terrain(terrain: MapTerrain) -> void:
 
 
 ## 由流程层指定透视取景的目标区域（根视口逻辑坐标）；无效区域回退全视口。
-func set_fit_view_area(area: Rect2) -> void:
+## target_pitch_angle 小于 0 时回到节点导出的正常比赛俯角。
+func set_fit_view_area(area: Rect2, target_pitch_angle: float = -1.0) -> void:
+	var angle_changed := _set_fit_target_pitch_angle(target_pitch_angle)
 	var valid := (
 		area.size.x > 0.0 and area.size.y > 0.0
 		and area.position.is_finite() and area.size.is_finite())
-	if valid and _has_fit_view_area and _fit_view_area.is_equal_approx(area):
+	if (
+		not angle_changed
+		and valid and _has_fit_view_area and _fit_view_area.is_equal_approx(area)
+	):
 		return
 	_fit_view_area = area
 	_has_fit_view_area = valid
+	_update_pixel_render_size()
 	_update_fit_view()
 	_apply_camera_pose()
 
 
-## 清除流程层指定的取景目标区域，恢复全视口自动取景。
-func clear_fit_view_area() -> void:
-	if not _has_fit_view_area:
+## 清除流程层指定的取景目标区域，恢复全视口自动取景与正常比赛俯角。
+func clear_fit_view_area(target_pitch_angle: float = -1.0) -> void:
+	var angle_changed := _set_fit_target_pitch_angle(target_pitch_angle)
+	if not _has_fit_view_area and not angle_changed:
 		return
 	_has_fit_view_area = false
 	_fit_view_area = Rect2()
+	_update_pixel_render_size()
 	_update_fit_view()
 	_apply_camera_pose()
 
@@ -236,6 +494,19 @@ func set_director_zoom_factor(zoom_factor: float) -> void:
 		return
 	_director_zoom_factor = maxf(zoom_factor, DIRECTOR_MIN_ZOOM_FACTOR)
 	_apply_camera_pose()
+
+
+## 镜头补间中的当前俯角；只改变姿态，不按过渡中的角度反复重算自动取景基线。
+func set_director_pitch_angle(value: float) -> void:
+	if is_nan(value) or is_inf(value):
+		return
+	_camera_pitch_angle = clampf(value, 0.0, 90.0)
+	_apply_camera_pose()
+
+
+## 当前相机俯角；供 Pitch 读取补间起点。
+func get_camera_pitch_angle() -> float:
+	return _get_camera_pitch_angle()
 
 
 ## 设置导演屏幕像素震动偏移并立即应用；0 时回到无震动姿态。
@@ -285,16 +556,25 @@ func get_camera_pose() -> Dictionary:
 
 ## 切换到新的取景目标区域（或全视口）并保留当前画面姿态：以旧姿态相对新取景基线重算导演偏移，
 ## 返回可供 Pitch 补间归零的偏移字典；不改变相机当前画面。
-func switch_fit_view_area(area: Rect2, use_area: bool) -> Dictionary:
+func switch_fit_view_area(
+	area: Rect2,
+	use_area: bool,
+	target_pitch_angle: float = -1.0
+) -> Dictionary:
 	var before := get_camera_pose()
 	var before_focus: Vector2 = before["focus_plane"]
 	var before_distance: float = before["distance"]
+	var previous_pitch := _get_camera_pitch_angle()
+	var desired_pitch := _resolve_fit_target_pitch_angle(target_pitch_angle)
 	var area_valid := (
 		use_area
 		and area.size.x > 0.0 and area.size.y > 0.0
 		and area.position.is_finite() and area.size.is_finite())
 	_fit_view_area = area if area_valid else Rect2()
 	_has_fit_view_area = area_valid
+	# 自动取景直接按目标俯角求基线；随后恢复旧俯角，保证切换瞬间画面姿态不变。
+	_camera_pitch_angle = desired_pitch
+	_update_pixel_render_size()
 	_update_fit_view()
 	var base := _resolve_fit_pose()
 	var base_focus: Vector2 = base["focus_plane"]
@@ -303,18 +583,41 @@ func switch_fit_view_area(area: Rect2, use_area: bool) -> Dictionary:
 	_director_zoom_factor = maxf(
 		base_distance / maxf(before_distance, DIRECTOR_MIN_ZOOM_FACTOR),
 		DIRECTOR_MIN_ZOOM_FACTOR)
+	_camera_pitch_angle = previous_pitch
 	_apply_camera_pose()
 	return {
 		"focus_offset": _director_focus_offset,
 		"zoom_factor": _director_zoom_factor,
+		"pitch_angle": previous_pitch,
+		"target_pitch_angle": desired_pitch,
 	}
 
 
-## 刷新投影映射：重算自动取景并按当前导演状态重应用姿态；即使相机变换不变也通知映射已刷新。
+## 刷新投影映射：同步低分辨率渲染尺寸、重算自动取景并按当前导演状态重应用姿态；即使相机变换不变也通知映射已刷新。
 func refresh_view_mapping() -> void:
+	_ensure_render_surface()
 	_ensure_camera()
+	_update_pixel_render_size()
+	_update_pixel_output_state()
 	_update_fit_view()
 	_apply_camera_pose(true)
+
+
+func _get_camera_pitch_angle() -> float:
+	return _camera_pitch_angle if _camera_pitch_angle >= 0.0 else pitch_angle
+
+
+func _resolve_fit_target_pitch_angle(value: float) -> float:
+	var resolved := pitch_angle
+	if not is_nan(value) and not is_inf(value) and value >= 0.0:
+		resolved = value
+	return clampf(resolved, 0.0, 90.0)
+
+
+func _set_fit_target_pitch_angle(value: float) -> bool:
+	var previous := _get_camera_pitch_angle()
+	_camera_pitch_angle = _resolve_fit_target_pitch_angle(value)
+	return not is_equal_approx(previous, _camera_pitch_angle)
 
 
 func _resolve_fit_pose() -> Dictionary:
@@ -377,15 +680,17 @@ func get_goal_anchor_world(goal: Goal) -> Variant:
 
 ## 确保透视相机存在并应用全部相机参数与静态姿态；禁止使用正交投影。
 func refresh_camera() -> void:
+	_ensure_render_surface()
 	_ensure_camera()
 	if _perspective_camera == null:
 		return
 	# D-181：表现相机固定为透视投影，不提供正交切换。
 	_perspective_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	_perspective_camera.keep_aspect = Camera3D.KEEP_HEIGHT
-	_perspective_camera.fov = field_of_view
+	_perspective_camera.fov = _get_camera_field_of_view()
 	_perspective_camera.near = near_clip_distance
 	_perspective_camera.far = far_clip_distance
+	_update_pixel_render_size()
 	_update_fit_view()
 	_apply_camera_pose()
 
@@ -393,20 +698,24 @@ func refresh_camera() -> void:
 func _apply_camera_pose(force_notify: bool = false) -> void:
 	if _perspective_camera == null:
 		return
+	var camera_fov := _get_camera_field_of_view()
+	if not is_equal_approx(_perspective_camera.fov, camera_fov):
+		_perspective_camera.fov = camera_fov
 	var forward := _get_camera_forward()
 	var pose := get_camera_pose()
 	var focus_plane: Vector2 = pose["focus_plane"]
 	var distance: float = pose["distance"]
 	var focus := plane_to_ground(focus_plane)
-	var basis := Basis.looking_at(forward, Vector3.UP)
+	var basis := _get_camera_basis(forward)
 	var camera_position := focus - forward * distance
 	var shake_px: Vector2 = pose["shake_px"]
 	if not shake_px.is_zero_approx():
-		var viewport_size := _get_fit_viewport_size()
+		# 震动幅度按 UI 屏幕像素换算，保持与 D-186 相同的屏幕位移；低分辨率渲染不改变镜头节奏。
+		var viewport_size := _get_ui_viewport_size()
 		if viewport_size.y > 0.0:
 			# 屏幕像素震动换算为相机局部右/上轴的世界位移；正值向右/向下对应内容偏移方向与 2D 一致。
 			var world_per_pixel := (
-				2.0 * distance * tan(deg_to_rad(field_of_view) * 0.5) / viewport_size.y)
+				2.0 * distance * tan(deg_to_rad(camera_fov) * 0.5) / viewport_size.y)
 			camera_position += basis.x * (shake_px.x * world_per_pixel)
 			camera_position -= basis.y * (shake_px.y * world_per_pixel)
 	var new_transform := Transform3D(basis, camera_position)
@@ -430,12 +739,24 @@ func _is_transform_approx_equal(left: Transform3D, right: Transform3D) -> bool:
 
 
 func _get_camera_forward() -> Vector3:
-	var pitch_radians := deg_to_rad(pitch_angle)
+	var pitch_radians := deg_to_rad(_get_camera_pitch_angle())
 	var yaw_radians := deg_to_rad(yaw_angle)
 	return Vector3(
 		-sin(yaw_radians) * cos(pitch_radians),
 		-sin(pitch_radians),
 		-cos(yaw_radians) * cos(pitch_radians)).normalized()
+
+
+## 直接由偏航与俯角构造正交基；正俯视时 up 仍由偏航确定，避免与 Vector3.UP 平行导致退化。
+func _get_camera_basis(forward: Vector3) -> Basis:
+	var pitch_radians := deg_to_rad(_get_camera_pitch_angle())
+	var yaw_radians := deg_to_rad(yaw_angle)
+	var right := Vector3(cos(yaw_radians), 0.0, -sin(yaw_radians))
+	var up := Vector3(
+		-sin(yaw_radians) * sin(pitch_radians),
+		cos(pitch_radians),
+		-cos(yaw_radians) * sin(pitch_radians))
+	return Basis(right, up, -forward)
 
 
 func _on_viewport_size_changed() -> void:
@@ -453,9 +774,10 @@ func _update_fit_view() -> void:
 		return
 	if is_zero_approx(logic_to_world_scale):
 		return
-	if field_of_view <= 0.0 or field_of_view >= 180.0:
+	var camera_fov := _get_camera_field_of_view()
+	if camera_fov <= 0.0 or camera_fov >= 179.0:
 		return
-	var tan_h := tan(deg_to_rad(field_of_view) * 0.5)
+	var tan_h := tan(deg_to_rad(camera_fov) * 0.5)
 	if tan_h <= 0.0:
 		return
 	var viewport_size := _get_fit_viewport_size()
@@ -474,7 +796,7 @@ func _update_fit_view() -> void:
 	var forward := _get_camera_forward()
 	if not forward.is_finite() or forward.length_squared() <= 0.0:
 		return
-	var basis := Basis.looking_at(forward, Vector3.UP)
+	var basis := _get_camera_basis(forward)
 	var right := basis.x
 	var up := basis.y
 	var target_center := target_ndc.get_center()
@@ -528,6 +850,13 @@ func _update_fit_view() -> void:
 
 
 func _get_fit_viewport_size() -> Vector2:
+	if (
+		_pixel_viewport != null
+		and is_instance_valid(_pixel_viewport)
+		and _pixel_viewport.size.x > 0
+		and _pixel_viewport.size.y > 0
+	):
+		return Vector2(_pixel_viewport.size)
 	var viewport: Viewport = null
 	if _viewport != null and is_instance_valid(_viewport):
 		viewport = _viewport
@@ -538,14 +867,53 @@ func _get_fit_viewport_size() -> Vector2:
 	return viewport.get_visible_rect().size
 
 
-## 目标取景矩形：全视口或流程层指定的子区域，再按比例内缩留边。
+## 相机垂直视野：按基准逻辑高度归一化，使每个逻辑像素对应的视角恒定；窗口扩高时扩大视野而不是放大像素颗粒，
+## 窗口变宽时保持视野不变、横向渲染更多背景。所有取景模式共用同一缩放基准，切换取景区域不会改变视野。
+func _get_camera_field_of_view() -> float:
+	if field_of_view <= 0.0 or field_of_view >= 180.0:
+		return field_of_view
+	var ui_size := _get_ui_viewport_size()
+	var base_size := get_base_ui_size()
+	if ui_size.y <= 0.0 or base_size.y <= 0.0:
+		return field_of_view
+	var tan_half := tan(deg_to_rad(field_of_view) * 0.5) * ui_size.y / base_size.y
+	if not is_finite(tan_half) or tan_half <= 0.0:
+		return field_of_view
+	return rad_to_deg(2.0 * atan(tan_half))
+
+
+## 全窗口模式下居中的基准比例视场（根视口逻辑坐标 → 渲染视口坐标）；窗口比例变化时额外区域只展示周边背景。
+func _reference_view_rect_local(viewport_size: Vector2) -> Rect2:
+	var ui_size := _get_ui_viewport_size()
+	var base_size := get_base_ui_size()
+	if ui_size.x <= 0.0 or ui_size.y <= 0.0 or base_size.x <= 0.0 or base_size.y <= 0.0:
+		return Rect2()
+	var visible_ui := Rect2(Vector2.ZERO, ui_size)
+	var reference_ui := Rect2((ui_size - base_size) * 0.5, base_size).intersection(visible_ui)
+	if reference_ui.size.x <= 1.0 or reference_ui.size.y <= 1.0:
+		return Rect2()
+	if _projection != null:
+		return _projection.ui_to_render_viewport_rect(reference_ui)
+	var scale := Vector2(viewport_size.x / ui_size.x, viewport_size.y / ui_size.y)
+	return Rect2(reference_ui.position * scale, reference_ui.size * scale)
+
+
+## 目标取景矩形：全窗口时取居中的基准比例视场，流程层指定子区域时取该区域，再按比例内缩留边。
 func _fit_target_rect_local(viewport_size: Vector2) -> Rect2:
 	var full := Rect2(Vector2.ZERO, viewport_size)
 	var area := full
 	if _has_fit_view_area:
-		var clipped := _fit_view_area.intersection(full)
+		# 流程层传入的取景区域是根视口 UI 坐标，经投影适配层换算到渲染视口坐标。
+		var render_area := _fit_view_area
+		if _projection != null:
+			render_area = _projection.ui_to_render_viewport_rect(_fit_view_area)
+		var clipped := render_area.intersection(full)
 		if clipped.size.x > 0.0 and clipped.size.y > 0.0:
 			area = clipped
+	else:
+		var reference := _reference_view_rect_local(viewport_size)
+		if reference.size.x > 1.0 and reference.size.y > 1.0:
+			area = reference
 	var margin := clampf(view_fit_margin_ratio, 0.0, 0.45) * minf(area.size.x, area.size.y)
 	var inner := area.grow(-margin)
 	if inner.size.x <= 1.0 or inner.size.y <= 1.0:
@@ -700,28 +1068,59 @@ func _evaluate_fit(
 
 
 func _ensure_camera() -> void:
+	var camera_parent := _render_content_parent()
 	if _perspective_camera != null and is_instance_valid(_perspective_camera):
+		if _perspective_camera.get_parent() != camera_parent:
+			_perspective_camera.reparent(camera_parent, false)
+		_ensure_background_environment()
 		return
 	_perspective_camera = get_node_or_null(String(CAMERA_NODE_NAME)) as Camera3D
+	if _perspective_camera == null and _pixel_viewport != null and is_instance_valid(_pixel_viewport):
+		_perspective_camera = _pixel_viewport.get_node_or_null(String(CAMERA_NODE_NAME)) as Camera3D
 	if _perspective_camera == null:
 		_perspective_camera = Camera3D.new()
 		_perspective_camera.name = CAMERA_NODE_NAME
 		_perspective_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 		_perspective_camera.current = false
-		add_child(_perspective_camera)
+		camera_parent.add_child(_perspective_camera)
+	elif _perspective_camera.get_parent() != camera_parent:
+		_perspective_camera.reparent(camera_parent, false)
 	# 激活与停用由 Pitch 决定，这里不修改 current。
 	_perspective_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	_ensure_background_environment()
+
+
+## 背景环境底色：让视场外天空/地平线方向也显示同一背景色，而不是视口默认清屏色。
+func _ensure_background_environment() -> void:
+	if _background_environment == null:
+		_background_environment = Environment.new()
+		_background_environment.background_mode = Environment.BG_COLOR
+		_background_environment.background_color = background_color
+	if _perspective_camera != null and _perspective_camera.environment != _background_environment:
+		_perspective_camera.environment = _background_environment
+
+
+## 3D 内容（相机、地形、动态视觉）所在的父节点：像素化时移入低分辨率 SubViewport，否则留在本节点。
+func _render_content_parent() -> Node:
+	if _pixel_viewport != null and is_instance_valid(_pixel_viewport):
+		return _pixel_viewport
+	return self
 
 
 func _ensure_visual_roots() -> void:
+	var content_parent := _render_content_parent()
 	if _terrain_root == null or not is_instance_valid(_terrain_root):
 		_terrain_root = Node3D.new()
 		_terrain_root.name = TERRAIN_ROOT_NAME
-		add_child(_terrain_root)
+		content_parent.add_child(_terrain_root)
+	elif _terrain_root.get_parent() != content_parent:
+		_terrain_root.reparent(content_parent, false)
 	if _dynamic_root == null or not is_instance_valid(_dynamic_root):
 		_dynamic_root = Node3D.new()
 		_dynamic_root.name = DYNAMIC_ROOT_NAME
-		add_child(_dynamic_root)
+		content_parent.add_child(_dynamic_root)
+	elif _dynamic_root.get_parent() != content_parent:
+		_dynamic_root.reparent(content_parent, false)
 
 
 func _ensure_visual_resources() -> void:
@@ -741,8 +1140,14 @@ func _ensure_visual_resources() -> void:
 	_unit_sphere_mesh.rings = 8
 	_unit_disc_mesh = _build_disc_mesh(DISC_SEGMENTS)
 	_unit_ring_mesh = _build_ring_mesh(DISC_SEGMENTS, DECAL_RING_INNER_SCALE)
+	_unit_crescent_mesh = _build_crescent_mesh()
+	_background_ground_mesh = PlaneMesh.new()
+	_background_ground_mesh.orientation = PlaneMesh.FACE_Y
+	_background_ground_mesh.size = Vector2(BACKGROUND_GROUND_EXTENT, BACKGROUND_GROUND_EXTENT)
 
 	_ground_material = _make_material(field_ground_color)
+	_background_material = _make_material(Color.WHITE)
+	_apply_background_texture()
 	_wall_material = _make_material(MapTerrain.WALL_COLOR)
 	_barrier_material = _make_material(MapTerrain.BARRIER_FILL_COLOR)
 	_bounce_material = _make_material(MapTerrain.BOUNCE_WALL_COLOR)
@@ -762,7 +1167,44 @@ func _make_material(color: Color, priority: int = 0, depth_test: bool = true) ->
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.no_depth_test = not depth_test
 	material.render_priority = priority
+	# 像素风格：3D 贴图采样统一最近邻，避免像素贴图在透视运动中被线性过滤模糊。
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	return material
+
+
+## 共享材质：相同颜色、渲染优先级与深度测试复用一个无光照材质；达到上限后新建但不缓存。
+func _shared_material(color: Color, priority: int = 0, depth_test: bool = true) -> StandardMaterial3D:
+	var key := "%s|%d|%d" % [color.to_html(true), priority, 1 if depth_test else 0]
+	var cached: StandardMaterial3D = _shared_materials.get(key)
+	if cached != null:
+		return cached
+	var material := _make_material(color, priority, depth_test)
+	if _shared_materials.size() < MATERIAL_CACHE_LIMIT:
+		_shared_materials[key] = material
+	return material
+
+
+## 给使用共享材质的实例按当前颜色换用缓存材质；颜色与优先级未变时不重复赋值。
+func _assign_shared_material(
+	entry: Dictionary,
+	key: StringName,
+	instance: MeshInstance3D,
+	color: Color,
+	priority: int = 0,
+	depth_test: bool = true
+) -> StandardMaterial3D:
+	var current := entry.get(key) as StandardMaterial3D
+	if (
+		current == null
+		or not current.albedo_color.is_equal_approx(color)
+		or current.render_priority != priority
+		or current.no_depth_test != (not depth_test)
+	):
+		current = _shared_material(color, priority, depth_test)
+		entry[key] = current
+	if instance != null and instance.material_override != current:
+		instance.material_override = current
+	return current
 
 
 func _set_material_color(material: StandardMaterial3D, color: Color) -> void:
@@ -846,6 +1288,39 @@ func _arrays_to_mesh(
 	return mesh
 
 
+## 风刃月牙网格：与 SkillWindBlade.draw_crescent 使用同一组几何常量，平铺在逻辑地面 XZ 平面上，+X 为前进方向。
+func _build_crescent_mesh() -> ArrayMesh:
+	var half_angle := SkillWindBlade.CRESCENT_ARC_HALF_ANGLE
+	var segments := maxi(SkillWindBlade.CRESCENT_SEGMENTS, 2)
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for index in range(segments + 1):
+		var angle := lerpf(-half_angle, half_angle, float(index) / float(segments))
+		var outer := Vector2(
+			cos(angle) * SkillWindBlade.CRESCENT_OUTER_RADIUS,
+			sin(angle) * SkillWindBlade.CRESCENT_OUTER_RADIUS)
+		var inner := Vector2(
+			SkillWindBlade.CRESCENT_INNER_OFFSET + cos(angle) * SkillWindBlade.CRESCENT_INNER_RADIUS,
+			sin(angle) * SkillWindBlade.CRESCENT_INNER_RADIUS)
+		vertices.append(Vector3(outer.x, 0.0, outer.y))
+		normals.append(Vector3.UP)
+		vertices.append(Vector3(inner.x, 0.0, inner.y))
+		normals.append(Vector3.UP)
+	for index in range(segments):
+		var outer_a := index * 2
+		var inner_a := index * 2 + 1
+		var outer_b := (index + 1) * 2
+		var inner_b := (index + 1) * 2 + 1
+		indices.append(outer_a)
+		indices.append(inner_b)
+		indices.append(outer_b)
+		indices.append(outer_a)
+		indices.append(inner_a)
+		indices.append(inner_b)
+	return _arrays_to_mesh(vertices, normals, indices)
+
+
 func _build_prism_mesh(cell_points: PackedVector2Array, height: float) -> ArrayMesh:
 	var count: int = cell_points.size()
 	var vertices := PackedVector3Array()
@@ -883,13 +1358,17 @@ func _clear_children(node: Node) -> void:
 
 
 ## 由 MapPreset 同源布局重建静态 3D 地形与球门；2D 碰撞与 3D 地形读取同一份 MapTerrain.get_shape_layout()。
+## 静态地形只在绑定地图时构建一次（同一 MapTerrain 实例重复绑定直接跳过），不随帧同步重建；
+## 同类重复格合并为每类几何一个网格实例（盒体/圆柱一个、棱柱一个），球门盒体也合并为一个网格。
 func _rebuild_terrain() -> void:
 	if _terrain_root == null:
 		return
 	_clear_children(_terrain_root)
+	_built_terrain = _map_terrain
 	_has_fit_bounds = false
 	_fit_plane_bounds = Rect2()
 	_fit_top_height = 0.0
+	_build_background_ground()
 	if _map_terrain == null:
 		_update_fit_view()
 		_apply_camera_pose()
@@ -906,6 +1385,7 @@ func _rebuild_terrain() -> void:
 		_build_terrain_category(
 			category,
 			_terrain_material(String(category_name)),
+			String(category_name),
 			bounds,
 			cell_width,
 			wall_height)
@@ -929,6 +1409,40 @@ func _terrain_material(category_name: String) -> Material:
 	return _wall_material
 
 
+## 构建覆盖视场外区域的外围背景地面，使窗口扩展出的区域继续显示场景背景而不是空白。
+func _build_background_ground() -> void:
+	if _background_material == null or _background_ground_mesh == null or _terrain_root == null:
+		return
+	var instance := _make_mesh_instance(_background_ground_mesh, _background_material)
+	instance.name = "BackgroundGround"
+	instance.position = Vector3(
+		logic_plane_offset.x,
+		logic_plane_offset.y - GROUND_THICKNESS - BACKGROUND_GROUND_DROP,
+		logic_plane_offset.z)
+	_terrain_root.add_child(instance)
+
+
+## 生成与背景色同色系的棋盘格占位纹理，让视场外区域可见连续地面而不是单一空白色块。
+func _apply_background_texture() -> void:
+	if _background_material == null:
+		return
+	var image := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	var light := background_color.lightened(BACKGROUND_CHECKER_LIGHTEN)
+	image.set_pixel(0, 0, light)
+	image.set_pixel(1, 1, light)
+	image.set_pixel(1, 0, background_color)
+	image.set_pixel(0, 1, background_color)
+	_background_material.albedo_texture = ImageTexture.create_from_image(image)
+	var repeat := maxf(
+		BACKGROUND_GROUND_EXTENT / maxf(BACKGROUND_GROUND_CELL_SIZE * 2.0, 0.001), 1.0)
+	_background_material.uv1_scale = Vector3(repeat, repeat, 1.0)
+	_background_material.albedo_color = Color.WHITE
+	_background_material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	_background_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_background_texture_color = background_color
+	_has_background_texture = true
+
+
 func _build_ground(bounds: Rect2) -> void:
 	var instance := _make_mesh_instance(_unit_box_mesh, _ground_material)
 	var center := plane_to_ground(bounds.get_center())
@@ -941,25 +1455,48 @@ func _build_ground(bounds: Rect2) -> void:
 	_terrain_root.add_child(instance)
 
 
+## 构建单个地形分类：盒体格与圆柱格合批为一个网格，斜面/圆角棱柱合批为另一个网格；布局与碰撞共用同源数据。
 func _build_terrain_category(
 	category: Dictionary,
 	material: Material,
+	category_name: String,
 	bounds: Rect2,
 	cell_width: float,
 	wall_height: float
 ) -> void:
+	var box_scale := Vector3(
+		cell_width * logic_to_world_scale,
+		wall_height,
+		cell_width * logic_to_world_scale)
+	var boxes_tool := SurfaceTool.new()
+	boxes_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var has_boxes := false
 	var cells: Array = category["cells"]
 	for cell_item in cells:
 		var cell: Vector2i = cell_item
 		var center := bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * cell_width
-		var instance := _make_mesh_instance(_unit_box_mesh, material)
-		instance.position = plane_to_ground(center) + Vector3(0.0, wall_height * 0.5, 0.0)
-		instance.scale = Vector3(
-			cell_width * logic_to_world_scale,
-			wall_height,
-			cell_width * logic_to_world_scale)
-		_terrain_root.add_child(instance)
+		var origin := plane_to_ground(center) + Vector3(0.0, wall_height * 0.5, 0.0)
+		boxes_tool.append_from(
+			_unit_box_mesh, 0, Transform3D(Basis.IDENTITY.scaled(box_scale), origin))
+		has_boxes = true
+	var cylinders: Array = category["cylinders"]
+	for cell_item in cylinders:
+		var cell: Vector2i = cell_item
+		var center := bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * cell_width
+		var origin := plane_to_ground(center) + Vector3(0.0, wall_height * 0.5, 0.0)
+		boxes_tool.append_from(
+			_unit_cylinder_mesh, 0, Transform3D(Basis.IDENTITY.scaled(box_scale), origin))
+		has_boxes = true
+	if has_boxes:
+		var merged_mesh := boxes_tool.commit()
+		if merged_mesh != null:
+			var instance := _make_mesh_instance(merged_mesh, material)
+			instance.name = "Terrain_%s" % category_name
+			_terrain_root.add_child(instance)
 	var polygon_entries: Array = category["polygons"]
+	var prism_tool := SurfaceTool.new()
+	prism_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var has_prisms := false
 	for item in polygon_entries:
 		var data: Dictionary = item
 		var cell: Vector2i = data["cell"]
@@ -972,43 +1509,48 @@ func _build_terrain_category(
 		for i in range(local_points.size()):
 			world_points[i] = origin + local_points[i]
 		var mesh := _build_prism_mesh(world_points, wall_height)
-		var prism := _make_mesh_instance(mesh, material)
-		_terrain_root.add_child(prism)
-	var cylinders: Array = category["cylinders"]
-	for cell_item in cylinders:
-		var cell: Vector2i = cell_item
-		var center := bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * cell_width
-		var instance := _make_mesh_instance(_unit_cylinder_mesh, material)
-		instance.position = plane_to_ground(center) + Vector3(0.0, wall_height * 0.5, 0.0)
-		instance.scale = Vector3(
-			cell_width * logic_to_world_scale,
-			wall_height,
-			cell_width * logic_to_world_scale)
-		_terrain_root.add_child(instance)
+		prism_tool.append_from(mesh, 0, Transform3D.IDENTITY)
+		has_prisms = true
+	if has_prisms:
+		var prism_mesh := prism_tool.commit()
+		if prism_mesh != null:
+			var prism := _make_mesh_instance(prism_mesh, material)
+			prism.name = "Terrain_%s_polygons" % category_name
+			_terrain_root.add_child(prism)
 
 
-## 创建球门 3D 盒体，并返回各球门在逻辑平面上的占地矩形（供自动取景）。
+## 创建球门 3D 盒体（合并为一个网格），并返回各球门在逻辑平面上的占地矩形（供自动取景）。
 func _build_goals(wall_height: float) -> Array[Rect2]:
 	var goal_rects: Array[Rect2] = []
 	if not is_inside_tree():
 		return goal_rects
 	var goals := get_tree().get_nodes_in_group(Goal.GROUP_NAME)
+	var goal_tool := SurfaceTool.new()
+	goal_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var has_goals := false
 	for item in goals:
 		var goal := item as Goal
 		if goal == null:
 			continue
 		var half_length: float = maxf(goal.get_half_length(), 0.0)
-		var instance := _make_mesh_instance(_unit_box_mesh, _goal_material)
-		instance.position = plane_to_ground(goal.global_position) + Vector3(0.0, wall_height * 0.5, 0.0)
-		instance.scale = Vector3(
+		var size := Vector3(
 			MapPreset.CELL_SIZE * logic_to_world_scale,
 			wall_height,
 			half_length * 2.0 * logic_to_world_scale)
-		_terrain_root.add_child(instance)
+		var origin := plane_to_ground(goal.global_position) + Vector3(0.0, wall_height * 0.5, 0.0)
+		goal_tool.append_from(
+			_unit_box_mesh, 0, Transform3D(Basis.IDENTITY.scaled(size), origin))
+		has_goals = true
 		var half_thickness: float = MapPreset.CELL_SIZE * 0.5
 		goal_rects.append(Rect2(
 			goal.global_position - Vector2(half_thickness, half_length),
 			Vector2(half_thickness * 2.0, half_length * 2.0)))
+	if has_goals:
+		var goal_mesh := goal_tool.commit()
+		if goal_mesh != null:
+			var instance := _make_mesh_instance(goal_mesh, _goal_material)
+			instance.name = "Goals"
+			_terrain_root.add_child(instance)
 	return goal_rects
 
 
@@ -1016,6 +1558,13 @@ func _sync_all() -> void:
 	_ensure_visual_roots()
 	_ensure_visual_resources()
 	_set_material_color(_ground_material, field_ground_color)
+	if (
+		_background_material != null
+		and (not _has_background_texture or not _background_texture_color.is_equal_approx(background_color))
+	):
+		_apply_background_texture()
+	if _background_environment != null:
+		_background_environment.background_color = background_color
 	_set_material_color(
 		_shadow_material,
 		Color(0.0, 0.0, 0.0, clampf(shadow_opacity, 0.0, 1.0)))
@@ -1033,12 +1582,46 @@ func _prune_visuals(visuals: Dictionary, active_ids: Dictionary) -> void:
 		if active_ids.has(visual_id):
 			continue
 		var entry: Dictionary = visuals[visual_id]
-		var root := entry.get("root") as Node3D
-		if root != null and is_instance_valid(root):
-			if root.get_parent() != null:
-				root.get_parent().remove_child(root)
-			root.queue_free()
 		visuals.erase(visual_id)
+		_release_visual(entry)
+
+
+## 回收不再活跃的动态视觉条目：按种类放入条目池复用，池满或无池键时释放节点。
+func _release_visual(entry: Dictionary) -> void:
+	var root := entry.get("root") as Node3D
+	if root == null or not is_instance_valid(root):
+		return
+	root.visible = false
+	var pool_key := StringName(entry.get("pool_key", &""))
+	if pool_key == &"":
+		if root.get_parent() != null:
+			root.get_parent().remove_child(root)
+		root.queue_free()
+		return
+	var pool: Array = _visual_pools.get(pool_key, [])
+	if pool.size() >= VISUAL_POOL_LIMIT:
+		if root.get_parent() != null:
+			root.get_parent().remove_child(root)
+		root.queue_free()
+		return
+	pool.append(entry)
+	_visual_pools[pool_key] = pool
+
+
+## 从条目池取出同种可复用条目并复位根节点变换；无可用条目时返回空字典，由调用方新建。
+func _take_pooled_visual(pool_key: StringName) -> Dictionary:
+	var pool: Array = _visual_pools.get(pool_key, [])
+	while not pool.is_empty():
+		var entry: Dictionary = pool.pop_back()
+		var root := entry.get("root") as Node3D
+		if root == null or not is_instance_valid(root):
+			continue
+		root.visible = true
+		root.position = Vector3.ZERO
+		root.rotation = Vector3.ZERO
+		root.scale = Vector3.ONE
+		return entry
+	return {}
 
 
 func _sync_units() -> void:
@@ -1097,6 +1680,9 @@ func _update_unit_visual(unit: Unit, entry: Dictionary) -> void:
 	var root := entry["root"] as Node3D
 	var ground := plane_to_ground(unit.global_position)
 	root.position = ground
+	# 3D 角色默认朝向与逻辑单位一致：准备阶段朝右（facing = RIGHT 时为 0），比赛跟随移动/攻击朝向。
+	if not unit.facing.is_zero_approx():
+		root.rotation.y = -unit.facing.angle()
 
 	var radius_world: float = maxf(unit.get_body_radius(), 0.0) * logic_to_world_scale
 	var mesh_radius: float = maxf(radius_world, 0.001)
@@ -1122,12 +1708,14 @@ func _update_unit_visual(unit: Unit, entry: Dictionary) -> void:
 			progress = clampf(jump_start.distance_to(unit.global_position) / span, 0.0, 1.0)
 		# 跳跃高度只驱动模型升降；逻辑地面位置与落点保持 2D 权威值。
 		jump_lift = maxf(visual_height_to_vertical(jump_visual_height), 0.0) * sin(progress * PI)
+	# 透视模式会隐藏球场的 2D 根节点；只能检查单位自身是否被预览临时隐藏。
+	var unit_visible := radius_world > 0.0 and unit.visible
 	var body := entry["body"] as MeshInstance3D
 	body.position = Vector3(0.0, capsule_height * 0.5 + jump_lift, 0.0)
-	body.visible = radius_world > 0.0
+	body.visible = unit_visible
 
 	var shadow := entry["shadow"] as MeshInstance3D
-	shadow.visible = radius_world > 0.0
+	shadow.visible = unit_visible
 	var shadow_scale: float = radius_world * SHADOW_DISC_RADIUS_SCALE
 	shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
 
@@ -1234,7 +1822,9 @@ func _sync_barriers() -> void:
 		active_ids[barrier_id] = true
 		var entry: Dictionary = _barrier_visuals.get(barrier_id, {})
 		if entry.is_empty():
-			entry = _create_barrier_visual()
+			entry = _take_pooled_visual(&"barrier")
+			if entry.is_empty():
+				entry = _create_barrier_visual()
 			_barrier_visuals[barrier_id] = entry
 		_update_barrier_visual(barrier, entry)
 	_prune_visuals(_barrier_visuals, active_ids)
@@ -1244,8 +1834,8 @@ func _create_barrier_visual() -> Dictionary:
 	var root := Node3D.new()
 	root.name = "SkillBarrierVisual"
 	_dynamic_root.add_child(root)
-	var fill_material := _make_material(SkillBarrier.FILL_COLOR)
-	var outline_material := _make_material(SkillBarrier.OUTLINE_COLOR)
+	var fill_material := _shared_material(SkillBarrier.FILL_COLOR)
+	var outline_material := _shared_material(SkillBarrier.OUTLINE_COLOR)
 	var body := _make_mesh_instance(_unit_box_mesh, fill_material)
 	body.name = "Fill"
 	root.add_child(body)
@@ -1257,6 +1847,7 @@ func _create_barrier_visual() -> Dictionary:
 		edges.append(edge)
 	return {
 		"root": root,
+		"pool_key": &"barrier",
 		"body": body,
 		"edges": edges,
 	}
@@ -1315,12 +1906,17 @@ func _sync_summons() -> void:
 		if turret is SlimeSummon:
 			var summon := turret as SlimeSummon
 			if entry.is_empty():
-				entry = _create_summon_visual(summon)
+				entry = _take_pooled_visual(&"slime_summon")
+				if entry.is_empty():
+					entry = _create_summon_visual(summon)
 				_summon_visuals[turret_id] = entry
 			_update_summon_visual(summon, entry)
 		else:
 			if entry.is_empty():
-				entry = _create_turret_visual(turret)
+				var kind := String(turret.get_turret_visual_state().get("kind", "turret"))
+				entry = _take_pooled_visual(StringName("turret:" + kind))
+				if entry.is_empty():
+					entry = _create_turret_visual(turret)
 				_summon_visuals[turret_id] = entry
 			_update_turret_visual(turret, entry)
 	_prune_visuals(_summon_visuals, active_ids)
@@ -1332,17 +1928,17 @@ func _create_turret_visual(turret: SkillTurret) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "BalloonVisual" if kind == "balloon" else "TurretVisual"
 	_dynamic_root.add_child(root)
-	var body_material := _make_material(state["body_color"])
+	var body_material := _shared_material(state["body_color"])
 	var body := _make_mesh_instance(
 		_unit_sphere_mesh if kind == "balloon" else _unit_cylinder_mesh,
 		body_material)
 	body.name = "Body"
 	root.add_child(body)
-	var inner_material := _make_material(state["inner_color"])
+	var inner_material := _shared_material(state["inner_color"])
 	var inner := _make_mesh_instance(_unit_disc_mesh, inner_material)
 	inner.name = "InnerMark"
 	root.add_child(inner)
-	var outline_material := _make_material(state["outline_color"])
+	var outline_material := _shared_material(state["outline_color"])
 	var outline := _make_mesh_instance(_unit_ring_mesh, outline_material)
 	outline.name = "Outline"
 	outline.position.y = PREVIEW_OUTLINE_Y
@@ -1367,6 +1963,7 @@ func _create_turret_visual(turret: SkillTurret) -> Dictionary:
 	root.add_child(bar_root)
 	return {
 		"root": root,
+		"pool_key": StringName("turret:" + kind),
 		"kind": kind,
 		"body": body,
 		"body_material": body_material,
@@ -1395,11 +1992,11 @@ func _update_turret_visual(turret: SkillTurret, entry: Dictionary) -> void:
 	var kind := String(entry["kind"])
 	var body := entry["body"] as MeshInstance3D
 	body.visible = radius > 0.0
-	_set_material_color(entry["body_material"] as StandardMaterial3D, state["body_color"])
-	_set_material_color(entry["inner_material"] as StandardMaterial3D, state["inner_color"])
-	_set_material_color(entry["outline_material"] as StandardMaterial3D, state["outline_color"])
 	var inner := entry["inner"] as MeshInstance3D
 	var outline := entry["outline"] as MeshInstance3D
+	_assign_shared_material(entry, &"body_material", body, state["body_color"])
+	_assign_shared_material(entry, &"inner_material", inner, state["inner_color"])
+	_assign_shared_material(entry, &"outline_material", outline, state["outline_color"])
 	inner.visible = radius > 0.0
 	outline.visible = radius > 0.0
 	outline.scale = Vector3(radius, 1.0, radius)
@@ -1472,25 +2069,25 @@ func _create_summon_visual(summon: SlimeSummon) -> Dictionary:
 	var body := _make_mesh_instance(_unit_sphere_mesh, body_material)
 	body.name = "Body"
 	squash_root.add_child(body)
-	var outline_material := _make_material(summon.body_color.darkened(0.62))
+	var outline_material := _shared_material(summon.body_color.darkened(0.62))
 	var outline := _make_mesh_instance(_unit_ring_mesh, outline_material)
 	outline.name = "Outline"
 	outline.position.y = PREVIEW_OUTLINE_Y
 	squash_root.add_child(outline)
-	var holding_material := _make_material(Color(
+	var holding_material := _shared_material(Color(
 		summon.body_color.r, summon.body_color.g, summon.body_color.b, 0.5))
 	var holding := _make_mesh_instance(_unit_disc_mesh, holding_material)
 	holding.name = "HoldingGlow"
 	holding.position.y = PREVIEW_FILL_Y
 	squash_root.add_child(holding)
-	var eye_material := _make_material(summon.body_color.darkened(0.62))
+	var eye_material := _shared_material(summon.body_color.darkened(0.62))
 	var left_eye := _make_mesh_instance(_unit_disc_mesh, eye_material)
 	var right_eye := _make_mesh_instance(_unit_disc_mesh, eye_material)
 	left_eye.name = "LeftEye"
 	right_eye.name = "RightEye"
 	squash_root.add_child(left_eye)
 	squash_root.add_child(right_eye)
-	var highlight_material := _make_material(Color(1.0, 1.0, 1.0, 0.45))
+	var highlight_material := _shared_material(Color(1.0, 1.0, 1.0, 0.45))
 	var highlight := _make_mesh_instance(_unit_disc_mesh, highlight_material)
 	highlight.name = "Highlight"
 	squash_root.add_child(highlight)
@@ -1504,6 +2101,7 @@ func _create_summon_visual(summon: SlimeSummon) -> Dictionary:
 	root.add_child(bar_root)
 	return {
 		"root": root,
+		"pool_key": &"slime_summon",
 		"squash_root": squash_root,
 		"body": body,
 		"body_material": body_material,
@@ -1542,14 +2140,21 @@ func _update_summon_visual(summon: SlimeSummon, entry: Dictionary) -> void:
 	outline.visible = show_body
 	outline.scale = Vector3(radius, 1.0, radius)
 	var outline_color: Color = state["outline_color"]
-	_set_material_color(entry["outline_material"] as StandardMaterial3D, outline_color)
-	_set_material_color(entry["eye_material"] as StandardMaterial3D, outline_color)
+	_assign_shared_material(entry, &"outline_material", outline, outline_color)
+	var left_eye := entry["left_eye"] as MeshInstance3D
+	var right_eye := entry["right_eye"] as MeshInstance3D
+	var eye_material := _assign_shared_material(
+		entry, &"eye_material", left_eye, outline_color)
+	if right_eye.material_override != eye_material:
+		right_eye.material_override = eye_material
 	var holding := entry["holding"] as MeshInstance3D
 	holding.visible = show_body and bool(state["holding"])
 	var holding_radius: float = (logical_radius + 2.5) * logic_to_world_scale
 	holding.scale = Vector3(holding_radius, 1.0, holding_radius)
-	_set_material_color(
-		entry["holding_material"] as StandardMaterial3D,
+	_assign_shared_material(
+		entry,
+		&"holding_material",
+		holding,
 		Color(summon.body_color.r, summon.body_color.g, summon.body_color.b, 0.5))
 
 	var eye_radius := maxf(logical_radius * 0.12, 1.0)
@@ -1629,7 +2234,10 @@ func _sync_projectiles() -> void:
 		active_ids[projectile_id] = true
 		var entry: Dictionary = _projectile_visuals.get(projectile_id, {})
 		if entry.is_empty():
-			entry = _create_projectile_visual(item.get_perspective_visual_state())
+			var kind := String(item.get_perspective_visual_state().get("kind", "orb"))
+			entry = _take_pooled_visual(StringName("projectile:" + kind))
+			if entry.is_empty():
+				entry = _create_projectile_visual(item.get_perspective_visual_state())
 			_projectile_visuals[projectile_id] = entry
 		_update_projectile_visual(item, entry)
 	_prune_visuals(_projectile_visuals, active_ids)
@@ -1637,29 +2245,50 @@ func _sync_projectiles() -> void:
 
 func _create_projectile_visual(state: Dictionary) -> Dictionary:
 	var kind := String(state.get("kind", "orb"))
+	# 点火会按淡出进度连续改变透明度，保留自有材质；其余投射物颜色为常量，复用共享材质缓存。
+	var dynamic_materials := kind == "ignite"
 	var root := Node3D.new()
 	root.name = "TofuBarrierVisual" if kind == "tofu" else "ProjectileVisual"
 	_dynamic_root.add_child(root)
-	var body_material := _make_material(state.get("body_color", Color.WHITE))
+	var body_material := (
+		_make_material(state.get("body_color", Color.WHITE)) if dynamic_materials
+		else _shared_material(state.get("body_color", Color.WHITE)))
 	var body_mesh: Mesh = _unit_sphere_mesh
 	if kind == "tofu":
 		body_mesh = _unit_cylinder_mesh
 	elif kind == "boomerang":
 		body_mesh = _unit_disc_mesh
+	elif kind == "box":
+		body_mesh = _unit_box_mesh
+	elif kind == "crescent":
+		body_mesh = _unit_crescent_mesh
 	var body := _make_mesh_instance(body_mesh, body_material)
 	root.add_child(body)
-	var trail_material := _make_material(state.get("trail_color", Color.TRANSPARENT))
+	var trail_material := (
+		_make_material(state.get("trail_color", Color.TRANSPARENT)) if dynamic_materials
+		else _shared_material(state.get("trail_color", Color.TRANSPARENT)))
 	var trail := _make_mesh_instance(_unit_box_mesh, trail_material)
 	root.add_child(trail)
-	var inner_material := _make_material(state.get("inner_color", Color.TRANSPARENT))
+	var inner_material := (
+		_make_material(state.get("inner_color", Color.TRANSPARENT)) if dynamic_materials
+		else _shared_material(state.get("inner_color", Color.TRANSPARENT)))
 	var inner := _make_mesh_instance(_unit_disc_mesh, inner_material)
 	root.add_child(inner)
-	var outline_material := _make_material(state.get("outline_color", Color.TRANSPARENT))
-	var outline := _make_mesh_instance(
-		_unit_box_mesh if kind == "heal_bomb" else _unit_ring_mesh,
-		outline_material)
+	var outline_color: Color = state.get("outline_color", Color.TRANSPARENT)
+	var outline_material := (
+		_make_material(outline_color) if dynamic_materials
+		else _shared_material(outline_color))
+	var outline_mesh: Mesh = _unit_ring_mesh
+	if kind == "heal_bomb":
+		outline_mesh = _unit_box_mesh
+	elif kind == "crescent":
+		outline_mesh = _unit_crescent_mesh
+	var outline := _make_mesh_instance(outline_mesh, outline_material)
 	root.add_child(outline)
-	var highlight_material := _make_material(state.get("highlight_color", Color.TRANSPARENT))
+	var highlight_color: Color = state.get("highlight_color", Color.TRANSPARENT)
+	var highlight_material := (
+		_make_material(highlight_color) if dynamic_materials
+		else _shared_material(highlight_color))
 	var highlight_mesh: Mesh = _unit_disc_mesh
 	if kind == "ignite":
 		highlight_mesh = _unit_sphere_mesh
@@ -1675,7 +2304,7 @@ func _create_projectile_visual(state: Dictionary) -> Dictionary:
 			var color := Color.WHITE
 			if index < colors.size():
 				color = colors[index]
-			var material := _make_material(color)
+			var material := _shared_material(color)
 			var segment := _make_mesh_instance(_unit_box_mesh, material)
 			root.add_child(segment)
 			arc_segments.append(segment)
@@ -1684,6 +2313,8 @@ func _create_projectile_visual(state: Dictionary) -> Dictionary:
 			arc_dots.append(dot)
 	return {
 		"root": root,
+		"pool_key": StringName("projectile:" + kind),
+		"shared_materials": not dynamic_materials,
 		"kind": kind,
 		"body": body,
 		"body_material": body_material,
@@ -1716,7 +2347,11 @@ func _update_projectile_visual(projectile: Node2D, entry: Dictionary) -> void:
 	var inner := entry["inner"] as MeshInstance3D
 	var outline := entry["outline"] as MeshInstance3D
 	var highlight := entry["highlight"] as MeshInstance3D
-	_set_material_color(entry["body_material"] as StandardMaterial3D, state["body_color"])
+	var shared_materials := bool(entry.get("shared_materials", false))
+	if shared_materials:
+		_assign_shared_material(entry, &"body_material", body, state["body_color"])
+	else:
+		_set_material_color(entry["body_material"] as StandardMaterial3D, state["body_color"])
 	var radius := maxf(float(state.get("radius", 1.0)), 0.0) * logic_to_world_scale
 	var body_top := radius * 2.0
 	if kind == "boomerang":
@@ -1750,6 +2385,32 @@ func _update_projectile_visual(projectile: Node2D, entry: Dictionary) -> void:
 			dot.visible = radius > 0.0
 			dot.position = Vector3(cos(dot_angle) * radius, ring_y + 0.01, sin(dot_angle) * radius)
 			dot.scale = Vector3(dot_diameter, dot_diameter, dot_diameter)
+	elif kind == "box":
+		var length := maxf(float(state.get("length", 1.0)), 0.0) * logic_to_world_scale
+		var width := maxf(float(state.get("width", 1.0)), 0.0) * logic_to_world_scale
+		var height := maxf(float(state.get("height", 1.0)), 0.0) * logic_to_world_scale
+		body.visible = length > 0.0 and width > 0.0 and height > 0.0
+		body.position.y = height * 0.5
+		body.scale = Vector3(length, height, width)
+		body_top = height
+		trail.visible = false
+		inner.visible = false
+		outline.visible = false
+		highlight.visible = false
+	elif kind == "crescent":
+		# 风刃：与技能预览相同的平铺月牙，按逻辑像素尺寸缩放，略高于地面避免与地面重叠。
+		var crescent_scale := maxf(logic_to_world_scale, 0.0)
+		var thickness := 1.5 * crescent_scale
+		body.visible = crescent_scale > 0.0
+		body.position.y = thickness * 0.5
+		body.scale = Vector3.ONE * crescent_scale
+		body_top = thickness
+		trail.visible = false
+		inner.visible = false
+		highlight.visible = false
+		outline.visible = crescent_scale > 0.0
+		outline.position.y = thickness * 0.5 - 0.002
+		outline.scale = Vector3.ONE * crescent_scale * 1.12
 	elif kind == "hook" or kind == "spike":
 		var length := maxf(float(state.get("length", 1.0)), 0.0) * logic_to_world_scale
 		var width := maxf(float(state.get("width", 1.0)), 0.0) * logic_to_world_scale
@@ -1817,10 +2478,16 @@ func _update_projectile_visual(projectile: Node2D, entry: Dictionary) -> void:
 			outline.scale = Vector3(cross_length, 0.02, cross_width)
 		else:
 			highlight.visible = false
-	_set_material_color(entry["trail_material"] as StandardMaterial3D, state.get("trail_color", Color.TRANSPARENT))
-	_set_material_color(entry["inner_material"] as StandardMaterial3D, state.get("inner_color", Color.TRANSPARENT))
-	_set_material_color(entry["outline_material"] as StandardMaterial3D, state.get("outline_color", Color.TRANSPARENT))
-	_set_material_color(entry["highlight_material"] as StandardMaterial3D, state.get("highlight_color", Color.TRANSPARENT))
+	if shared_materials:
+		_assign_shared_material(entry, &"trail_material", trail, state.get("trail_color", Color.TRANSPARENT))
+		_assign_shared_material(entry, &"inner_material", inner, state.get("inner_color", Color.TRANSPARENT))
+		_assign_shared_material(entry, &"outline_material", outline, state.get("outline_color", Color.TRANSPARENT))
+		_assign_shared_material(entry, &"highlight_material", highlight, state.get("highlight_color", Color.TRANSPARENT))
+	else:
+		_set_material_color(entry["trail_material"] as StandardMaterial3D, state.get("trail_color", Color.TRANSPARENT))
+		_set_material_color(entry["inner_material"] as StandardMaterial3D, state.get("inner_color", Color.TRANSPARENT))
+		_set_material_color(entry["outline_material"] as StandardMaterial3D, state.get("outline_color", Color.TRANSPARENT))
+		_set_material_color(entry["highlight_material"] as StandardMaterial3D, state.get("highlight_color", Color.TRANSPARENT))
 
 
 func _ground_decal_position(plane_position: Vector2, height: float) -> Vector3:
@@ -1840,7 +2507,9 @@ func _sync_previews() -> void:
 		active_ids[preview_id] = true
 		var entry: Dictionary = _preview_visuals.get(preview_id, {})
 		if entry.is_empty():
-			entry = _create_preview_visual()
+			entry = _take_pooled_visual(&"preview")
+			if entry.is_empty():
+				entry = _create_preview_visual()
 			_preview_visuals[preview_id] = entry
 		_update_preview_visual(preview, entry)
 	_prune_visuals(_preview_visuals, active_ids)
@@ -1851,31 +2520,31 @@ func _create_preview_visual() -> Dictionary:
 	root.name = "SpringJumpPreviewVisual"
 	_dynamic_root.add_child(root)
 
-	var hop_material := _make_material(
+	var hop_material := _shared_material(
 		Color(1.0, 1.0, 1.0, 0.0), GROUND_HINT_OUTLINE_RENDER_PRIORITY)
 	var hop_ring := _make_mesh_instance(_unit_ring_mesh, hop_material)
 	hop_ring.name = "HopRangeRing"
 	root.add_child(hop_ring)
 
-	var trail_material := _make_material(
+	var trail_material := _shared_material(
 		Color(1.0, 1.0, 1.0, 0.0), GROUND_HINT_OUTLINE_RENDER_PRIORITY)
 	var trail := _make_mesh_instance(_unit_box_mesh, trail_material)
 	trail.name = "Trail"
 	root.add_child(trail)
 
-	var fill_material := _make_material(
+	var fill_material := _shared_material(
 		Color(1.0, 1.0, 1.0, 0.0), GROUND_HINT_FILL_RENDER_PRIORITY)
 	var landing_fill := _make_mesh_instance(_unit_disc_mesh, fill_material)
 	landing_fill.name = "LandingFill"
 	root.add_child(landing_fill)
 
-	var outline_material := _make_material(
+	var outline_material := _shared_material(
 		Color(1.0, 1.0, 1.0, 0.0), GROUND_HINT_OUTLINE_RENDER_PRIORITY)
 	var landing_outline := _make_mesh_instance(_unit_ring_mesh, outline_material)
 	landing_outline.name = "LandingOutline"
 	root.add_child(landing_outline)
 
-	var center_material := _make_material(
+	var center_material := _shared_material(
 		Color(1.0, 1.0, 1.0, 0.0), GROUND_HINT_OUTLINE_RENDER_PRIORITY)
 	var landing_center := _make_mesh_instance(_unit_disc_mesh, center_material)
 	landing_center.name = "LandingCenter"
@@ -1883,6 +2552,7 @@ func _create_preview_visual() -> Dictionary:
 
 	return {
 		"root": root,
+		"pool_key": &"preview",
 		"hop_ring": hop_ring,
 		"hop_material": hop_material,
 		"trail": trail,
@@ -1912,7 +2582,8 @@ func _update_preview_visual(preview: SkillSpringJumpPreview, entry: Dictionary) 
 	var hop_ring := entry["hop_ring"] as MeshInstance3D
 	hop_ring.position = _ground_decal_position(preview.origin_position, JUMP_RING_Y)
 	hop_ring.scale = Vector3(hop_range_world, 1.0, hop_range_world)
-	_set_material_color(entry["hop_material"] as StandardMaterial3D, target_color)
+	_assign_shared_material(
+		entry, &"hop_material", hop_ring, target_color, GROUND_HINT_OUTLINE_RENDER_PRIORITY)
 
 	var origin_ground := plane_to_ground(preview.origin_position)
 	var landing_ground := plane_to_ground(preview.landing_position)
@@ -1927,7 +2598,8 @@ func _update_preview_visual(preview: SkillSpringJumpPreview, entry: Dictionary) 
 			maxf(SPRING_PREVIEW_TRAIL_WIDTH * logic_to_world_scale, 0.0001),
 			TRAIL_THICKNESS,
 			trail_length)
-		_set_material_color(entry["trail_material"] as StandardMaterial3D, outline_color)
+		_assign_shared_material(
+			entry, &"trail_material", trail, outline_color, GROUND_HINT_OUTLINE_RENDER_PRIORITY)
 	else:
 		trail.visible = false
 
@@ -1936,18 +2608,21 @@ func _update_preview_visual(preview: SkillSpringJumpPreview, entry: Dictionary) 
 	var landing_fill := entry["landing_fill"] as MeshInstance3D
 	landing_fill.position = _ground_decal_position(preview.landing_position, PREVIEW_FILL_Y)
 	landing_fill.scale = Vector3(landing_radius, 1.0, landing_radius)
-	_set_material_color(entry["fill_material"] as StandardMaterial3D, fill_color)
+	_assign_shared_material(
+		entry, &"fill_material", landing_fill, fill_color, GROUND_HINT_FILL_RENDER_PRIORITY)
 	var landing_outline := entry["landing_outline"] as MeshInstance3D
 	landing_outline.position = _ground_decal_position(preview.landing_position, PREVIEW_OUTLINE_Y)
 	landing_outline.scale = Vector3(landing_radius, 1.0, landing_radius)
-	_set_material_color(entry["outline_material"] as StandardMaterial3D, outline_color)
+	_assign_shared_material(
+		entry, &"outline_material", landing_outline, outline_color, GROUND_HINT_OUTLINE_RENDER_PRIORITY)
 	var center_radius: float = maxf(
 		maxf(owner_unit.get_body_radius(), SPRING_PREVIEW_CENTER_MIN_RADIUS) * logic_to_world_scale,
 		0.0001)
 	var landing_center := entry["landing_center"] as MeshInstance3D
 	landing_center.position = _ground_decal_position(preview.landing_position, PREVIEW_OUTLINE_Y)
 	landing_center.scale = Vector3(center_radius, 1.0, center_radius)
-	_set_material_color(entry["center_material"] as StandardMaterial3D, target_color)
+	_assign_shared_material(
+		entry, &"center_material", landing_center, target_color, GROUND_HINT_OUTLINE_RENDER_PRIORITY)
 
 
 func _sync_telegraphs() -> void:
@@ -1963,7 +2638,9 @@ func _sync_telegraphs() -> void:
 		active_ids[telegraph_id] = true
 		var entry: Dictionary = _telegraph_visuals.get(telegraph_id, {})
 		if entry.is_empty():
-			entry = _create_telegraph_visual()
+			entry = _take_pooled_visual(&"telegraph")
+			if entry.is_empty():
+				entry = _create_telegraph_visual()
 			_telegraph_visuals[telegraph_id] = entry
 		_update_telegraph_visual(telegraph, entry)
 	_prune_visuals(_telegraph_visuals, active_ids)
@@ -1974,13 +2651,13 @@ func _create_telegraph_visual() -> Dictionary:
 	root.name = "SpringJumpTelegraphVisual"
 	_dynamic_root.add_child(root)
 
-	var fill_material := _make_material(
+	var fill_material := _shared_material(
 		Color(1.0, 1.0, 1.0, 0.0), GROUND_HINT_FILL_RENDER_PRIORITY)
 	var fill := _make_mesh_instance(_unit_disc_mesh, fill_material)
 	fill.name = "Fill"
 	root.add_child(fill)
 
-	var outline_material := _make_material(
+	var outline_material := _shared_material(
 		Color(1.0, 1.0, 1.0, 0.0), GROUND_HINT_OUTLINE_RENDER_PRIORITY)
 	var outline := _make_mesh_instance(_unit_ring_mesh, outline_material)
 	outline.name = "Outline"
@@ -1988,6 +2665,7 @@ func _create_telegraph_visual() -> Dictionary:
 
 	return {
 		"root": root,
+		"pool_key": &"telegraph",
 		"fill": fill,
 		"fill_material": fill_material,
 		"outline": outline,
@@ -2014,8 +2692,10 @@ func _update_telegraph_visual(
 	var fill := entry["fill"] as MeshInstance3D
 	fill.position = _ground_decal_position(telegraph.global_position, PREVIEW_FILL_Y)
 	fill.scale = Vector3(radius, 1.0, radius)
-	_set_material_color(entry["fill_material"] as StandardMaterial3D, fill_color)
+	_assign_shared_material(
+		entry, &"fill_material", fill, fill_color, GROUND_HINT_FILL_RENDER_PRIORITY)
 	var outline := entry["outline"] as MeshInstance3D
 	outline.position = _ground_decal_position(telegraph.global_position, PREVIEW_OUTLINE_Y)
 	outline.scale = Vector3(radius, 1.0, radius)
-	_set_material_color(entry["outline_material"] as StandardMaterial3D, outline_color)
+	_assign_shared_material(
+		entry, &"outline_material", outline, outline_color, GROUND_HINT_OUTLINE_RENDER_PRIORITY)

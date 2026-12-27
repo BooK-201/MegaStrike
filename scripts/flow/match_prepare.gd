@@ -5,9 +5,10 @@ extends Control
 ## 队友也可从地图拖动换位或拖到空白处下场；玩家固定为门将，不能拖动；
 ## 中栏真实球场上的交互层显示可点击的双方重生点与角色名，并高亮当前查看详情的角色；
 ## 右栏预览选中的球员（含对方），名字下方显示等级与经验条（敌方仅显示等级）。
-## 左栏每行右侧固定显示两个技能图标，已上场队员的名字变灰；左栏宽度不随名字长短变化。
-## 右栏两个技能各占一行：方形图标加技能全称；默认查看第一个技能，点击图标或文字切换详情，
-## 当前查看的技能图标带一圈高亮。
+## 左栏只显示头像与名字，已上场队员的名字变灰；左栏宽度不随名字长短变化。
+## 拖动跟随与球场落点均使用 3D 角色预览（跟随对齐鼠标并与球场同比例，落点由球场内临时 3D 单位显示）；
+## 右栏显示基础属性、带 lv.X 等级的两个技能与最后的角色简介。
+## 鼠标停在技能上时，通过浮窗显示词条与技能简介，不再使用点击切换的常驻详情面板。
 ## 位置选择直接写入 RunState.lineup，下一场准备阶段自动沿用上一场的选人。
 
 signal advanced
@@ -24,6 +25,7 @@ const CHARACTER_TABLE: CharacterTable = preload("res://scenes/match/character_ta
 const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
 const PLAYER_AVATAR_COLOR := Color(0.35, 1.0, 0.55, 1.0)
 const TEAMMATE_AVATAR_COLOR := Color(0.35, 0.65, 1.0, 1.0)
+const PROFESSION_COLOR := Color(0.62, 0.69, 0.78, 1.0)
 
 
 ## 左栏队员行：点击预览；非玩家行可拖动，拖到地图的我方前锋位完成上场。
@@ -32,8 +34,7 @@ class PrepareMemberRow extends Button:
 	const ON_FIELD_NAME_COLOR := Color(0.45, 0.48, 0.54, 1.0)
 
 	var profile_id: StringName = &""
-	var drag_display_name := ""
-	var avatar_color := Color.WHITE
+	var host: Control
 	var draggable := false
 	var name_label: Label
 
@@ -49,71 +50,17 @@ class PrepareMemberRow extends Button:
 	func _get_drag_data(_at_position: Vector2) -> Variant:
 		if not draggable or profile_id == &"":
 			return null
-		set_drag_preview(DRAG_AVATAR.create(drag_display_name, avatar_color))
+		var profile: UnitProfile = null
+		if host != null and host.has_method("get_profile_for_drag"):
+			profile = host.get_profile_for_drag(profile_id)
+		var scene_height := 0.0
+		if host != null and host.has_method("get_drag_preview_scene_height"):
+			scene_height = float(host.call("get_drag_preview_scene_height", profile))
+		set_drag_preview(DRAG_AVATAR.create(profile, scene_height))
 		return {"kind": &"prepare_member", "profile_id": profile_id, "from_slot": -1}
 
 
-## 技能图标：沿用 HUD 的占位样式（技能底色加技能名首字），只负责显示；点击由所在行处理。
-class SkillIcon extends ColorRect:
-	const EMPTY_COLOR := Color(0.14, 0.17, 0.22, 0.95)
-	const HIGHLIGHT_COLOR := Color(0.95, 0.85, 0.45, 1.0)
-
-	var caption: Label
-	var highlight: Panel
-	var current_skill: Skill
-
-	func _init(icon_size: float) -> void:
-		custom_minimum_size = Vector2(icon_size, icon_size)
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		color = EMPTY_COLOR
-		caption = Label.new()
-		caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		caption.add_theme_color_override("font_color", Color.WHITE)
-		caption.add_theme_color_override("font_outline_color", Color.BLACK)
-		caption.add_theme_constant_override("outline_size", 2)
-		caption.add_theme_font_size_override("font_size", int(icon_size * 0.5))
-		add_child(caption)
-		caption.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		highlight = Panel.new()
-		highlight.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var highlight_style := StyleBoxFlat.new()
-		highlight_style.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-		highlight_style.border_color = HIGHLIGHT_COLOR
-		highlight_style.set_border_width_all(2)
-		highlight_style.set_corner_radius_all(5)
-		highlight.add_theme_stylebox_override("panel", highlight_style)
-		add_child(highlight)
-		highlight.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		highlight.offset_left = -3.0
-		highlight.offset_top = -3.0
-		highlight.offset_right = 3.0
-		highlight.offset_bottom = 3.0
-		highlight.visible = false
-		show_skill(null)
-
-	func set_highlighted(highlighted: bool) -> void:
-		highlight.visible = highlighted
-
-	func show_skill(new_skill: Skill) -> void:
-		current_skill = new_skill
-		if new_skill == null:
-			color = EMPTY_COLOR
-			caption.text = "—"
-			return
-		color = new_skill.icon_color
-		caption.text = _skill_initial(new_skill)
-
-	func _skill_initial(skill: Skill) -> String:
-		if not skill.name.is_empty():
-			return skill.name.substr(0, 1)
-		var skill_id := String(skill.id)
-		return skill_id.substr(0, 1).to_upper() if not skill_id.is_empty() else "—"
-
-
 const SKILL_ICON_SIZE := 40.0
-const MEMBER_SKILL_ICON_SIZE := 24.0
 
 @onready var background: ColorRect = $Background
 @onready var margin: MarginContainer = $Margin
@@ -125,8 +72,8 @@ const MEMBER_SKILL_ICON_SIZE := 24.0
 @onready var center_panel: PanelContainer = $Margin/Root/Columns/CenterPanel
 @onready var center_margin: MarginContainer = $Margin/Root/Columns/CenterPanel/CenterMargin
 @onready var center_content: VBoxContainer = $Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent
-@onready var map_legend: Label = $Margin/Root/Columns/CenterPanel/CenterMargin/CenterContent/MapLegend
 @onready var right_panel: PanelContainer = $Margin/Root/Columns/RightPanel
+@onready var right_content: VBoxContainer = $Margin/Root/Columns/RightPanel/RightMargin/RightScroll/RightContent
 @onready var bottom_bar: HBoxContainer = $Margin/Root/BottomBar
 @onready var bottom_spacer: Control = $Margin/Root/BottomBar/BottomSpacer
 @onready var stage_label: Label = %StageLabel
@@ -142,8 +89,11 @@ const MEMBER_SKILL_ICON_SIZE := 24.0
 @onready var detail_skills: VBoxContainer = %DetailSkills
 @onready var skill_icons: VBoxContainer = %SkillIcons
 @onready var skill_tooltip: PanelContainer = %SkillTooltip
-@onready var skill_tooltip_label: Label = %SkillTooltipLabel
 @onready var button: Button = %Button
+
+var _description_section: VBoxContainer
+var _detail_description: Label
+var _detail_profession: Label
 
 ## 当前 Run；选择上场队员时直接写回它的 lineup。
 var _run: RunState
@@ -155,12 +105,10 @@ var _member_buttons := {}
 var _preview_profile_id: StringName = &""
 var _preview_is_enemy := false
 var _preview_enemy_slot := -1
-## 右栏的两个技能图标，与技能栏位一一对应；当前查看详情的图标带高亮。
-var _skill_icons: Array[SkillIcon] = []
-## 右栏两行技能的全称标签，与技能栏位一一对应。
-var _skill_name_labels: Array[Label] = []
-## 当前右栏查看详情的技能栏位下标；切换预览球员时回到 0（第一个技能）。
-var _selected_skill_index := 0
+## 右栏的两个只读技能行，与技能栏位一一对应；悬浮显示词条与简介。
+var _skill_rows: Array[SkillRow] = []
+## 页面级浮层放在根节点下，避免被右栏滚动区域裁剪。
+var _skill_tooltip: SkillTooltipPanel
 ## 当前覆盖层模式：准备、只读暂停或比赛中的非活动状态。
 var _screen_mode: ScreenMode = ScreenMode.INACTIVE
 ## 绑定的真实球场；准备拖动成功时同步刷新其预览单位。
@@ -173,6 +121,10 @@ var _ui_tween: Tween
 var _left_rest_x := 0.0
 var _right_rest_x := 0.0
 var _has_rest_positions := false
+## 左栏原始最小宽度；队员行图标放大后只在需要时扩展左栏，不压缩中央球场。
+var _left_panel_base_min_width := -1.0
+## 队员按钮及其内部边距/内容容器；按钮本身不是容器，需要显式同步最小尺寸。
+var _member_row_layouts: Array[Dictionary] = []
 ## 当前正在播放的转场类型；用于拒绝过期回调。
 var _active_transition := &""
 
@@ -186,23 +138,29 @@ func _ready() -> void:
 	map_preview.spawn_pressed.connect(_on_spawn_pressed)
 	map_preview.member_dropped.connect(_on_member_dropped)
 	resized.connect(_on_root_resized)
-	for index in range(2):
-		var row := HBoxContainer.new()
-		row.mouse_filter = Control.MOUSE_FILTER_STOP
-		row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		row.add_theme_constant_override("separation", 8)
-		row.gui_input.connect(_on_skill_row_gui_input.bind(index))
-		skill_icons.add_child(row)
-		var icon := SkillIcon.new(SKILL_ICON_SIZE)
-		row.add_child(icon)
-		_skill_icons.append(icon)
-		var name_label := Label.new()
-		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(name_label)
-		_skill_name_labels.append(name_label)
+	# 旧的常驻技能详情面板由悬浮提示取代，不再占用右栏布局。
+	skill_tooltip.visible = false
+	_build_detail_profession()
+
+	_description_section = VBoxContainer.new()
+	_description_section.add_theme_constant_override("separation", 4)
+	right_content.add_child(_description_section)
+	var description_title := Label.new()
+	description_title.text = "角色简介"
+	_description_section.add_child(description_title)
+	_detail_description = Label.new()
+	_detail_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_detail_description.add_theme_color_override("font_color", Color(0.58, 0.65, 0.76, 1.0))
+	_description_section.add_child(_detail_description)
+
+	for _slot in range(2):
+		var skill_row := SkillRow.new(SKILL_ICON_SIZE)
+		skill_row.hover_started.connect(_on_skill_hover_started)
+		skill_row.hover_exited.connect(_on_skill_hover_exited)
+		skill_icons.add_child(skill_row)
+		_skill_rows.append(skill_row)
+	_skill_tooltip = SkillTooltipPanel.new()
+	add_child(_skill_tooltip)
 
 
 ## 只让可交互的面板/按钮/球场交互层接收鼠标；透明覆盖层的装饰容器全部放行。
@@ -210,7 +168,7 @@ func _configure_overlay_mouse_filters() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var pass_through: Array[Control] = [
 		background, margin, root_box, title_label, info_row, columns,
-		center_panel, center_margin, center_content, map_legend,
+		center_panel, center_margin, center_content,
 		bottom_bar, bottom_spacer,
 	]
 	for control in pass_through:
@@ -241,6 +199,7 @@ func show_run(
 	map_label.text = map_preset.display_name if map_preset != null and not map_preset.display_name.is_empty() else "—"
 	stage_label.text = stage_text if not stage_text.is_empty() else "—"
 	map_preview.bind_pitch(_pitch)
+	map_preview.bind_run(run)
 	map_preview.set_mode(MapPreview.Mode.PREPARE)
 	map_preview.set_interaction_locked(false)
 
@@ -268,7 +227,6 @@ func _apply_prepare_visual_state() -> void:
 	background.visible = false
 	title_label.modulate.a = 1.0
 	info_row.modulate.a = 1.0
-	map_legend.modulate.a = 1.0
 	bottom_bar.modulate.a = 1.0
 	left_panel.modulate.a = 1.0
 	right_panel.modulate.a = 1.0
@@ -283,6 +241,7 @@ func _apply_prepare_visual_state() -> void:
 func _on_root_resized() -> void:
 	if _screen_mode == ScreenMode.PREPARE and not _interaction_locked:
 		call_deferred("_capture_panel_rest_positions")
+		call_deferred("_fit_member_rows")
 
 
 func _capture_panel_rest_positions() -> void:
@@ -332,6 +291,7 @@ func play_match_start_transition() -> void:
 	if _screen_mode != ScreenMode.PREPARE or _interaction_locked:
 		return
 	_capture_panel_rest_positions()
+	_skill_tooltip.hide_tooltip()
 	_interaction_locked = true
 	_active_transition = &"start"
 	_set_rows_draggable(false)
@@ -350,7 +310,7 @@ func play_match_start_transition() -> void:
 	tween.set_parallel(true)
 	tween.tween_property(left_panel, "position:x", float(targets["left"]), duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(right_panel, "position:x", float(targets["right"]), duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	for node in [title_label, info_row, map_legend, bottom_bar]:
+	for node in [title_label, info_row, bottom_bar]:
 		tween.tween_property(node, "modulate:a", 0.0, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tween.chain().tween_callback(_on_start_transition_tween_finished)
 
@@ -373,6 +333,7 @@ func enter_pause_mode() -> void:
 		return
 	_kill_ui_tween()
 	_screen_mode = ScreenMode.PAUSE
+	_skill_tooltip.hide_tooltip()
 	_interaction_locked = true
 	_active_transition = &"pause"
 	_set_rows_draggable(false)
@@ -428,6 +389,7 @@ func finish_pause_transition() -> void:
 func play_resume_transition() -> void:
 	if _screen_mode != ScreenMode.PAUSE or _active_transition != &"":
 		return
+	_skill_tooltip.hide_tooltip()
 	_interaction_locked = true
 	_active_transition = &"resume"
 	_set_rows_draggable(false)
@@ -459,12 +421,13 @@ func _on_resume_transition_tween_finished() -> void:
 	resume_transition_finished.emit()
 
 
-## 左栏：建立“头像 + 名字 + 两个技能图标”的队员行，顺序与 run.roster 一致。
+## 左栏：建立“头像 + 名字”的队员行，顺序与 run.roster 一致。
 func _fill_member_list() -> void:
 	for child in member_list.get_children():
 		member_list.remove_child(child)
 		child.queue_free()
 	_member_buttons.clear()
+	_member_row_layouts.clear()
 
 	for profile in _run.roster:
 		if profile == null:
@@ -472,8 +435,7 @@ func _fill_member_list() -> void:
 		var avatar_color := PLAYER_AVATAR_COLOR if profile.is_user else TEAMMATE_AVATAR_COLOR
 		var row := PrepareMemberRow.new()
 		row.profile_id = profile.id
-		row.drag_display_name = profile.display_name
-		row.avatar_color = avatar_color
+		row.host = self
 		row.draggable = not profile.is_user
 		row.custom_minimum_size = Vector2(0, 46)
 		row.toggle_mode = true
@@ -500,8 +462,11 @@ func _fill_member_list() -> void:
 		content.add_theme_constant_override("separation", 10)
 		margin.add_child(content)
 
+		var template := CHARACTER_TABLE.get_by_id(profile.preset_id)
+		var portrait: Texture2D = template.get_portrait_texture() if template != null else null
+		var initial := profile.display_name.substr(0, 1) if not profile.display_name.is_empty() else "?"
 		var avatar := Label.new()
-		avatar.text = profile.display_name.substr(0, 1) if not profile.display_name.is_empty() else "?"
+		avatar.text = "" if portrait != null else initial
 		avatar.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		avatar.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		avatar.custom_minimum_size = Vector2(32, 32)
@@ -512,6 +477,11 @@ func _fill_member_list() -> void:
 		avatar_style.bg_color = avatar_color
 		avatar_style.set_corner_radius_all(4)
 		avatar.add_theme_stylebox_override("normal", avatar_style)
+		if portrait != null:
+			var portrait_rect := PixelArtTextureRect.new()
+			portrait_rect.name = "PortraitTexture"
+			avatar.add_child(portrait_rect)
+			portrait_rect.set_pixel_texture(portrait)
 		content.add_child(avatar)
 
 		# 名字放在独立裁剪框里：名字再长也不会改变行宽或左栏宽度，只会省略显示。
@@ -531,20 +501,49 @@ func _fill_member_list() -> void:
 		name_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		row.name_label = name_label
 
-		# 技能图标靠行右侧，排在名字之后；不拦截点击与拖动，由整行按钮处理。
-		var skills_row := HBoxContainer.new()
-		skills_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		skills_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		skills_row.add_theme_constant_override("separation", 4)
-		content.add_child(skills_row)
-		for slot in range(2):
-			var skill_icon := SkillIcon.new(MEMBER_SKILL_ICON_SIZE)
-			skill_icon.show_skill(_profile_skill(profile, slot))
-			skills_row.add_child(skill_icon)
-
+		_member_row_layouts.append({
+			"row": row,
+			"margin": margin,
+			"content": content,
+			"base_height": row.custom_minimum_size.y,
+		})
 		member_list.add_child(row)
 		_member_buttons[profile.id] = row
 	_update_member_lineup_styles()
+	call_deferred("_fit_member_rows")
+
+
+## 把每个按钮的最小尺寸同步为内部内容与边距所需大小，再扩展左栏。
+func _fit_member_rows() -> void:
+	if not is_inside_tree():
+		return
+	for layout in _member_row_layouts:
+		var row := layout["row"] as PrepareMemberRow
+		var margin := layout["margin"] as MarginContainer
+		var content := layout["content"] as HBoxContainer
+		if row == null or margin == null or content == null:
+			continue
+		var base_height := float(layout["base_height"])
+		var required_size := content.get_combined_minimum_size()
+		required_size.x += margin.get_theme_constant("margin_left") + margin.get_theme_constant("margin_right")
+		required_size.y += margin.get_theme_constant("margin_top") + margin.get_theme_constant("margin_bottom")
+		row.custom_minimum_size = Vector2(required_size.x, maxf(base_height, required_size.y))
+	_fit_left_panel_to_member_rows()
+
+
+## 队员行按完整源像素放大后，把左栏扩展到内容所需宽度；保留场景原最小宽度。
+func _fit_left_panel_to_member_rows() -> void:
+	if not is_inside_tree() or left_panel == null or member_list == null:
+		return
+	if _left_panel_base_min_width < 0.0:
+		_left_panel_base_min_width = left_panel.custom_minimum_size.x
+	var content_width := member_list.get_combined_minimum_size().x
+	var chrome_width := 0.0
+	if member_list.size.x > 0.0:
+		chrome_width = maxf(left_panel.size.x - member_list.size.x, 0.0)
+	left_panel.custom_minimum_size.x = maxf(
+		_left_panel_base_min_width,
+		content_width + chrome_width)
 
 
 func _on_member_pressed(profile_id: StringName) -> void:
@@ -614,6 +613,21 @@ func _on_member_dropped(profile_id: StringName, _from_slot: int, target_slot: in
 
 
 ## 当前阵容中该队友占用的前锋位；未上场返回 -1。
+## 拖动左栏队员行时读取当前 Run 快照；不缓存阵容副本。
+func get_profile_for_drag(profile_id: StringName) -> UnitProfile:
+	return _run.get_profile_by_id(profile_id) if _run != null else null
+
+
+## 拖动跟随 3D 预览在球场当前取景下应匹配的角色屏幕高度（UI 像素）；不可用时返回 0。
+func get_drag_preview_scene_height(profile: UnitProfile) -> float:
+	if profile == null or _pitch == null or not is_instance_valid(_pitch):
+		return 0.0
+	var reference_spawn := _pitch.own_forward_top_spawn
+	if reference_spawn == null:
+		return 0.0
+	return _pitch.get_preview_unit_screen_height(reference_spawn.position, profile.body_scale)
+
+
 func _find_forward_slot(profile_id: StringName) -> int:
 	if _run == null:
 		return -1
@@ -652,6 +666,34 @@ func _sync_member_buttons() -> void:
 		row.set_pressed_no_signal(not _preview_is_enemy and profile_id == _preview_profile_id)
 
 
+## 把职业作为名字后的独立小字加入现有 NameRow，不改场景结构。
+func _build_detail_profession() -> void:
+	var name_parent := detail_name.get_parent()
+	var name_index := detail_name.get_index()
+	var name_row := HBoxContainer.new()
+	name_row.name = "DetailNameRow"
+	name_row.size_flags_horizontal = detail_name.size_flags_horizontal
+	name_row.size_flags_vertical = detail_name.size_flags_vertical
+	name_row.add_theme_constant_override("separation", 6)
+	name_parent.add_child(name_row)
+	name_parent.move_child(name_row, name_index)
+	detail_name.reparent(name_row, false)
+	detail_name.size_flags_horizontal = Control.SIZE_FILL
+
+	_detail_profession = Label.new()
+	_detail_profession.name = "DetailProfession"
+	_detail_profession.add_theme_font_size_override("font_size", 12)
+	_detail_profession.add_theme_color_override("font_color", PROFESSION_COLOR)
+	_detail_profession.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_detail_profession.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_row.add_child(_detail_profession)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_row.add_child(spacer)
+
+
 ## 刷新右栏预览与地图选中高亮；预览对象可以是任意我方队员或对方槽位角色。
 func _show_preview() -> void:
 	var profile: UnitProfile
@@ -660,6 +702,9 @@ func _show_preview() -> void:
 		profile = _preview_enemy_profile()
 	elif _preview_profile_id != &"" and _run != null:
 		profile = _run.get_profile_by_id(_preview_profile_id)
+	var profession := String(profile.tag).strip_edges() if profile != null else ""
+	_detail_profession.text = profession
+	_detail_profession.visible = not profession.is_empty()
 
 	if profile == null:
 		detail_name.text = "未选择队员"
@@ -684,20 +729,33 @@ func _show_preview() -> void:
 			"力量：%.0f" % profile.attack_power,
 		]))
 
-	_selected_skill_index = 0
-	_update_skill_icons(profile)
+	_description_section.visible = profile != null
+	if profile == null:
+		_detail_description.text = ""
+	else:
+		var template := CHARACTER_TABLE.get_by_id(profile.preset_id)
+		var description := template.description.strip_edges() if template != null else ""
+		_detail_description.text = description if not description.is_empty() else "暂无简介"
+
+	_update_skill_rows(profile)
 	_sync_map_selection()
 
 
-## 按预览球员的两个技能栏位刷新图标；没有球员或空栏位显示空图标。
-func _update_skill_icons(profile: UnitProfile) -> void:
-	for slot in range(_skill_icons.size()):
-		var skill := _profile_skill(profile, slot)
-		_skill_icons[slot].show_skill(skill)
-		_skill_icons[slot].set_highlighted(slot == _selected_skill_index and skill != null)
-		if slot < _skill_name_labels.size():
-			_skill_name_labels[slot].text = _skill_full_name(skill)
-	_refresh_skill_detail()
+## 按预览球员的两个技能栏位刷新只读技能行；空栏位显示“未装备技能”，已装备技能显示 lv.X（D-213）。
+func _update_skill_rows(profile: UnitProfile) -> void:
+	_skill_tooltip.hide_tooltip()
+	for slot in range(_skill_rows.size()):
+		var skill_id := &""
+		var display_level := 0
+		if profile != null and slot < profile.skill_ids.size():
+			skill_id = profile.skill_ids[slot]
+		if profile != null and skill_id != &"":
+			var enhancement_level := 0
+			if slot < profile.skill_enhancement_levels.size():
+				enhancement_level = profile.skill_enhancement_levels[slot]
+			display_level = UnitProfile.get_skill_display_level(enhancement_level)
+		_skill_rows[slot].set_skill(_profile_skill(profile, slot), skill_id)
+		_skill_rows[slot].set_skill_level(display_level)
 
 
 func _profile_skill(profile: UnitProfile, slot: int) -> Skill:
@@ -706,54 +764,12 @@ func _profile_skill(profile: UnitProfile, slot: int) -> Skill:
 	return SKILL_TABLE.get_by_id(profile.skill_ids[slot])
 
 
-func _skill_full_name(skill: Skill) -> String:
-	if skill == null:
-		return "未装备技能"
-	return skill.name if not skill.name.is_empty() else String(skill.id)
+func _on_skill_hover_started(row: SkillRow) -> void:
+	_skill_tooltip.show_skill(row.current_skill, row.skill_id, row.display_name())
 
 
-## 点击技能图标或其名称：切换右栏当前查看详情的技能栏位。
-func _on_skill_row_gui_input(event: InputEvent, index: int) -> void:
-	if not (event is InputEventMouseButton):
-		return
-	var mouse_event := event as InputEventMouseButton
-	if mouse_event.button_index != MOUSE_BUTTON_LEFT or not mouse_event.pressed:
-		return
-	if _interaction_locked or _screen_mode == ScreenMode.INACTIVE:
-		return
-	_select_skill(index)
-
-
-func _select_skill(index: int) -> void:
-	if index < 0 or index >= _skill_icons.size() or index == _selected_skill_index:
-		return
-	_selected_skill_index = index
-	for slot in range(_skill_icons.size()):
-		var skill := _skill_icons[slot].current_skill
-		_skill_icons[slot].set_highlighted(slot == _selected_skill_index and skill != null)
-	_refresh_skill_detail()
-
-
-## 技能详情面板常驻在技能行下方，显示当前选中技能的词条与简介。
-func _refresh_skill_detail() -> void:
-	skill_tooltip.visible = true
-	if _selected_skill_index < 0 or _selected_skill_index >= _skill_icons.size():
-		skill_tooltip_label.text = _skill_detail_text(null)
-		return
-	skill_tooltip_label.text = _skill_detail_text(_skill_icons[_selected_skill_index].current_skill)
-
-
-func _skill_detail_text(skill: Skill) -> String:
-	if skill == null:
-		return "未装备技能"
-	var title := skill.name if not skill.name.is_empty() else String(skill.id)
-	var tag_text := skill.get_tags_text()
-	if tag_text.is_empty():
-		tag_text = "无"
-	var description := skill.description.strip_edges()
-	if description.is_empty():
-		description = "暂无简介"
-	return "%s\n词条：%s\n简介：%s" % [title, tag_text, description]
+func _on_skill_hover_exited(_row: SkillRow) -> void:
+	_skill_tooltip.hide_tooltip()
 
 
 ## 在地图上高亮当前右栏预览的角色：我方按 lineup 槽位，敌方按预览槽位。
@@ -776,7 +792,20 @@ func _preview_enemy_profile() -> UnitProfile:
 	var template := _enemy_template_for_slot(_preview_enemy_slot)
 	if template == null:
 		return null
-	return UnitProfile.from_template(template, false)
+	var profile := UnitProfile.from_template(template, false)
+	# 敌方等级随赛事轮次提高，数值与正式比赛生成规则一致（D-211）；
+	# 技能等级与球场生成共用同一确定性波动，供右栏显示 lv.X（D-212、D-213）。
+	if _run != null and _run.tournament != null:
+		var enemy_level := _run.tournament.get_current_enemy_level(_preview_enemy_slot)
+		var opponent_seed := _run.tournament.get_player_opponent_seed()
+		profile.set_level(enemy_level)
+		for skill_slot in range(profile.skill_enhancement_levels.size()):
+			profile.skill_enhancement_levels[skill_slot] = (
+				UnitProfile.get_enemy_skill_enhancement_level(
+					_run.run_seed, opponent_seed, enemy_level, _preview_enemy_slot, skill_slot
+				)
+			)
+	return profile
 
 
 func _enemy_template_for_slot(slot: int) -> CharacterTemplate:

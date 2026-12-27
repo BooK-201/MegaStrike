@@ -18,11 +18,20 @@ const SKILL_SLOT_COUNT: int = 2
 		name = value
 		resource_name = value
 
-## 角色特质分类，用于角色池筛选与分组。
+## 角色职业（原界面称“特质”）；不等同于角色池成员关系或 trait_config 特质效果。
 @export var tag: StringName = &""
+
+## 稀有度 id；默认抽取权重在角色池表中配置，空字符串表示尚未设置。
+@export var rarity: StringName = &""
 
 ## 角色描述：展示给玩家的角色说明文本；允许为空，空字符串表示暂无描述。
 @export_multiline var description: String = ""
+
+## 可选角色头像；为空时尝试按角色 id 读取共享头像目录，仍无贴图则使用首字占位。
+@export var portrait_texture: Texture2D
+
+var _fallback_portrait_texture: Texture2D
+var _fallback_portrait_checked := false
 
 @export_group("特质配置")
 ## 角色特质配置：效果类型枚举 + 该效果所需参数；留空或类型为“无”表示没有特质效果。
@@ -61,6 +70,9 @@ func get_resolved_trait_config() -> TraitConfig:
 ## 攻击力：决定击球初速，数值越大球速越快。
 @export var attack_power: float = 50.0
 
+## 血量（最大生命值）：角色初始与上限生命值；锻炼升级可在个体快照上继续提升。
+@export var max_health: float = 250.0
+
 ## 体型倍率：缩放角色外观与碰撞体；攻击范围由体型决定，随体型同步。
 @export var body_scale: float = 1.0
 
@@ -70,3 +82,15 @@ func get_resolved_trait_config() -> TraitConfig:
 ## 两个技能栏位引用的技能 id；空字符串表示该栏位为空。
 ## 技能定义在独立的技能表中，不同角色可以填同一个 id。
 @export var skill_ids: Array[StringName] = [&"", &""]
+
+
+## 返回角色头像：优先使用检视面板引用，其次按角色 id 读取约定目录；都没有时返回 null。
+func get_portrait_texture() -> Texture2D:
+	if portrait_texture != null:
+		return portrait_texture
+	if not _fallback_portrait_checked:
+		_fallback_portrait_checked = true
+		var path := "res://assets/ui/portraits/%s.png" % String(id)
+		if ResourceLoader.exists(path, "Texture2D"):
+			_fallback_portrait_texture = load(path) as Texture2D
+	return _fallback_portrait_texture

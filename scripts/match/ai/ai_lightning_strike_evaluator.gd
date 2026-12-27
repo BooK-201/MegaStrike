@@ -1,7 +1,7 @@
 extends AiSkillEvaluator
 
 ## 闪电冲击：复用通用直线弹道的少量目标迭代、墙体阻挡、命中概率与球路评估。
-## 只对已选出的直接目标追加一次连锁范围扫描，不为每个候选模拟所有连锁方向。
+## 直接命中敌人/炮台或球后，对命中点周围追加一次独立连锁伤害的范围扫描；不为每个候选模拟所有连锁方向。
 
 func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var skill_name := "闪电冲击"
@@ -48,18 +48,21 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 
 
 ## 为通用弹道候选补上直接命中点周围的轻攻击连锁与球路收益。
-## 通用结果携带 hit_point / travel_time / primary_snapshot 时才能精确结算。
+## 直接命中敌人或球时都结算连锁；连锁伤害读取独立的 get_chain_damage()，与投射物直接伤害分开。
+## 通用结果携带 hit_point / travel_time 时才能精确结算；直接命中的球不重复计入连锁球路。
 func _add_chain_value(
 	world: WorldView, self_state: WorldView.UnitSnapshot,
 	strike: LightningStrikeSkill, option: Dictionary
 ) -> void:
-	if String(option.get("target_kind", "")) != "enemy" or not option.has("hit_point"):
+	var target_kind := String(option.get("target_kind", ""))
+	if (target_kind != "enemy" and target_kind != "ball") or not option.has("hit_point"):
 		return
 	var center: Vector2 = option["hit_point"]
 	var primary: WorldView.UnitSnapshot = option.get("primary_snapshot")
 	var travel_time := maxf(float(option.get("travel_time", 0.0)), 0.0)
 	var velocity_scale := clampf(1.0 - ai.prediction_error, 0.0, 1.0)
 	var probability := clampf(float(option.get("hit_probability", 1.0)), 0.0, 1.0)
+	var chain_damage := strike.get_chain_damage(self_state.unit)
 	var chain_value := 0.0
 	var chain_count := 0
 
@@ -72,12 +75,12 @@ func _add_chain_value(
 		if predicted.distance_to(center) > strike.chain_radius + other.body_radius:
 			continue
 		var advantage := ai._evaluate_enemy_skill_advantage(
-			world, other, strike.get_damage(self_state.unit), false, ai.heavy_punch_ball_range)
+			world, other, chain_damage, false, ai.heavy_punch_ball_range)
 		chain_value += float(advantage["value"]) * 0.45
 		chain_count += 1
 
 	var contact: ActualBallContact = option.get("actual_ball_contact") as ActualBallContact
-	if not world.ball_attack_protected:
+	if target_kind == "enemy" and not world.ball_attack_protected:
 		var ball_at := world.predict_ball_position(travel_time, velocity_scale)
 		if ball_at.distance_to(center) <= strike.chain_radius + world.ball_radius:
 			var out_direction := (ball_at - center).normalized()
@@ -88,13 +91,13 @@ func _add_chain_value(
 				chain_value += float(route["value"]) * 0.6
 				contact = ActualBallContact.make(
 					true, probability * 0.8, ball_at, out_direction,
-					strike.get_ball_kick_speed(self_state.unit),
+					strike.get_chain_ball_kick_speed(self_state.unit),
 					ActualBallContact.Kind.INCIDENTAL,
 					ActualBallContact.Source.APPROXIMATION, true)
 				contact.purpose = String(route["purpose"])
 				option["actual_ball_contact"] = contact
 
-	if chain_count <= 0 and contact == null:
+	if chain_count <= 0 and (target_kind == "ball" or contact == null):
 		return
 	option["score"] = float(option.get("score", 0.0)) + chain_value * probability
 	option["gross_score"] = float(option.get("gross_score", 0.0)) + chain_value

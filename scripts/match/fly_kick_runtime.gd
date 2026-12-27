@@ -16,7 +16,6 @@ var _start_position := Vector2.ZERO
 var _slot := -1
 var _damage := 0.0
 var _knockback_speed := 0.0
-var _knockback_duration := 0.0
 var _ball_kick_speed := 0.0
 var _hit_radius_padding := 0.0
 var _hit_ids: Dictionary = {}
@@ -79,17 +78,14 @@ func _apply_hits() -> void:
 
 		if owner._is_enemy_turret(body):
 			_hit_ids[target_id] = true
-			body.call(
-				"take_heavy_hit", _damage, _direction,
-				_knockback_speed, _knockback_duration)
+			body.call("take_heavy_hit", _damage, _direction, _knockback_speed)
 			continue
 
 		var target = body
 		if target == null or target.team == owner.team or target.is_invulnerable():
 			continue
 		_hit_ids[target_id] = true
-		target.take_heavy_hit(
-			_damage, _direction, _knockback_speed, _knockback_duration, owner)
+		target.take_heavy_hit(_damage, _direction, _knockback_speed, owner)
 
 
 ## 结束飞踢冲刺并清理命中记录；由正常结束、被重攻击打断或重新开球调用。
@@ -135,7 +131,6 @@ func start(
 	duration: float,
 	damage: float,
 	knockback_speed: float,
-	knockback_duration: float,
 	ball_kick_speed: float,
 	hit_radius_padding: float,
 	skill_slot: int = -1
@@ -149,10 +144,7 @@ func start(
 	owner._finish_dash()
 	owner._finish_rocket_charge()
 	owner._cancel_skill_action()
-	owner._knockback_start_velocity = Vector2.ZERO
-	owner._knockback_velocity = Vector2.ZERO
-	owner._knockback_duration = 0.0
-	owner._knockback_remaining = 0.0
+	owner._clear_knockback_state()
 
 	var kick_direction := direction.normalized()
 	_direction = kick_direction
@@ -162,7 +154,6 @@ func start(
 	_slot = skill_slot
 	_damage = maxf(damage, 0.0)
 	_knockback_speed = maxf(knockback_speed, 0.0)
-	_knockback_duration = maxf(knockback_duration, 0.0)
 	_ball_kick_speed = maxf(ball_kick_speed, 0.0)
 	_hit_radius_padding = maxf(hit_radius_padding, 0.0)
 	_hit_ids.clear()

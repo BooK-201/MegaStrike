@@ -2,6 +2,7 @@ extends AiSkillEvaluator
 
 ## 点火：按射弹初速、减速与飞行时间估计命中，只对未带灼伤的敌人评估；
 ## 冰冻目标会抵消灼伤，因此跳过，避免把负面状态送给对手。收益包含直接伤害与持续伤害。
+## 点火不再攻击球，因此不计入球路收益，也不提交实际球接触。
 
 func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var skill_name := "点火"
@@ -81,19 +82,8 @@ func _choose_ignite_target(
 			world, self_state, "点火|%d|%d" % [slot, other.unit.get_instance_id()],
 			direction, travel_time, distance, other.velocity.length(),
 			other.body_radius, ignite.projectile_radius, 0.0, 1, false, ignite.cooldown)
-		# 最终方向只取 assessment 已叠加误差的结果；点火射弹沿该方向击球，附带球路收益在此结算。
+		# 最终方向只取 assessment 已叠加误差的结果；点火不攻击球，因此不再结算球路收益或球接触。
 		var heading: Vector2 = assessment["direction"]
-		var ball_contact := ai._line_ball_contact(
-			world, self_state.position, heading, max_travel,
-			ignite.projectile_radius, ignite.get_ball_kick_speed(self_state.unit),
-			maxf(travel_time, 0.05), velocity_scale,
-			ActualBallContact.Kind.INCIDENTAL, false)
-		if ball_contact != null:
-			var route := ai._evaluate_ball_skill_route(world, ball_contact.point, heading)
-			if not String(route["purpose"]).is_empty():
-				gross += float(route["value"]) * 0.65
-				ball_contact.value_counted = true
-				ball_contact.purpose = String(route["purpose"])
 		var value := gross * float(assessment["probability"]) - float(assessment["cost"])
 		if value <= best_value:
 			continue
@@ -107,7 +97,6 @@ func _choose_ignite_target(
 			"gross_score": gross,
 			"cooldown_cost": float(assessment["cost"]),
 			"angle_error": float(assessment["angle_error"]),
-			"actual_ball_contact": ball_contact,
 		}
 		best_value = value
 	if best.is_empty():

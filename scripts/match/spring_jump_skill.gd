@@ -10,9 +10,8 @@ extends Skill
 @export var cast_range: float = 78.0
 @export var hop_duration: float = 0.27
 @export var hop_count: int = 3
-## 每次落地轻攻击的范围与击退持续时间。
+## 每次落地轻攻击的范围。
 @export var landing_radius: float = 44.0
-@export var knockback_duration: float = 0.16
 
 
 func _init() -> void:
@@ -116,8 +115,7 @@ func on_hop_landed(unit: Unit, slot: int) -> void:
 		var knock_direction := target.global_position - center
 		if knock_direction.is_zero_approx():
 			knock_direction = unit.facing
-		target.take_light_hit(
-			skill_damage, knock_direction, skill_knockback, knockback_duration, unit)
+		target.take_light_hit(skill_damage, knock_direction, skill_knockback, unit)
 	var ball := unit.get_tree().get_first_node_in_group(Ball.GROUP_NAME) as Ball
 	if ball != null and ball.global_position.distance_to(center) <= landing_radius + ball.get_radius():
 		var kick_direction := ball.global_position - center

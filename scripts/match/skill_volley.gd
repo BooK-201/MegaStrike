@@ -19,7 +19,6 @@ var projectile_speed := 0.0
 var max_distance := 0.0
 var damage := 0.0
 var knockback_speed := 0.0
-var knockback_duration := 0.0
 var ball_kick_speed := 0.0
 
 var _shots_left := 0
@@ -69,7 +68,6 @@ func _fire_shot() -> bool:
 	missile.max_distance = maxf(max_distance, 0.0)
 	missile.damage = maxf(damage, 0.0)
 	missile.knockback_speed = maxf(knockback_speed, 0.0)
-	missile.knockback_duration = maxf(knockback_duration, 0.0)
 	missile.ball_kick_speed = maxf(ball_kick_speed, 0.0)
 	field.add_child(missile)
 	missile.global_position = owner_unit.global_position

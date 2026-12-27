@@ -20,11 +20,9 @@ var _stopping := false
 var _stop_speed := 0.0
 var _stop_deceleration := 0.0
 var _wall_slam_damage := 0.0
-var _stop_knockback_duration := 0.0
 var _stop_knockback_speed := 0.0
 var _wall_slam_stun_duration := 0.0
 var _wall_slam_knockback_speed := 0.0
-var _wall_slam_knockback_duration := 0.0
 var _capture_scale := 1.0
 var _carried_unit = null
 var _carried_by = null
@@ -100,7 +98,7 @@ func start_deceleration(deal_carry_knockback: bool = false) -> void:
 	_release_carry()
 	_breaking_through_goal = false
 	if deal_carry_knockback and carried_target != null and is_instance_valid(carried_target):
-		carried_target.apply_knockback(_direction, _stop_knockback_speed, _stop_knockback_duration)
+		carried_target.apply_knockback(_direction, _stop_knockback_speed)
 	_stop_speed = _current_speed
 	if _stop_time > 0.0:
 		_stop_deceleration = _stop_speed / _stop_time
@@ -118,11 +116,9 @@ func start(
 	acceleration_time: float = 0.0,
 	wall_slam_damage: float = 0.0,
 	capture_area_scale: float = 1.0,
-	stop_knockback_duration: float = 0.3,
 	stop_knockback_speed: float = 0.0,
 	wall_slam_stun_duration: float = 0.0,
-	wall_slam_knockback_speed: float = 0.0,
-	wall_slam_knockback_duration: float = 0.0
+	wall_slam_knockback_speed: float = 0.0
 ) -> bool:
 	var owner = unit
 	if owner == null or direction.is_zero_approx() or speed <= 0.0 or duration <= 0.0:
@@ -135,10 +131,7 @@ func start(
 	_carried_by = null
 	_breaking_through_goal = false
 	owner._cancel_skill_action()
-	owner._knockback_start_velocity = Vector2.ZERO
-	owner._knockback_velocity = Vector2.ZERO
-	owner._knockback_duration = 0.0
-	owner._knockback_remaining = 0.0
+	owner._clear_knockback_state()
 
 	_direction = direction.normalized()
 	_speed = speed
@@ -152,11 +145,9 @@ func start(
 	_stop_speed = 0.0
 	_stop_deceleration = 0.0
 	_wall_slam_damage = maxf(wall_slam_damage, 0.0)
-	_stop_knockback_duration = maxf(stop_knockback_duration, 0.0)
 	_stop_knockback_speed = maxf(stop_knockback_speed, 0.0)
 	_wall_slam_stun_duration = maxf(wall_slam_stun_duration, 0.0)
 	_wall_slam_knockback_speed = maxf(wall_slam_knockback_speed, 0.0)
-	_wall_slam_knockback_duration = maxf(wall_slam_knockback_duration, 0.0)
 	_capture_scale = maxf(capture_area_scale, 0.01)
 	owner.move_direction = Vector2.ZERO
 	owner.facing = _direction
@@ -192,11 +183,9 @@ func finish() -> void:
 	_stop_speed = 0.0
 	_stop_deceleration = 0.0
 	_wall_slam_damage = 0.0
-	_stop_knockback_duration = 0.0
 	_stop_knockback_speed = 0.0
 	_wall_slam_stun_duration = 0.0
 	_wall_slam_knockback_speed = 0.0
-	_wall_slam_knockback_duration = 0.0
 	_capture_scale = 1.0
 	_breaking_through_goal = false
 	owner.velocity = Vector2.ZERO
@@ -293,10 +282,7 @@ func begin_carry(carrier) -> bool:
 	owner._finish_dash()
 	finish()
 	owner._cancel_skill_action()
-	owner._knockback_start_velocity = Vector2.ZERO
-	owner._knockback_velocity = Vector2.ZERO
-	owner._knockback_duration = 0.0
-	owner._knockback_remaining = 0.0
+	owner._clear_knockback_state()
 	_carried_by = carrier
 	owner.move_direction = Vector2.ZERO
 	owner.velocity = Vector2.ZERO
@@ -425,7 +411,6 @@ func _slam_carry(goal: Goal = null) -> void:
 	var damage := _wall_slam_damage
 	var stun_duration := _wall_slam_stun_duration
 	var knockback_speed := _wall_slam_knockback_speed
-	var knockback_duration := _wall_slam_knockback_duration
 	var knockback_direction := -_direction
 	if target == null or not is_instance_valid(target):
 		finish()
@@ -438,8 +423,7 @@ func _slam_carry(goal: Goal = null) -> void:
 	owner.rocket_charge_wall_hit.emit(owner, true)
 	if damage > 0.0:
 		# 撞墙/撞门伤害是轻攻击：只有目标没有生命值或被这一下打到 0 时才击退，方向离开墙面。
-		target.take_light_hit(
-			damage, knockback_direction, knockback_speed, knockback_duration, owner)
+		target.take_light_hit(damage, knockback_direction, knockback_speed, owner)
 	if stun_duration > 0.0:
 		target.apply_stun(stun_duration)
 	if broke_goal:

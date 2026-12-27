@@ -11,8 +11,6 @@ extends Skill
 @export var reach: float = 360.0
 ## 矩形垂直于攻击方向的宽度，单位：像素。
 @export var width: float = 22.0
-## 重攻击的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.32
 ## 命中生效后范围亮显继续保留的时长，单位：秒。
 @export var hit_visual_duration: float = 0.12
 
@@ -86,8 +84,7 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 			target.get_body_radius(), attack_reach, half_width
 		):
 			continue
-		target.take_heavy_hit(
-			skill_damage, attack_direction, skill_knockback, knockback_duration, unit)
+		target.take_heavy_hit(skill_damage, attack_direction, skill_knockback, unit)
 
 	for node in unit.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 		var turret := node as SkillTurret
@@ -98,7 +95,7 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 			turret.get_body_radius(), attack_reach, half_width
 		):
 			continue
-		turret.take_heavy_hit(skill_damage, attack_direction, skill_knockback, knockback_duration)
+		turret.take_heavy_hit(skill_damage, attack_direction, skill_knockback)
 
 	var ball := SkillArea._find_ball_in_region(
 		unit, unit.global_position,

@@ -16,8 +16,6 @@ const TELEPORT_LANDING_STEP := 4.0
 @export var teleport_to_path_end: bool = true
 ## 路径宽度相对施放者体型直径的倍率。
 @export var width_scale: float = 0.9
-## 路径内敌人和炮台受到的重攻击击退持续时间。
-@export var knockback_duration: float = 0.3
 ## 命中后亮显的时长。
 @export var hit_visual_duration: float = 0.16
 
@@ -162,8 +160,7 @@ func _apply_hit(unit: Unit, origin: Vector2, attack_direction: Vector2, path_len
 			continue
 		if absf(offset.dot(side)) - radius > half_width:
 			continue
-		target.take_heavy_hit(
-			skill_damage, attack_direction, skill_knockback, knockback_duration, unit)
+		target.take_heavy_hit(skill_damage, attack_direction, skill_knockback, unit)
 	for node in unit.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 		var turret := node as SkillTurret
 		if turret == null or turret.team == unit.team or not turret.is_alive():
@@ -175,7 +172,7 @@ func _apply_hit(unit: Unit, origin: Vector2, attack_direction: Vector2, path_len
 			continue
 		if absf(offset.dot(side)) - radius > half_width:
 			continue
-		turret.take_heavy_hit(skill_damage, attack_direction, skill_knockback, knockback_duration)
+		turret.take_heavy_hit(skill_damage, attack_direction, skill_knockback)
 	var ball: Ball = null
 	var field := unit.get_parent()
 	if field != null:
