@@ -8,7 +8,6 @@ extends Area2D
 
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
 const BODY_COLOR := Color(0.42, 0.2, 0.58, 0.95)
-const OUTLINE_COLOR := Color(0.82, 0.62, 1.0, 0.95)
 
 var owner_unit: Unit
 var source_slot := -1
@@ -19,7 +18,6 @@ var projectile_length := 64.0
 var projectile_width := 26.0
 var damage := 0.0
 var knockback_speed := 0.0
-var knockback_duration := 0.2
 var ball_kick_speed := 0.0
 ## 吸血比例：按对敌方实际造成的伤害比例回复施放者生命。
 var lifesteal_ratio := 0.0
@@ -42,8 +40,6 @@ func _ready() -> void:
 	shape_node.shape = rectangle
 	add_child(shape_node)
 	body_entered.connect(_on_body_entered)
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _consumed:
@@ -69,8 +65,7 @@ func _on_body_entered(body: Node) -> void:
 			return
 		_hit_targets[target.get_instance_id()] = true
 		var health_before := target.get_health()
-		target.take_light_hit(
-			damage, direction, knockback_speed, knockback_duration, owner_unit)
+		target.take_light_hit(damage, direction, knockback_speed, owner_unit)
 		_apply_lifesteal(health_before - target.get_health())
 		return
 
@@ -84,8 +79,7 @@ func _on_body_entered(body: Node) -> void:
 			return
 		_hit_targets[turret.get_instance_id()] = true
 		var turret_health_before := turret.health
-		turret.take_light_hit(
-			damage, direction, knockback_speed, knockback_duration)
+		turret.take_light_hit(damage, direction, knockback_speed)
 		_apply_lifesteal(turret_health_before - turret.health)
 		return
 
@@ -125,24 +119,12 @@ func dismiss() -> void:
 	queue_free()
 
 
-func _draw() -> void:
-	var half_length := maxf(projectile_length, 2.0) * 0.5
-	var half_width := maxf(projectile_width, 2.0) * 0.5
-	var rect := Rect2(-half_length, -half_width, half_length * 2.0, half_width * 2.0)
-	draw_rect(rect, Color(BODY_COLOR, 0.16))
-	draw_rect(rect, Color(OUTLINE_COLOR, 0.55), false, 1.2, true)
-	draw_line(
-		Vector2(half_length, -half_width), Vector2(half_length, half_width),
-		OUTLINE_COLOR, 2.0, true)
-	var count := 4
-	for index in range(count):
-		var ratio := 0.0 if count <= 1 else float(index) / float(count - 1)
-		var x := lerpf(-half_length * 0.65, half_length * 0.55, ratio)
-		var wing := half_width * 0.55
-		var y_offset := sin(_elapsed * 18.0 + float(index) * 1.7) * half_width * 0.18
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(x - 4.0, y_offset),
-			Vector2(x, y_offset - wing),
-			Vector2(x + 4.0, y_offset),
-			Vector2(x, y_offset + wing),
-		]), Color(BODY_COLOR, 0.9))
+func get_perspective_visual_state() -> Dictionary:
+	return {
+		"kind": "box",
+		"length": maxf(projectile_length, 2.0),
+		"width": maxf(projectile_width, 2.0),
+		"height": maxf(projectile_width * 0.25, 1.0),
+		"body_color": BODY_COLOR,
+		"direction": direction,
+	}

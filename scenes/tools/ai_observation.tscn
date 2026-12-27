@@ -4,3 +4,4 @@
 
 [node name="AiObservation" type="Node" unique_id=1072798997]
 script = ExtResource("1_observation")
+metadata/_edit_vertical_guides_ = [25.0]

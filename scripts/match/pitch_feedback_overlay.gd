@@ -3,10 +3,22 @@ extends Node2D
 
 ## 透视模式下的投影 2D 反馈层：重放逻辑图元，不参与输入、碰撞或技能判定。
 ## 地面图元投影到逻辑平面；单位血条与热量保持屏幕像素尺寸。
+## 启用低分辨率渲染视口时，地面图元改由渲染视口内的同伴节点按渲染视口坐标绘制并像素化，
+## 本节点只绘制屏幕空间的清晰状态条与文字。
 
 var _pitch: Pitch
 var _projection: PitchProjection
 var _buffers: Array[PitchDraw.DrawBuffer] = []
+var _world_renderer: WorldFeedbackRenderer
+
+
+## 位于低分辨率渲染视口内的地面反馈绘制节点：读取同一份缓冲，不重复录制。
+class WorldFeedbackRenderer extends Node2D:
+	var overlay: PitchFeedbackOverlay
+
+	func _draw() -> void:
+		if overlay != null and is_instance_valid(overlay):
+			overlay._draw_world_pass(self)
 
 
 func setup(pitch: Pitch, projection: PitchProjection) -> void:
@@ -17,24 +29,48 @@ func setup(pitch: Pitch, projection: PitchProjection) -> void:
 	process_priority = 100
 
 
+## 接入低分辨率渲染视口：地面投影提示在该视口内按渲染视口坐标绘制，共享每帧录制的命令缓冲。
+func enable_world_renderer(render_viewport: Viewport) -> void:
+	if render_viewport == null or not is_instance_valid(render_viewport):
+		return
+	if _world_renderer != null and is_instance_valid(_world_renderer):
+		return
+	_world_renderer = WorldFeedbackRenderer.new()
+	_world_renderer.name = "WorldFeedbackRenderer"
+	_world_renderer.overlay = self
+	_world_renderer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_world_renderer.visible = false
+	render_viewport.add_child(_world_renderer)
+
+
 func _process(_delta: float) -> void:
 	if _pitch == null or not is_instance_valid(_pitch) or _projection == null:
 		return
 	if not _pitch.is_perspective_view_active():
 		if visible:
 			visible = false
+		if _world_renderer != null and is_instance_valid(_world_renderer) and _world_renderer.visible:
+			_world_renderer.visible = false
 		_buffers.clear()
 		return
 	if not visible:
 		visible = true
 	_rebuild_buffers()
+	if _world_renderer != null and is_instance_valid(_world_renderer):
+		if not _world_renderer.visible:
+			_world_renderer.visible = true
+		_world_renderer.queue_redraw()
 	queue_redraw()
 
 
 func _draw() -> void:
 	if _projection == null or _pitch == null or not _pitch.is_perspective_view_active():
 		return
-	# 所有地面提示先绘制，单位血条与热量最后绘制，避免被后处理的地面图元盖住。
+	if _world_renderer != null and is_instance_valid(_world_renderer):
+		# 地面投影提示已在低分辨率渲染视口内绘制；本节点只保留清晰的屏幕空间状态条与文字。
+		_draw_buffer_pass(true)
+		return
+	# 旧路径（未启用低分辨率视口）：所有地面提示先绘制，单位血条与热量最后绘制，避免被后处理的地面图元盖住。
 	_draw_buffer_pass(false)
 	_draw_buffer_pass(true)
 
@@ -228,4 +264,88 @@ func _project_points(
 			projected[index] = buffer.screen_anchor + points[index]
 		else:
 			projected[index] = _projection.plane_to_screen(points[index])
+	return projected
+
+
+## 低分辨率渲染视口内的地面反馈绘制：投影到 RENDER_VIEWPORT 坐标，关闭抗锯齿，线宽按渲染比例换算并保底 1 个渲染像素。
+func _draw_world_pass(canvas: CanvasItem) -> void:
+	if _projection == null or _pitch == null or not _pitch.is_perspective_view_active():
+		return
+	var render_scale := _projection.get_render_scale()
+	var width_scale := minf(render_scale.x, render_scale.y)
+	# 低分辨率渲染时关闭抗锯齿并按渲染比例缩放线宽；调试切回 UI 全分辨率时保留原抗锯齿表现。
+	var pixelated := width_scale < 0.999
+	for buffer in _buffers:
+		if buffer.screen_space:
+			continue
+		for command in buffer.commands:
+			_draw_world_command(canvas, command, width_scale, pixelated)
+
+
+func _draw_world_command(
+	canvas: CanvasItem,
+	command: Dictionary,
+	width_scale: float,
+	pixelated: bool
+) -> void:
+	var command_type := String(command.get("type", ""))
+	if command_type == "text" or command_type == "text_outline":
+		_draw_world_text_command(canvas, command)
+		return
+	var points := _project_points_render(command.get("points", PackedVector2Array()))
+	if points.size() < (3 if command_type == "polygon" else 2):
+		return
+	if command_type == "polygon":
+		var colors = command.get("colors", PackedColorArray())
+		if colors is PackedColorArray and not colors.is_empty():
+			canvas.draw_polygon(points, colors)
+		else:
+			canvas.draw_colored_polygon(points, command["color"])
+		return
+	if command_type != "polyline":
+		return
+	if bool(command.get("closed", false)) and points.size() > 1:
+		points.append(points[0])
+	canvas.draw_polyline(
+		points,
+		command["color"],
+		maxf(float(command.get("width", 1.0)) * width_scale, 1.0),
+		bool(command.get("antialiased", false)) and not pixelated)
+
+
+func _draw_world_text_command(canvas: CanvasItem, command: Dictionary) -> void:
+	var font := command.get("font") as Font
+	if font == null:
+		return
+	var render_scale := _projection.get_render_scale()
+	var width_scale := minf(render_scale.x, render_scale.y)
+	var position: Vector2 = command["position"]
+	position = _projection.plane_to_screen(
+		position, PitchProjection.CoordinateSpace.RENDER_VIEWPORT)
+	var text := String(command.get("text", ""))
+	var alignment := int(command.get("alignment", HORIZONTAL_ALIGNMENT_LEFT))
+	var width := float(command.get("width", -1.0))
+	var scaled_width := width * width_scale if width > 0.0 else width
+	var font_size := maxi(roundi(float(int(command.get("font_size", 16))) * width_scale), 1)
+	var color: Color = command.get("color", Color.WHITE)
+	if String(command["type"]) == "text_outline":
+		canvas.draw_string_outline(
+			font,
+			position,
+			text,
+			alignment,
+			scaled_width,
+			font_size,
+			maxi(roundi(float(int(command.get("outline_size", 0))) * width_scale), 0),
+			color)
+	else:
+		canvas.draw_string(font, position, text, alignment, scaled_width, font_size, color)
+
+
+func _project_points_render(points: PackedVector2Array) -> PackedVector2Array:
+	var projected := PackedVector2Array()
+	projected.resize(points.size())
+	for index in range(points.size()):
+		projected[index] = _projection.plane_to_screen(
+			points[index], PitchProjection.CoordinateSpace.RENDER_VIEWPORT)
 	return projected

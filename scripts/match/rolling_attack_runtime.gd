@@ -20,7 +20,6 @@ var _slot := -1
 var _damage := 0.0
 var _attack_radius := 0.0
 var _knockback_speed := 0.0
-var _knockback_duration := 0.0
 var _recovery_duration := 0.0
 var _hit_visual_duration := 0.0
 
@@ -94,7 +93,6 @@ func _resolve_impact() -> void:
 	var attack_radius := _attack_radius
 	var damage := _damage
 	var knockback_speed := _knockback_speed
-	var knockback_duration := _knockback_duration
 	var slot := _slot
 	var recovery_duration := _recovery_duration
 	var hit_visual_duration := _hit_visual_duration
@@ -108,8 +106,7 @@ func _resolve_impact() -> void:
 		if offset.length() > attack_radius + target.get_body_radius():
 			continue
 		var knockback_direction := offset.normalized() if not offset.is_zero_approx() else fallback_direction
-		target.take_heavy_hit(
-			damage, knockback_direction, knockback_speed, knockback_duration, owner)
+		target.take_heavy_hit(damage, knockback_direction, knockback_speed, owner)
 
 	for node in owner.get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 		var turret := node as SkillTurret
@@ -119,8 +116,7 @@ func _resolve_impact() -> void:
 		if offset.length() > attack_radius + turret.get_body_radius():
 			continue
 		var knockback_direction := offset.normalized() if not offset.is_zero_approx() else fallback_direction
-		turret.take_heavy_hit(
-			damage, knockback_direction, knockback_speed, knockback_duration)
+		turret.take_heavy_hit(damage, knockback_direction, knockback_speed)
 
 	for node in owner.get_tree().get_nodes_in_group(Ball.GROUP_NAME):
 		var ball := node as Ball
@@ -186,7 +182,6 @@ func start(
 	damage: float,
 	attack_radius: float,
 	knockback_speed: float,
-	knockback_duration: float,
 	recovery_duration: float = 0.0,
 	hit_visual_duration: float = 0.0,
 	skill_slot: int = -1
@@ -201,10 +196,7 @@ func start(
 	owner._finish_rocket_charge()
 	finish()
 	owner._cancel_skill_action()
-	owner._knockback_start_velocity = Vector2.ZERO
-	owner._knockback_velocity = Vector2.ZERO
-	owner._knockback_duration = 0.0
-	owner._knockback_remaining = 0.0
+	owner._clear_knockback_state()
 
 	_direction = direction.normalized()
 	_speed = speed
@@ -213,7 +205,6 @@ func start(
 	_damage = maxf(damage, 0.0)
 	_attack_radius = maxf(attack_radius, 0.0)
 	_knockback_speed = maxf(knockback_speed, 0.0)
-	_knockback_duration = maxf(knockback_duration, 0.0)
 	_recovery_duration = maxf(recovery_duration, 0.0)
 	_hit_visual_duration = maxf(hit_visual_duration, 0.0)
 	owner.move_direction = Vector2.ZERO
@@ -231,7 +222,6 @@ func finish() -> void:
 	_damage = 0.0
 	_attack_radius = 0.0
 	_knockback_speed = 0.0
-	_knockback_duration = 0.0
 	_recovery_duration = 0.0
 	_hit_visual_duration = 0.0
 	var owner = unit

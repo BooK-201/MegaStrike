@@ -1,12 +1,13 @@
 class_name SkillLightningStrike
 extends Area2D
 
-## 闪电冲击的长方形 Area2D 投射物：命中首个有效敌方目标后消耗并结算周围连锁。
-## 队友与跳跃空中目标不阻挡飞行；墙、球门、屏障和球会将其消耗。
+## 闪电冲击的长方形 Area2D 投射物：命中首个有效敌方目标或球后消耗并结算周围连锁。
+## 直接命中敌人/炮台用投射物伤害，直接命中球用投射物球速击飞；
+## 周围连锁轻攻击使用独立的连锁伤害与击退/击球参数。
+## 队友与跳跃空中目标不阻挡飞行；墙、球门、屏障会将其消耗。
 
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
 const BODY_COLOR := Color(0.48, 0.82, 1.0, 0.92)
-const CORE_COLOR := Color(0.94, 0.99, 1.0, 0.98)
 
 var owner_unit: Unit
 var source_slot := -1
@@ -18,8 +19,11 @@ var projectile_width := 16.0
 var chain_radius := 88.0
 var damage := 1.0
 var knockback_speed := 1.0
-var knockback_duration := 0.28
 var ball_kick_speed := 0.0
+## 连锁轻攻击独立使用的伤害、击退初速度与对球击飞初速。
+var chain_damage := 1.0
+var chain_knockback_speed := 1.0
+var chain_ball_kick_speed := 0.0
 var chain_visual_duration := 0.22
 
 var _travelled := 0.0
@@ -38,8 +42,6 @@ func _ready() -> void:
 	shape_node.shape = rectangle
 	add_child(shape_node)
 	body_entered.connect(_on_body_entered)
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _consumed:
@@ -60,8 +62,7 @@ func _on_body_entered(body: Node) -> void:
 		if not is_instance_valid(owner_unit) or target.team == owner_unit.team or target.is_invulnerable():
 			return
 		var source := owner_unit if is_instance_valid(owner_unit) else null
-		target.take_heavy_hit(
-			damage, direction, knockback_speed, knockback_duration, source)
+		target.take_heavy_hit(damage, direction, knockback_speed, source)
 		_apply_chain(target.global_position, target)
 		_spawn_chain_visual(target.global_position)
 		_consume()
@@ -71,7 +72,7 @@ func _on_body_entered(body: Node) -> void:
 		var turret := body as SkillTurret
 		if not is_instance_valid(owner_unit) or turret.team == owner_unit.team or not turret.is_alive():
 			return
-		turret.take_heavy_hit(damage, direction, knockback_speed, knockback_duration)
+		turret.take_heavy_hit(damage, direction, knockback_speed)
 		_apply_chain(turret.global_position, turret)
 		_spawn_chain_visual(turret.global_position)
 		_consume()
@@ -81,6 +82,8 @@ func _on_body_entered(body: Node) -> void:
 		var ball := body as Ball
 		var source := owner_unit if is_instance_valid(owner_unit) else null
 		ball.redirect(maxf(ball_kick_speed, 0.0), direction, source)
+		_apply_chain(ball.global_position, ball)
+		_spawn_chain_visual(ball.global_position)
 		_consume()
 		return
 
@@ -89,7 +92,8 @@ func _on_body_entered(body: Node) -> void:
 
 
 ## 对直接命中点周围的其他敌方角色、炮台与球各结算一次轻攻击。
-## 每个目标的方向都从直接命中目标指向该目标，而不是沿用投射物飞行方向。
+## 连锁使用独立的 chain_damage / chain_knockback_speed / chain_ball_kick_speed；
+## 每个目标的方向都从直接命中目标指向该目标，而不是沿用投射物飞行方向；直接命中的球不重复参与连锁。
 func _apply_chain(origin: Vector2, primary: Node) -> void:
 	var source := owner_unit if is_instance_valid(owner_unit) else null
 	var source_team := owner_unit.team if is_instance_valid(owner_unit) else -1
@@ -103,8 +107,7 @@ func _apply_chain(origin: Vector2, primary: Node) -> void:
 			if offset.length() > chain_radius + target.get_body_radius():
 				continue
 			var hit_direction := offset.normalized() if not offset.is_zero_approx() else direction
-			target.take_light_hit(
-				damage, hit_direction, knockback_speed, knockback_duration, source)
+			target.take_light_hit(chain_damage, hit_direction, chain_knockback_speed, source)
 
 		for node in get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 			var turret := node as SkillTurret
@@ -114,19 +117,19 @@ func _apply_chain(origin: Vector2, primary: Node) -> void:
 			if turret_offset.length() > chain_radius + turret.get_body_radius():
 				continue
 			var turret_direction := turret_offset.normalized() if not turret_offset.is_zero_approx() else direction
-			turret.take_light_hit(
-				damage, turret_direction, knockback_speed, knockback_duration)
+			turret.take_light_hit(chain_damage, turret_direction, chain_knockback_speed)
 
 	var balls := get_tree().get_nodes_in_group(Ball.GROUP_NAME)
 	for node in balls:
 		var ball := node as Ball
-		if ball == null:
+		if ball == null or ball == primary:
 			continue
 		var ball_offset := ball.global_position - origin
 		if ball_offset.length() > chain_radius + ball.get_radius():
 			continue
 		var ball_direction := ball_offset.normalized() if not ball_offset.is_zero_approx() else direction
-		ball.redirect(maxf(ball_kick_speed, 0.0), ball_direction, source)
+		if chain_ball_kick_speed > 0.0:
+			ball.redirect(chain_ball_kick_speed, ball_direction, source)
 
 
 ## 在球场层生成固定于命中点的连锁范围亮显，不跟随投射物消失。
@@ -164,19 +167,12 @@ func dismiss() -> void:
 	queue_free()
 
 
-func _draw() -> void:
-	var half_length := maxf(projectile_length, 2.0) * 0.5
-	var half_width := maxf(projectile_width, 2.0) * 0.5
-	draw_rect(
-		Rect2(-half_length, -half_width, half_length * 2.0, half_width * 2.0),
-		Color(BODY_COLOR, 0.16))
-	var points := PackedVector2Array()
-	var segments := 6
-	for index in range(segments + 1):
-		var ratio := float(index) / float(segments)
-		var x := lerpf(-half_length, half_length, ratio)
-		var y := 0.0 if index == 0 or index == segments else (
-			-half_width * 0.55 if index % 2 == 0 else half_width * 0.55)
-		points.append(Vector2(x, y))
-	draw_polyline(points, BODY_COLOR, maxf(projectile_width * 0.34, 1.5), true)
-	draw_polyline(points, CORE_COLOR, maxf(projectile_width * 0.14, 0.8), true)
+func get_perspective_visual_state() -> Dictionary:
+	return {
+		"kind": "box",
+		"length": maxf(projectile_length, 2.0),
+		"width": maxf(projectile_width, 2.0),
+		"height": maxf(projectile_width * 0.34, 1.5),
+		"body_color": BODY_COLOR,
+		"direction": direction,
+	}

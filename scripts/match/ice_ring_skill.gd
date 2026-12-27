@@ -1,9 +1,8 @@
 class_name IceRingSkill
 extends Skill
 
-## 寒冰环：向射程内的指定落点投掷寒冰环，飞行无视地形；落地脉冲造成轻攻击与冰冻，
+## 寒冰环：向射程内的指定落点投掷寒冰环，飞行无视地形；三段脉冲每一段都造成轻攻击与冰冻，
 ## 轻攻击同时把环内的球沿离开环心方向击飞；敌人停留在环内时其冰冻剩余时间暂停减少。
-## 后续脉冲只保留视觉效果。
 
 @export_group("寒冰环")
 ## 指定落点距离施放者的最大距离，单位：像素。
@@ -15,9 +14,7 @@ extends Skill
 ## 环存在期间对范围内敌人脉冲的次数与相邻脉冲间隔。
 @export var pulse_count: int = 3
 @export var pulse_interval: float = 1.0
-## 落地脉冲的轻攻击击退持续时间，单位：秒。
-@export var landing_knockback_duration: float = 0.2
-## 落地脉冲施加的一层冰冻时长与减速比例；后续脉冲不施加冰冻。
+## 每段脉冲施加的一层冰冻时长与减速比例；多段命中时冰冻时长叠加。
 @export var freeze_duration: float = 2.0
 @export var freeze_slow: float = 0.25
 
@@ -49,7 +46,6 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	ring.pulse_interval = maxf(pulse_interval, 0.01)
 	ring.landing_damage = maxf(get_damage(unit), 0.0)
 	ring.landing_knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	ring.landing_knockback_duration = maxf(landing_knockback_duration, 0.0)
 	ring.freeze_duration = maxf(freeze_duration, 0.0)
 	ring.freeze_slow = clampf(freeze_slow, 0.0, 0.9)
 	ring.landing_ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)

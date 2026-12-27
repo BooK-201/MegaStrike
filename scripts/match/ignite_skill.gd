@@ -2,7 +2,7 @@ class_name IgniteSkill
 extends Skill
 
 ## 点火：发射逐渐减速的穿透轻攻击射弹，命中敌人后附加持续伤害与禁止呼吸回血的灼伤；
-## 命中球时沿飞行方向把球击飞，射弹继续飞行且只结算一次。
+## 不再攻击球：射弹会直接穿过球，不改变球的速度或方向。
 
 @export_group("点火")
 ## 射弹初速、每秒减速量与最长有效飞行时间。
@@ -13,8 +13,6 @@ extends Skill
 ## 到达最长有效飞行时间后的淡出时长。
 @export var fade_duration: float = 0.3
 @export var projectile_radius: float = 6.5
-## 直接命中的轻攻击击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.15
 ## 命中后的灼伤总时长、相邻结算间隔与每次伤害；灼伤为独立的状态持续伤害。
 @export var burn_duration: float = 5.0
 @export var burn_tick_interval: float = 0.5
@@ -47,8 +45,6 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	ignite.radius = maxf(projectile_radius, 1.0)
 	ignite.damage = maxf(get_damage(unit), 0.0)
 	ignite.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	ignite.knockback_duration = maxf(knockback_duration, 0.0)
-	ignite.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	ignite.burn_duration = maxf(burn_duration, 0.0)
 	ignite.burn_tick_interval = maxf(burn_tick_interval, 0.05)
 	ignite.burn_damage = maxf(burn_damage, 0.0)

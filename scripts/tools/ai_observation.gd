@@ -19,6 +19,10 @@ const SPEED_OPTIONS: Array[float] = [1.0, 0.5, 0.25, 2.0]
 const UI_LAYER := 10
 ## 右侧观察面板宽度；球场画面只占用其余区域。
 const SIDEBAR_WIDTH := 252.0
+## 观察视角缩放范围与单步倍率：1.0 为默认取景，向上滚轮拉近，向下滚轮回到默认。
+const OBSERVATION_VIEW_ZOOM_MIN := 1.0
+const OBSERVATION_VIEW_ZOOM_MAX := 4.0
+const OBSERVATION_VIEW_ZOOM_STEP := 1.15
 ## 右侧数据面板的三种模式。
 const DATA_MODE_ALL := 0
 const DATA_MODE_SINGLE := 1
@@ -40,9 +44,15 @@ var _ui_hidden := false
 ## 根窗口与进入场景前的内容缩放设置；离开场景时还原。
 var _window: Window
 var _saved_content_scale_mode := Window.CONTENT_SCALE_MODE_DISABLED
-var _saved_content_scale_aspect := Window.CONTENT_SCALE_ASPECT_KEEP
+var _saved_content_scale_aspect := Window.CONTENT_SCALE_ASPECT_EXPAND
 var _saved_content_scale_size := Vector2i.ZERO
 var _saved_content_scale_factor := 1.0
+## 观察视角缩放（1.0 为默认取景）与逻辑平面平移偏移；独立于球场存续，重开、隐藏 UI 与窗口尺寸变化后保持。
+var _view_zoom := 1.0
+var _view_pan := Vector2.ZERO
+## 是否正在用 Alt+左键拖动平移视角，以及上一次光标位置。
+var _view_panning := false
+var _view_pan_last_screen := Vector2.ZERO
 ## 当前观察用球场；每次重开都会替换。
 var _pitch: Pitch
 ## 是否已经点过“开始”创建第一张球场。
@@ -135,13 +145,16 @@ func _ready() -> void:
 	_world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(_world)
 	_build_ui()
+	var viewport := get_viewport()
+	if viewport != null:
+		viewport.size_changed.connect(_on_viewport_size_changed)
 	# 开局先停在配置浮层，点“开始”后才创建第一张球场；自动采样参数会直接开局。
 	_open_config(true)
 	if _auto_perf:
 		_start_auto_perf()
 
 
-## 让观察界面与球场 HUD 随窗口一起缩放；只改本场景打开期间的窗口设置，离开时还原。
+## 观察界面与球场 HUD 随窗口缩放；保持与全局一致的连续缩放规则（canvas_items + expand），离开时还原。
 func _apply_content_scale() -> void:
 	_window = get_window()
 	if _window == null:
@@ -151,8 +164,8 @@ func _apply_content_scale() -> void:
 	_saved_content_scale_size = _window.content_scale_size
 	_saved_content_scale_factor = _window.content_scale_factor
 	_window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
-	# 铺满窗口的可用区域并保持宽高比：窗口比例变化时内容等比缩放，多出的一边留空，不压扁或拉长。
-	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	# 只拉宽/拉高时 UI 与文字大小不变，仅扩展可见范围；整体按基准视口连续缩放。
+	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	_window.content_scale_size = Vector2i(
 		int(ProjectSettings.get_setting("display/window/size/viewport_width")),
 		int(ProjectSettings.get_setting("display/window/size/viewport_height")))
@@ -199,11 +212,20 @@ func _process(_delta: float) -> void:
 		sampler.record_external("observation_panel", Time.get_ticks_usec() - panel_started_us)
 
 
+## 窗口失去焦点时结束视角拖动，避免松键事件丢失后仍停留在拖动状态。
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_end_view_pan()
+
+
 ## 离开场景树时解除暂停并还原窗口缩放设置，避免影响随后运行的场景。
 func _exit_tree() -> void:
 	var tree := get_tree()
 	if tree != null:
 		tree.paused = false
+	var viewport := get_viewport()
+	if viewport != null and viewport.size_changed.is_connected(_on_viewport_size_changed):
+		viewport.size_changed.disconnect(_on_viewport_size_changed)
 	_restore_content_scale()
 	Engine.time_scale = 1.0
 
@@ -547,8 +569,9 @@ func _make_button(text: String, callback: Callable) -> Button:
 	return button
 
 
-## 按当前地图与阵容创建一张新的观察用球场；保留当前暂停状态与时间倍率选择。
+## 按当前地图与阵容创建一张新的观察用球场；保留当前暂停状态、时间倍率选择与观察视角。
 func _create_pitch() -> void:
+	_end_view_pan()
 	if _pitch != null and is_instance_valid(_pitch):
 		_world.remove_child(_pitch)
 		_pitch.queue_free()
@@ -586,7 +609,7 @@ func _create_pitch() -> void:
 	_pitch.set_observation_team_list_visible(false)
 	_pitch.set_observation_time_scale(_current_speed())
 	_pitch.match_finished.connect(_on_match_finished)
-	_apply_observation_view_area()
+	_apply_observation_view()
 
 	_started = true
 	_match_ended = false
@@ -600,15 +623,26 @@ func _create_pitch() -> void:
 	_refresh_panels()
 
 
-## 按观察面板与隐藏状态把球场画面收进可用区域，避免右侧面板遮挡球场。
-func _apply_observation_view_area() -> void:
-	if _pitch == null or not is_instance_valid(_pitch):
-		return
+## 观察场可用区域：隐藏 UI 时为整个视口，否则避开右侧观察面板；也用于判断滚轮与 Alt+左键是否落在球场区域。
+func _observation_view_area() -> Rect2:
 	var viewport_size := get_viewport().get_visible_rect().size
 	var area := Rect2(Vector2.ZERO, viewport_size)
 	if not _ui_hidden:
 		area.size.x = maxf(viewport_size.x - SIDEBAR_WIDTH, 1.0)
-	_pitch.set_observation_view_area(area)
+	return area
+
+
+func _on_viewport_size_changed() -> void:
+	_apply_observation_view()
+
+
+## 把观察视角缩放、平移与可用区域一起应用到球场取景；重建球场或窗口尺寸变化时保留视角状态。
+func _apply_observation_view() -> void:
+	if _pitch == null or not is_instance_valid(_pitch) or not _pitch.is_inside_tree():
+		return
+	_pitch.set_observation_view_zoom(_view_zoom)
+	_pitch.set_observation_view_pan_offset(_view_pan)
+	_pitch.set_observation_view_area(_observation_view_area())
 
 
 ## 构造一个内存中的队伍资源，只供观察场生成单位使用。
@@ -993,6 +1027,7 @@ func _read_config_controls() -> void:
 func _open_config(initial: bool) -> void:
 	if _stepping or _config_open:
 		return
+	_end_view_pan()
 	_config_open = true
 	_config_was_paused = get_tree().paused
 	get_tree().paused = true
@@ -1213,11 +1248,103 @@ func _set_ui_hidden(hidden: bool) -> void:
 		_ui_root.visible = not hidden
 	if _show_ui_button != null:
 		_show_ui_button.visible = hidden
-	_apply_observation_view_area()
+	_apply_observation_view()
 	_refresh_controls()
 	if not hidden:
 		_last_perf_refresh_ms = 0
 		_refresh_panels()
+
+
+## 鼠标在球场区域滚动滚轮缩放视角、Alt+左键拖动平移视角（只移动不旋转）；右侧面板、配置浮层与 UI 控件上的操作不拦截。
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var button_event := event as InputEventMouseButton
+		if _handle_view_pan_button(button_event):
+			get_viewport().set_input_as_handled()
+			return
+		if _handle_view_zoom_input(button_event):
+			get_viewport().set_input_as_handled()
+			return
+	elif event is InputEventMouseMotion and _handle_view_pan_motion(event as InputEventMouseMotion):
+		get_viewport().set_input_as_handled()
+		return
+
+
+func _can_handle_view_input(event_position: Vector2) -> bool:
+	if _config_open or not _started:
+		return false
+	if _pitch == null or not is_instance_valid(_pitch) or not _pitch.is_inside_tree():
+		return false
+	if not _observation_view_area().has_point(event_position):
+		return false
+	return get_viewport().gui_get_hovered_control() == null
+
+
+## 鼠标在球场区域滚动滚轮缩放视角：上滚拉近、下滚回到默认取景；右侧面板、配置浮层与 UI 控件上的滚轮不处理。
+func _handle_view_zoom_input(event: InputEventMouseButton) -> bool:
+	if not event.pressed:
+		return false
+	var direction := 0
+	if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+		direction = 1
+	elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		direction = -1
+	else:
+		return false
+	if not _can_handle_view_input(event.position):
+		return false
+	var step := OBSERVATION_VIEW_ZOOM_STEP if direction > 0 else 1.0 / OBSERVATION_VIEW_ZOOM_STEP
+	var next_zoom := clampf(_view_zoom * step, OBSERVATION_VIEW_ZOOM_MIN, OBSERVATION_VIEW_ZOOM_MAX)
+	if is_equal_approx(next_zoom, _view_zoom):
+		return true
+	_view_zoom = next_zoom
+	_apply_observation_view()
+	return true
+
+
+## Alt+左键在球场区域按下开始拖动平移视角，松开结束；右侧面板与 UI 控件上的按下不拦截。
+func _handle_view_pan_button(event: InputEventMouseButton) -> bool:
+	if event.button_index != MOUSE_BUTTON_LEFT:
+		return false
+	if not event.pressed:
+		if not _view_panning:
+			return false
+		_end_view_pan()
+		return true
+	if _view_panning:
+		_view_pan_last_screen = event.position
+		return true
+	if not event.alt_pressed:
+		return false
+	if not _can_handle_view_input(event.position):
+		return false
+	_view_panning = true
+	_view_pan_last_screen = event.position
+	return true
+
+
+## Alt+左键拖动中按前后光标下的逻辑平面位移平移观察视角，保持抓取的地面点跟随光标；只移动不旋转。
+func _handle_view_pan_motion(event: InputEventMouseMotion) -> bool:
+	if not _view_panning:
+		return false
+	if (event.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+		_end_view_pan()
+		return false
+	if _pitch == null or not is_instance_valid(_pitch) or not _pitch.is_inside_tree():
+		_end_view_pan()
+		return false
+	var from_plane: Variant = _pitch.screen_to_plane(_view_pan_last_screen, PitchProjection.CoordinateSpace.UI)
+	var to_plane: Variant = _pitch.screen_to_plane(event.position, PitchProjection.CoordinateSpace.UI)
+	_view_pan_last_screen = event.position
+	if not (from_plane is Vector2 and to_plane is Vector2):
+		return true
+	_view_pan += (from_plane as Vector2) - (to_plane as Vector2)
+	_pitch.set_observation_view_pan_offset(_view_pan)
+	return true
+
+
+func _end_view_pan() -> void:
+	_view_panning = false
 
 
 func _on_pause_pressed() -> void:

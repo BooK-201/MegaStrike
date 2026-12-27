@@ -14,8 +14,6 @@ extends Skill
 @export var projectile_radius: float = 7.0
 ## 命中触发后的圆形范围半径，单位：像素。
 @export var explosion_radius: float = 56.0
-## 轻攻击在目标没有生命值时的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.2
 ## 命中爆炸范围亮显持续时间，单位：秒。
 @export var visual_duration: float = 0.22
 
@@ -47,7 +45,6 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	bomb.explosion_radius = maxf(explosion_radius, 0.0)
 	bomb.damage = maxf(get_damage(unit), 0.0)
 	bomb.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	bomb.knockback_duration = maxf(knockback_duration, 0.0)
 	bomb.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	bomb.visual_duration = maxf(visual_duration, 0.0)
 	field.add_child(bomb)

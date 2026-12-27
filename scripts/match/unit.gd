@@ -44,16 +44,27 @@ const OVERDRIVE_HEAT_COLOR := Color(1.0, 0.68, 0.2, 0.95)
 const OVERDRIVE_HEAT_BACK_COLOR := Color(0.25, 0.2, 0.12, 0.85)
 const FREEZE_STATUS_COLOR := Color(0.55, 0.88, 1.0, 0.95)
 const BURN_STATUS_COLOR := Color(1.0, 0.48, 0.16, 0.95)
+## 冰冻剩余时长上限（秒）：重复施加只累加时长，不超过该上限。
+const MAX_FREEZE_DURATION: float = 20.0
+## 冰冻条：位于血条下方，比血条更窄；填充按剩余冰冻时长占上限的比例显示。
+const FREEZE_BAR_HEIGHT: float = 2.0
+const FREEZE_BAR_GAP: float = 1.0
+const FREEZE_BAR_BACK_COLOR := Color(0.08, 0.14, 0.22, 0.9)
 
 ## 临时技能效果分组；调试切换技能时按来源栏位清理对应飞弹与屏障。
 const SKILL_EFFECT_GROUP: StringName = &"skill_effects"
+
+const OVERHEAD_NAME_FONT_SIZE := 12
+const OVERHEAD_NAME_GAP := 4.0
+const OVERHEAD_NAME_COLOR := Color(0.94, 0.97, 1.0, 1.0)
+const OVERHEAD_NAME_BG_COLOR := Color(0.04, 0.05, 0.07, 0.85)
 
 ## 队伍标识；由 Pitch 在生成单位前写入，技能据此跳过队友。
 const TEAM_OWN: int = 0
 const TEAM_ENEMY: int = 1
 
-## 基础最大生命值；当前角色模板不覆盖该值，赛前详情也读取此常量（D-022）。
-const BASE_MAX_HEALTH: float = 100.0
+## 基础最大生命值；角色模板用 `CharacterTemplate.max_health` 覆盖，角色默认血量为该值（D-022 修订）。
+const BASE_MAX_HEALTH: float = 250.0
 
 ## 当前队伍；默认我方，Pitch 生成敌方单位时会改为 TEAM_ENEMY。
 var team: int = TEAM_OWN
@@ -64,6 +75,12 @@ var terrain_map: TerrainMap
 ## 显示名；由生成方写入（我方取个体快照，敌方取角色模板）。
 @export var display_name: String = ""
 
+## 角色职业；由生成方从个体快照或角色模板写入，仅供界面展示。
+var tag: StringName = &""
+
+## 正式比赛是否由状态条通道显示名字；准备阶段由 MapPreview 单独绘制，避免重复。
+var show_overhead_name := false
+
 ## 最大生命值。
 @export var max_health: float = BASE_MAX_HEALTH
 
@@ -73,13 +90,13 @@ var terrain_map: TerrainMap
 ## 未失衡时的缓慢恢复速率，单位：生命值/秒。
 @export var health_regen_per_second: float = 2.0
 
-## 满血时受击击退时长的倍率。
+## 满血时受击击退初速度的倍率。
 @export var full_health_knockback_multiplier: float = 1.0
 
-## 空血（生命值为 0）时受击击退时长的倍率。
+## 空血（生命值为 0）时受击击退初速度的倍率。
 @export var empty_health_knockback_multiplier: float = 2.0
 
-## 失衡状态下受击时的击退时长倍率；覆盖按当前生命值换算出的倍率。
+## 失衡状态下受击时的击退初速度倍率；覆盖按当前生命值换算出的倍率。
 @export var imbalance_knockback_multiplier: float = 4.0
 
 ## 失衡状态下经过多长时间没有再次受击才退出失衡。
@@ -122,6 +139,12 @@ var terrain_map: TerrainMap
 ## 基础击退参数：把“技能伤害 × 击退倍率”换算为击退初速度（像素/秒）的公共系数。
 @export var base_knockback_strength: float = 1.0
 
+## 击退衰减时间，单位：秒；击退速度按指数衰减（时间常数），越大滑行越久。
+@export var knockback_decay_time: float = 0.15
+
+## 击退停止速度，单位：像素/秒；速度降到该值及以下立即停止击退并恢复行动。
+@export var knockback_stop_speed: float = 30.0
+
 ## 体型倍率：缩放角色外观与碰撞体；攻击范围由体型决定，随体型同步。
 @export var body_scale: float = 1.0
 
@@ -134,8 +157,10 @@ const DEFAULT_ATTACK_RANGE_SCALE: float = 1.6
 ## 击打冷却，单位：秒；所有角色统一为 0.7 秒，不随角色浮动（D-072）。
 @export var strike_cooldown: float = 0.7
 
-## 各技能栏位的强化冷却倍率（1.0 表示无强化）；由比赛按球员快照写入（D-175）。
+## 各技能栏位的强化倍率（1.0 表示无对应加成）；由比赛按球员快照写入（D-212）。
 var skill_cooldown_multipliers: PackedFloat32Array = PackedFloat32Array()
+var skill_base_damage_multipliers: PackedFloat32Array = PackedFloat32Array()
+var skill_attack_multipliers: PackedFloat32Array = PackedFloat32Array()
 
 ## 普通击打对范围内敌方炮台造成的伤害；炮台不承受击退。
 @export var turret_strike_damage: float = 8.0
@@ -162,11 +187,8 @@ var _strike_cooldown_left := 0.0
 ## 加速效果的专属运行时；有时限加速与热量维持的过载加速都在其中。
 var _speed_boost: SpeedBoostRuntime
 
-## 攻击命中造成的击退位移；速度在持续时间内从初始值线性降到零。
+## 当前击退速度；按指数衰减，降到停止速度及以下时清零并由普通移动接管。
 var _knockback_velocity := Vector2.ZERO
-var _knockback_start_velocity := Vector2.ZERO
-var _knockback_duration := 0.0
-var _knockback_remaining := 0.0
 
 ## 眩晕剩余时间；期间不能主动移动、击打或使用技能，仍可受击并被击退。
 var _stun_remaining := 0.0
@@ -291,12 +313,53 @@ func _draw_status_bars() -> void:
 	PitchDraw.rect(self, bar_rect.grow(1.0), Color(0.02, 0.03, 0.05, 0.9))
 	PitchDraw.rect(self, bar_rect, Color(0.15, 0.18, 0.22, 0.85))
 
+	if show_overhead_name:
+		_draw_overhead_name()
+
 	if max_health <= 0.0:
 		return
 
 	var ratio := clampf(health / max_health, 0.0, 1.0)
 	if ratio > 0.0:
 		PitchDraw.rect(self, Rect2(bar_rect.position, Vector2(bar_rect.size.x * ratio, bar_rect.size.y)), health_bar_color)
+	if is_frozen():
+		_draw_freeze_bar()
+
+
+## 正式比赛名字与准备页使用同样的深色底白字，并跟随血条的屏幕锚点与跳跃高度。
+func _draw_overhead_name() -> void:
+	if display_name.is_empty():
+		return
+	var font := ThemeDB.fallback_font
+	if font == null:
+		return
+	var text_size := font.get_string_size(
+		display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, OVERHEAD_NAME_FONT_SIZE)
+	var bar_top := health_bar_offset.y - health_bar_size.y * 0.5
+	var baseline := Vector2(
+		health_bar_offset.x - text_size.x * 0.5,
+		bar_top - OVERHEAD_NAME_GAP)
+	var background := Rect2(
+		baseline.x - 2.0,
+		baseline.y - text_size.y + 2.0,
+		text_size.x + 4.0,
+		text_size.y + 2.0)
+	PitchDraw.rect(self, background, OVERHEAD_NAME_BG_COLOR)
+	PitchDraw.string(
+		self, font, baseline, display_name,
+		HORIZONTAL_ALIGNMENT_LEFT, -1.0,
+		OVERHEAD_NAME_FONT_SIZE, OVERHEAD_NAME_COLOR)
+
+
+## 冰冻期间在血条下方画一条更窄的冰冻条，填充比例按剩余时长占冰冻上限的比例。
+func _draw_freeze_bar() -> void:
+	var width := health_bar_size.x
+	var top := health_bar_offset.y + health_bar_size.y * 0.5 + FREEZE_BAR_GAP
+	var rect := Rect2(Vector2(health_bar_offset.x - width * 0.5, top), Vector2(width, FREEZE_BAR_HEIGHT))
+	PitchDraw.rect(self, rect, FREEZE_BAR_BACK_COLOR)
+	var ratio := clampf(_freeze_time_left / MAX_FREEZE_DURATION, 0.0, 1.0)
+	if ratio > 0.0:
+		PitchDraw.rect(self, Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), FREEZE_STATUS_COLOR)
 
 ## 在角色周围绘制攻击范围：半透明填充加一圈描边，半径与实际攻击范围一致。
 func _draw_attack_range() -> void:
@@ -393,7 +456,7 @@ func _physics_process(delta: float) -> void:
 		_update_jump(delta)
 		return
 	if is_stunned():
-		velocity = _knockback_velocity if _knockback_remaining > 0.0 else Vector2.ZERO
+		velocity = _knockback_velocity
 		move_and_slide()
 		_check_knockback_wall_impact()
 		return
@@ -409,7 +472,7 @@ func _physics_process(delta: float) -> void:
 	if is_dashing():
 		_update_dash(delta)
 		return
-	if _knockback_remaining > 0.0:
+	if is_knocked_back():
 		velocity = _knockback_velocity
 		move_and_slide()
 		_check_knockback_wall_impact()
@@ -449,14 +512,13 @@ func start_roll_attack(
 	damage: float,
 	attack_radius: float,
 	knockback_speed: float,
-	knockback_duration: float,
 	recovery_duration: float = 0.0,
 	hit_visual_duration: float = 0.0,
 	slot: int = -1
 ) -> bool:
 	return _roll_attack.start(
 		direction, speed, duration, damage, attack_radius,
-		knockback_speed, knockback_duration, recovery_duration, hit_visual_duration, slot)
+		knockback_speed, recovery_duration, hit_visual_duration, slot)
 
 ## 结束滚动出击并立即停止位移。
 func _finish_roll_attack() -> void:
@@ -476,17 +538,14 @@ func start_rocket_charge(
 	acceleration_time: float = 0.0,
 	wall_slam_damage: float = 0.0,
 	capture_area_scale: float = 1.0,
-	stop_knockback_duration: float = 0.3,
 	stop_knockback_speed: float = 0.0,
 	wall_slam_stun_duration: float = 0.0,
-	wall_slam_knockback_speed: float = 0.0,
-	wall_slam_knockback_duration: float = 0.0
+	wall_slam_knockback_speed: float = 0.0
 ) -> bool:
 	return _rocket_charge.start(
 		direction, speed, duration, stop_time, slot,
-		acceleration_time, wall_slam_damage, capture_area_scale, stop_knockback_duration,
-		stop_knockback_speed, wall_slam_stun_duration, wall_slam_knockback_speed,
-		wall_slam_knockback_duration)
+		acceleration_time, wall_slam_damage, capture_area_scale,
+		stop_knockback_speed, wall_slam_stun_duration, wall_slam_knockback_speed)
 
 ## 主动停止火箭冲撞：保留当前方向并进入快速惯性减速。
 func request_stop_rocket_charge() -> bool:
@@ -598,14 +657,22 @@ func unregister_turret(turret: Node) -> void:
 func get_active_turret_count() -> int:
 	return _skill_loadout.get_active_turret_count()
 
-## 推进击退的剩余时间；速度随剩余时间线性衰减到零，到点后由普通移动接管。
+## 当前是否处于受击击退滑行中。
+func is_knocked_back() -> bool:
+	return not _knockback_velocity.is_zero_approx()
+
+
+## 推进击退：速度按指数衰减，降到停止速度及以下立即清零并由普通移动接管。
 func _tick_knockback_state(delta: float) -> void:
-	if _knockback_remaining > 0.0:
-		_knockback_remaining = maxf(_knockback_remaining - delta, 0.0)
-		if _knockback_remaining <= 0.0:
-			_knockback_velocity = Vector2.ZERO
-		elif _knockback_duration > 0.0:
-			_knockback_velocity = _knockback_start_velocity * (_knockback_remaining / _knockback_duration)
+	if _knockback_velocity.is_zero_approx():
+		return
+	var decay_time := maxf(knockback_decay_time, 0.0)
+	if decay_time <= 0.0:
+		_clear_knockback_state()
+		return
+	_knockback_velocity *= exp(-maxf(delta, 0.0) / decay_time)
+	if _knockback_velocity.length() <= _get_knockback_stop_speed():
+		_knockback_velocity = Vector2.ZERO
 
 
 ## 推进眩晕剩余时间；到点后由普通移动与行动判定接管。
@@ -616,15 +683,17 @@ func _tick_stun_state(delta: float) -> void:
 
 ## 清空当前击退状态；不改变其他行动状态。
 func _clear_knockback_state() -> void:
-	_knockback_start_velocity = Vector2.ZERO
 	_knockback_velocity = Vector2.ZERO
-	_knockback_duration = 0.0
-	_knockback_remaining = 0.0
+
+
+## 击退停止速度下限；保证速度最终一定能截止并恢复行动。
+func _get_knockback_stop_speed() -> float:
+	return maxf(knockback_stop_speed, 1.0)
 
 
 ## 生命值为 0 时被击退撞到墙体或球门：停止击退并施加硬直（眩晕）。
 func _check_knockback_wall_impact() -> void:
-	if _knockback_remaining <= 0.0 or health > 0.0:
+	if not is_knocked_back() or health > 0.0:
 		return
 	if get_slide_collision_count() <= 0:
 		return
@@ -661,14 +730,13 @@ func start_fly_kick(
 	duration: float,
 	damage: float,
 	knockback_speed: float,
-	knockback_duration: float,
 	ball_kick_speed: float,
 	hit_radius_padding: float,
 	slot: int = -1
 ) -> bool:
 	return _fly_kick.start(
 		direction, speed, duration, damage, knockback_speed,
-		knockback_duration, ball_kick_speed, hit_radius_padding, slot)
+		ball_kick_speed, hit_radius_padding, slot)
 
 ## 开始一段固定方向的短距离突进；不携带攻击，撞墙或时间结束后停止。
 func start_dash(direction: Vector2, speed: float, duration: float, slot: int = -1) -> bool:
@@ -702,7 +770,7 @@ func _allows_action_lock_movement() -> bool:
 		is_stunned()
 		or is_invulnerable()
 		or is_rocket_carried()
-		or _knockback_remaining > 0.0
+		or is_knocked_back()
 		or _fly_kick.is_active()
 		or is_dashing()
 		or is_roll_attack_active()
@@ -797,7 +865,7 @@ func is_skill_use_locked() -> bool:
 	return (
 		_skill_action.has_action_lock()
 		or _skill_action.has_charge()
-		or _knockback_remaining > 0.0
+		or is_knocked_back()
 		or _fly_kick.is_active()
 		or is_dashing()
 		or is_roll_attack_active()
@@ -810,7 +878,7 @@ func is_skill_use_locked() -> bool:
 func is_strike_locked() -> bool:
 	return (
 		_skill_action.has_action_lock()
-		or _knockback_remaining > 0.0
+		or is_knocked_back()
 		or _fly_kick.is_active()
 		or is_dashing()
 		or is_roll_attack_active()
@@ -877,7 +945,6 @@ func take_heavy_hit(
 	damage: float,
 	direction: Vector2,
 	knockback_speed: float,
-	knockback_duration: float,
 	source: Unit = null
 ) -> bool:
 	if is_invulnerable() or debug_invulnerable:
@@ -887,7 +954,7 @@ func take_heavy_hit(
 		take_damage(damage, source)
 	# 即使伤害为 0，这次重攻击仍算“受到攻击”，会打断恢复与解除失衡的等待。
 	_register_hit()
-	_apply_hit_knockback(direction, knockback_speed, knockback_duration)
+	_apply_hit_knockback(direction, knockback_speed)
 	_notify_source_attack_landed(source, true)
 	return true
 
@@ -898,7 +965,6 @@ func take_light_hit(
 	damage: float,
 	direction: Vector2,
 	knockback_speed: float,
-	knockback_duration: float,
 	source: Unit = null
 ) -> bool:
 	if is_invulnerable() or debug_invulnerable or damage <= 0.0:
@@ -908,7 +974,7 @@ func take_light_hit(
 	if health > 0.0:
 		_notify_source_attack_landed(source, false)
 		return true
-	_apply_hit_knockback(direction, knockback_speed, knockback_duration)
+	_apply_hit_knockback(direction, knockback_speed)
 	_notify_source_attack_landed(source, false)
 	return true
 
@@ -922,8 +988,8 @@ func _notify_source_attack_landed(source: Unit, is_heavy: bool) -> void:
 
 ## 重攻击与“目标没有生命值时的轻攻击”共用的击退流程：火箭冲撞的前摇、冲撞与惯性阶段
 ## 以及被顶住的目标都不会被击退打断；其余情况打断当前行动并进入击退。
-## 击退初速度保持技能原值，击退时长按当前生命值倍率延长（失衡时取失衡倍率）。
-func _apply_hit_knockback(direction: Vector2, knockback_speed: float, knockback_duration: float) -> void:
+## 击退初速度按当前生命值倍率放大（失衡时取失衡倍率），之后按全局指数衰减与停止速度结束。
+func _apply_hit_knockback(direction: Vector2, knockback_speed: float) -> void:
 	if (
 		is_rocket_charge_windup_active()
 		or is_rocket_charge_active()
@@ -939,27 +1005,17 @@ func _apply_hit_knockback(direction: Vector2, knockback_speed: float, knockback_
 	move_direction = Vector2.ZERO
 
 	# 使生命值归零的那次攻击已经在调用前结算过，因此这里能同时覆盖“进入失衡的那一下”。
-	var effective_knockback_duration := knockback_duration * get_hit_knockback_multiplier()
-	if (
-		not direction.is_zero_approx()
-		and knockback_speed > 0.0
-		and effective_knockback_duration > 0.0
-	):
-		_knockback_start_velocity = direction.normalized() * knockback_speed
-		_knockback_velocity = _knockback_start_velocity
-		_knockback_duration = effective_knockback_duration
-		_knockback_remaining = effective_knockback_duration
-	else:
-		_clear_knockback_state()
+	var effective_knockback_speed := knockback_speed * get_hit_knockback_multiplier()
+	_start_knockback(direction, effective_knockback_speed)
 
 
-## 施加一次不扣血的击退：初速度取 direction * speed，在 duration 内线性衰减到零。
+## 施加一次不扣血的击退：初速度取 direction * speed，按全局指数衰减与停止速度结束。
 ## 用于火箭冲撞提前停止时把顶住的目标沿冲撞方向甩出；不造成伤害，也不属于重攻击或轻攻击，
-## 不套用生命值或失衡带来的击退时长倍率。
-func apply_knockback(direction: Vector2, speed: float, duration: float) -> bool:
+## 不套用生命值或失衡带来的击退初速度倍率。
+func apply_knockback(direction: Vector2, speed: float) -> bool:
 	if is_invulnerable() or debug_invulnerable:
 		return false
-	if direction.is_zero_approx() or speed <= 0.0 or duration <= 0.0:
+	if direction.is_zero_approx() or speed <= 0.0:
 		return false
 
 	_cancel_skill_action()
@@ -967,10 +1023,20 @@ func apply_knockback(direction: Vector2, speed: float, duration: float) -> bool:
 	_finish_fly_kick()
 	_finish_dash()
 	move_direction = Vector2.ZERO
-	_knockback_start_velocity = direction.normalized() * speed
-	_knockback_velocity = _knockback_start_velocity
-	_knockback_duration = duration
-	_knockback_remaining = duration
+	return _start_knockback(direction, speed)
+
+
+## 进入击退：初速度必须高于停止速度才会锁定滑行，否则清除击退并立即恢复行动。
+func _start_knockback(direction: Vector2, speed: float) -> bool:
+	if (
+		direction.is_zero_approx()
+		or speed <= 0.0
+		or maxf(knockback_decay_time, 0.0) <= 0.0
+		or speed <= _get_knockback_stop_speed()
+	):
+		_clear_knockback_state()
+		return false
+	_knockback_velocity = direction.normalized() * speed
 	return true
 
 
@@ -986,7 +1052,7 @@ func apply_stun(duration: float) -> void:
 
 
 ## 施加冰冻：只维护同一个冰冻效果；再次施加不新增效果，只把 duration 累加到剩余时间上，
-## 减速比例取已有与新施加中的较大值而不叠加。
+## 减速比例取已有与新施加中的较大值而不叠加；剩余时长不超过 MAX_FREEZE_DURATION。
 ## 若目标正在灼伤，则立即清除灼伤，本次冰冻不生效；返回是否真正施加。
 func apply_freeze(duration: float, slow_fraction: float) -> bool:
 	if duration <= 0.0 or slow_fraction <= 0.0 or is_invulnerable() or debug_invulnerable:
@@ -996,10 +1062,10 @@ func apply_freeze(duration: float, slow_fraction: float) -> bool:
 		return false
 	var slow := clampf(slow_fraction, 0.0, 0.9)
 	if is_frozen():
-		_freeze_time_left += duration
+		_freeze_time_left = minf(_freeze_time_left + duration, MAX_FREEZE_DURATION)
 		_freeze_slow = maxf(_freeze_slow, slow)
 	else:
-		_freeze_time_left = duration
+		_freeze_time_left = minf(duration, MAX_FREEZE_DURATION)
 		_freeze_slow = slow
 	queue_redraw()
 	return true
@@ -1121,12 +1187,25 @@ func configure_skill_slots(skill_ids: Array[StringName], table: SkillTable) -> v
 	_skill_loadout.configure(skill_ids, table)
 
 
-## 按球员快照的强化等级配置各栏位的冷却倍率；与词条冷却减免分开计算（D-175）。
-func configure_skill_enhancements(levels: Array[int], reduction_per_level: float) -> void:
+## 按球员快照配置各栏位的基础伤害、攻击倍率与冷却强化（D-212）。
+func configure_skill_enhancements(levels: Array[int]) -> void:
 	skill_cooldown_multipliers = PackedFloat32Array()
+	skill_base_damage_multipliers = PackedFloat32Array()
+	skill_attack_multipliers = PackedFloat32Array()
 	for level in levels:
-		var reduction := clampf(reduction_per_level * float(maxi(level, 0)), 0.0, 0.9)
-		skill_cooldown_multipliers.append(1.0 - reduction)
+		skill_cooldown_multipliers.append(UnitProfile.get_skill_cooldown_multiplier(level))
+		skill_base_damage_multipliers.append(UnitProfile.get_skill_base_damage_multiplier(level))
+		skill_attack_multipliers.append(UnitProfile.get_skill_attack_multiplier(level))
+
+
+## 找到技能当前装备的栏位；同一技能占用多个栏位时取第一个，未装备返回 -1。
+func find_skill_slot(skill: Skill) -> int:
+	if skill == null:
+		return -1
+	for slot in range(2):
+		if get_skill(slot) == skill:
+			return slot
+	return -1
 
 
 ## 按角色快照配置本单位的特质；null 表示没有特质效果。运行时只保存配置副本。
@@ -1496,7 +1575,7 @@ func get_health() -> float:
 func is_imbalanced() -> bool:
 	return _imbalanced
 
-## 当前生命值对应的受击击退时长倍率：满血到空血按生命比例插值；失衡时取失衡倍率。
+## 当前生命值对应的受击击退初速度倍率：满血到空血按生命比例插值；失衡时取失衡倍率。
 func get_hit_knockback_multiplier() -> float:
 	if _imbalanced:
 		return maxf(imbalance_knockback_multiplier, 0.0)
@@ -1507,6 +1586,24 @@ func get_hit_knockback_multiplier() -> float:
 		maxf(empty_health_knockback_multiplier, 0.0),
 		maxf(full_health_knockback_multiplier, 0.0),
 		health_ratio)
+
+
+## 按当前全局击退参数估算给定击退初速度的总滑行距离，单位：像素；供 AI 评估击退位移。
+func get_knockback_distance(speed: float) -> float:
+	var decay_time := maxf(knockback_decay_time, 0.0)
+	var stop_speed := _get_knockback_stop_speed()
+	if decay_time <= 0.0 or speed <= stop_speed:
+		return 0.0
+	return decay_time * (speed - stop_speed)
+
+
+## 按当前全局击退参数估算给定击退初速度造成的控制时长，单位：秒；供 AI 评估击退时机。
+func get_knockback_control_time(speed: float) -> float:
+	var decay_time := maxf(knockback_decay_time, 0.0)
+	var stop_speed := _get_knockback_stop_speed()
+	if decay_time <= 0.0 or speed <= stop_speed:
+		return 0.0
+	return decay_time * log(speed / stop_speed)
 
 ## 推进生命自动恢复：未失衡时延迟后缓慢恢复；失衡时先等待解除，再快速恢复。
 func _tick_health_recovery(delta: float) -> void:
@@ -1662,18 +1759,36 @@ func get_kick_speed_for_attack_power(effective_attack_power: float, power_scale:
 func get_kick_speed(power_scale: float = 1.0) -> float:
 	return get_kick_speed_for_attack_power(attack_power, power_scale)
 
-## 技能伤害 = 攻击力 × 技能倍率；对角色、炮台与球统一按此计算。
-func get_skill_damage(multiplier: float = 1.0) -> float:
-	return maxf(attack_power, 0.0) * maxf(multiplier, 0.0)
+## 技能伤害 = 强化后的基础伤害 + 攻击力 × 强化后的技能倍率；对角色、炮台与球统一按此计算。
+func get_skill_damage(
+	base_damage: float = 0.0, multiplier: float = 1.0, slot: int = -1
+) -> float:
+	var base_multiplier := _enhancement_multiplier(skill_base_damage_multipliers, slot)
+	var attack_multiplier := _enhancement_multiplier(skill_attack_multipliers, slot)
+	return maxf(base_damage, 0.0) * base_multiplier \
+		+ maxf(attack_power, 0.0) * maxf(multiplier, 0.0) * attack_multiplier
 
-## 技能对球初速：把“攻击力 × 技能倍率”作为攻击力，按与普通击打相同的规则换算。
-func get_skill_ball_kick_speed(multiplier: float = 1.0) -> float:
-	return get_kick_speed_for_attack_power(maxf(attack_power, 0.0) * maxf(multiplier, 0.0))
+
+## 技能对球初速：把最终技能伤害作为有效攻击力，按与普通击打相同的规则换算。
+func get_skill_ball_kick_speed(
+	base_damage: float = 0.0, multiplier: float = 1.0, slot: int = -1
+) -> float:
+	return get_kick_speed_for_attack_power(get_skill_damage(base_damage, multiplier, slot))
 
 ## 技能击退初速 = 技能伤害 × 击退倍率 × 基础击退参数。
-func get_skill_knockback_speed(damage_multiplier: float = 1.0, knockback_multiplier: float = 1.0) -> float:
-	return get_skill_damage(damage_multiplier) * maxf(knockback_multiplier, 0.0) \
+func get_skill_knockback_speed(
+		base_damage: float = 0.0,
+		multiplier: float = 1.0,
+		knockback_multiplier: float = 1.0,
+		slot: int = -1) -> float:
+	return get_skill_damage(base_damage, multiplier, slot) * maxf(knockback_multiplier, 0.0) \
 		* maxf(base_knockback_strength, 0.0)
+
+
+func _enhancement_multiplier(multipliers: PackedFloat32Array, slot: int) -> float:
+	if slot < 0 or slot >= multipliers.size():
+		return 1.0
+	return maxf(multipliers[slot], 0.0)
 
 ## 击球方向；默认从自身指向球，子类可覆盖（如玩家改为指向鼠标）。
 func _get_kick_direction(ball: Ball) -> Vector2:

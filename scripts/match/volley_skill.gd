@@ -13,8 +13,6 @@ extends Skill
 @export var projectile_speed: float = 340.0
 ## 单枚飞弹的最大飞行距离，单位：像素。
 @export var max_distance: float = 300.0
-## 单枚飞弹作为轻攻击、在目标没有生命值时的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.15
 
 
 func _init() -> void:
@@ -48,7 +46,6 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	volley.max_distance = maxf(max_distance, 0.0)
 	volley.damage = maxf(get_damage(unit), 0.0)
 	volley.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	volley.knockback_duration = maxf(knockback_duration, 0.0)
 	volley.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 
 	field.add_child(volley)

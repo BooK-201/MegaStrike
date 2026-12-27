@@ -3,11 +3,11 @@ extends RefCounted
 
 ## Pitch 持有的局部投影适配层：统一逻辑平面、3D 地面、视口/窗口/UI 坐标与屏幕→逻辑平面的换算。
 ## 默认走现有 Camera2D 画布变换；启用透视视图后走 PitchView 的透视 Camera3D 投影与射线求交。
-## 不新增 Autoload 或全局事件总线；低分辨率 SubViewport 的坐标换算接口预留在此。
+## 不新增 Autoload 或全局事件总线；低分辨率 SubViewport 的 UI↔渲染视口换算由本层按相机所在视口与根视口可见区域自动维护。
 
 ## 投影接口显式区分的坐标空间。
 enum CoordinateSpace {
-	## 实际执行 2D 画布绘制或 3D 透视投影的渲染视口坐标；本轮为根视口。
+	## 实际执行 2D 画布绘制或 3D 透视投影的渲染视口坐标；像素化时是低分辨率 SubViewport 坐标。
 	RENDER_VIEWPORT,
 	## 根窗口客户区坐标；经视口最终变换与 UI/渲染视口坐标互转。
 	WINDOW,
@@ -21,28 +21,100 @@ const RAY_PLANE_PARALLEL_EPSILON := 0.000001
 var _owner: Node
 var _pitch_view: PitchView
 var _perspective_active := false
-## 预留：UI 根视口坐标到 3D 渲染视口坐标的换算；本轮无 SubViewport，保持单位变换。
+## UI 根视口坐标到 3D 渲染视口坐标的线性换算；无像素化时为单位变换，接入低分辨率 SubViewport 后为等比缩放。
 var _ui_to_render_viewport := Transform2D.IDENTITY
+## 外部显式写入的换算；写入后不再自动推导，直到 refresh_render_mapping()。
+var _manual_render_transform := false
+## 上次自动推导时记录的根视口 UI 尺寸与渲染视口像素尺寸。
+var _mapped_ui_size := Vector2.ZERO
+var _mapped_render_size := Vector2.ZERO
+var _has_mapped_sizes := false
 
 
 func configure(owner_node: Node, pitch_view: PitchView) -> void:
 	_owner = owner_node
 	_pitch_view = pitch_view
 	_perspective_active = false
+	_manual_render_transform = false
+	_has_mapped_sizes = false
 
 
 ## 切换使用透视 Camera3D 还是现有 Camera2D 路径。
 func set_perspective_active(active: bool) -> void:
 	_perspective_active = active
+	_has_mapped_sizes = false
 
 
 func is_perspective_active() -> bool:
 	return _perspective_active
 
 
-## 预留：设置 UI 坐标到 3D 渲染视口坐标的线性换算；以后接入低分辨率 SubViewport 时由容器映射写入。
+## 显式设置 UI 坐标到 3D 渲染视口坐标的线性换算；正常工作由 refresh_render_mapping() 自动推导。
 func set_ui_to_render_viewport_transform(transform: Transform2D) -> void:
 	_ui_to_render_viewport = transform
+	_manual_render_transform = true
+
+
+## 按当前相机所在视口与根视口可见区域重算 UI↔渲染视口换算；无透视相机或未接入低分辨率视口时保持单位变换。
+func refresh_render_mapping() -> void:
+	_manual_render_transform = false
+	_has_mapped_sizes = false
+	_ensure_render_mapping()
+
+
+## 当前 UI 坐标 → 渲染视口坐标的换算。
+func get_ui_to_render_viewport_transform() -> Transform2D:
+	_ensure_render_mapping()
+	return _ui_to_render_viewport
+
+
+## 当前渲染视口像素尺寸。
+func get_render_viewport_size() -> Vector2:
+	return _read_render_viewport_size()
+
+
+## 当前根视口 UI 可见区域尺寸。
+func get_ui_viewport_size() -> Vector2:
+	return _read_ui_viewport_size()
+
+
+## 渲染视口相对 UI 的像素缩放比例（渲染像素 / UI 像素）。
+func get_render_scale() -> Vector2:
+	_ensure_render_mapping()
+	var ui_size := _read_ui_viewport_size()
+	var render_size := _read_render_viewport_size()
+	if ui_size.x <= 0.0 or ui_size.y <= 0.0 or render_size.x <= 0.0 or render_size.y <= 0.0:
+		return Vector2.ONE
+	return Vector2(render_size.x / ui_size.x, render_size.y / ui_size.y)
+
+
+## UI 坐标点 → 渲染视口坐标点。
+func ui_to_render_viewport_point(point: Vector2) -> Vector2:
+	_ensure_render_mapping()
+	return _ui_to_render_viewport * point
+
+
+## 渲染视口坐标点 → UI 坐标点。
+func render_viewport_to_ui_point(point: Vector2) -> Vector2:
+	_ensure_render_mapping()
+	return _ui_to_render_viewport.affine_inverse() * point
+
+
+## UI 坐标矩形 → 渲染视口坐标矩形。
+func ui_to_render_viewport_rect(rect: Rect2) -> Rect2:
+	_ensure_render_mapping()
+	var top_left := _ui_to_render_viewport * rect.position
+	var bottom_right := _ui_to_render_viewport * rect.end
+	return Rect2(top_left, bottom_right - top_left).abs()
+
+
+## 渲染视口坐标矩形 → UI 坐标矩形。
+func render_viewport_to_ui_rect(rect: Rect2) -> Rect2:
+	_ensure_render_mapping()
+	var inverse := _ui_to_render_viewport.affine_inverse()
+	var top_left := inverse * rect.position
+	var bottom_right := inverse * rect.end
+	return Rect2(top_left, bottom_right - top_left).abs()
 
 
 ## 逻辑平面坐标 → 3D 地面坐标。
@@ -166,11 +238,55 @@ func _get_viewport() -> Viewport:
 	return _owner.get_viewport()
 
 
+## 透视相机实际渲染到的视口（像素化时为低分辨率 SubViewport）；无透视相机时退回根视口。
+func _get_render_viewport() -> Viewport:
+	var camera := _get_perspective_camera()
+	if camera != null:
+		var camera_viewport := camera.get_viewport()
+		if camera_viewport != null and is_instance_valid(camera_viewport):
+			return camera_viewport
+	return _get_viewport()
+
+
+func _read_ui_viewport_size() -> Vector2:
+	var viewport := _get_viewport()
+	if viewport == null:
+		return Vector2.ZERO
+	return viewport.get_visible_rect().size
+
+
+func _read_render_viewport_size() -> Vector2:
+	var viewport := _get_render_viewport()
+	if viewport == null:
+		return Vector2.ZERO
+	return viewport.get_visible_rect().size
+
+
+## 自动维护 UI↔渲染视口换算：仅在根视口 UI 尺寸或渲染视口像素尺寸变化时重算。
+func _ensure_render_mapping() -> void:
+	if _manual_render_transform:
+		return
+	var ui_size := _read_ui_viewport_size()
+	var render_size := _read_render_viewport_size()
+	if _has_mapped_sizes and ui_size.is_equal_approx(_mapped_ui_size) and render_size.is_equal_approx(_mapped_render_size):
+		return
+	_has_mapped_sizes = true
+	_mapped_ui_size = ui_size
+	_mapped_render_size = render_size
+	if ui_size.x <= 0.0 or ui_size.y <= 0.0 or render_size.x <= 0.0 or render_size.y <= 0.0:
+		_ui_to_render_viewport = Transform2D.IDENTITY
+		return
+	var scale := Vector2(render_size.x / ui_size.x, render_size.y / ui_size.y)
+	_ui_to_render_viewport = Transform2D(Vector2(scale.x, 0.0), Vector2(0.0, scale.y), Vector2.ZERO)
+
+
 func _ui_to_render_viewport_point(point: Vector2) -> Vector2:
+	_ensure_render_mapping()
 	return _ui_to_render_viewport * point
 
 
 func _render_viewport_to_ui_point(point: Vector2) -> Vector2:
+	_ensure_render_mapping()
 	return _ui_to_render_viewport.affine_inverse() * point
 
 

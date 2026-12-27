@@ -25,8 +25,6 @@ const WALL_COLLISION_MASK: int = 1
 @export var travel_speed: float = 220.0
 ## 投射物与屏障从生成到消失的存在时间，单位：秒。
 @export var lifetime: float = 5.0
-## 重攻击击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.25
 
 
 func _init() -> void:
@@ -63,7 +61,7 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 			return false
 		barrier.configure(
 			unit, slot, barrier_radius, travel_speed, barrier_lifetime,
-			skill_damage, skill_knockback, knockback_duration, skill_ball_speed,
+			skill_damage, skill_knockback, skill_ball_speed,
 			unit.global_position + radial_direction * float(placement["start_radius"]),
 			unit.global_position + radial_direction * float(placement["stop_radius"]))
 		field.add_child(barrier)

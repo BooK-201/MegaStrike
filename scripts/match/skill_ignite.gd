@@ -2,7 +2,7 @@ class_name SkillIgnite
 extends Area2D
 
 ## 点火：飞行速度逐渐降低的圆形轻攻击射弹，可穿透多个敌方角色并施加灼伤；
-## 命中球时沿飞行方向把球击飞一次，射弹继续飞行。
+## 不攻击球：球不会阻挡、消耗或改变射弹，射弹也不会改变球的速度或方向。
 ## 墙、球门与屏障会阻挡。到达最长存在时间后停止判定并逐渐淡出。
 
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
@@ -19,9 +19,6 @@ var fade_duration := 0.3
 var radius := 6.5
 var damage := 6.0
 var knockback_speed := 150.0
-var knockback_duration := 0.15
-## 命中球时赋予球的击飞速度；轻攻击只击飞球，不消耗射弹。
-var ball_kick_speed := 0.0
 var burn_duration := 5.0
 var burn_tick_interval := 0.5
 var burn_damage := 1.5
@@ -44,8 +41,6 @@ func _ready() -> void:
 	shape_node.shape = circle
 	add_child(shape_node)
 	body_entered.connect(_on_body_entered)
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _consumed:
@@ -61,8 +56,6 @@ func _physics_process(delta: float) -> void:
 			return
 	speed = maxf(speed - maxf(deceleration, 0.0) * delta, 0.0)
 	global_position += direction * speed * delta
-	queue_redraw()
-
 
 func _on_body_entered(body: Node) -> void:
 	if _consumed or _age >= maxf(max_duration, 0.0) or body == null or body == owner_unit:
@@ -74,8 +67,7 @@ func _on_body_entered(body: Node) -> void:
 		if _hit_targets.has(target.get_instance_id()):
 			return
 		_hit_targets[target.get_instance_id()] = true
-		target.take_light_hit(
-			damage, direction, knockback_speed, knockback_duration, owner_unit)
+		target.take_light_hit(damage, direction, knockback_speed, owner_unit)
 		target.apply_burn(
 			burn_duration, burn_tick_interval, burn_damage, owner_unit)
 		return
@@ -86,14 +78,10 @@ func _on_body_entered(body: Node) -> void:
 		if _hit_targets.has(turret.get_instance_id()):
 			return
 		_hit_targets[turret.get_instance_id()] = true
-		turret.take_light_hit(damage, direction, knockback_speed, knockback_duration)
+		turret.take_light_hit(damage, direction, knockback_speed)
 		return
+	# 点火不攻击球：直接穿过球，不击飞、不消耗射弹。
 	if body is Ball:
-		var ball := body as Ball
-		if _hit_targets.has(ball.get_instance_id()):
-			return
-		_hit_targets[ball.get_instance_id()] = true
-		ball.redirect(maxf(ball_kick_speed, 0.0), direction, owner_unit)
 		return
 	_consume()
 
@@ -115,15 +103,6 @@ func dismiss() -> void:
 	set_deferred("monitoring", false)
 	queue_free()
 
-
-func _draw() -> void:
-	var alpha := 1.0
-	if _age >= maxf(max_duration, 0.0) and fade_duration > 0.0:
-		alpha = clampf(_fade_left / maxf(fade_duration, 0.001), 0.0, 1.0)
-	var body_radius := maxf(radius, 1.0) * (0.55 + alpha * 0.45)
-	draw_circle(Vector2.ZERO, body_radius, Color(BODY_COLOR, alpha))
-	draw_circle(Vector2.ZERO, body_radius * 0.48, Color(CORE_COLOR, alpha))
-	draw_arc(Vector2.ZERO, body_radius + 2.0, 0.0, TAU, 18, Color(BODY_COLOR, 0.55 * alpha), 1.5, true)
 
 
 func get_perspective_visual_state() -> Dictionary:

@@ -13,8 +13,6 @@ const MISSILE_SCENE: PackedScene = preload("res://scenes/match/skill_burst_missi
 @export var max_distance: float = 520.0
 ## 命中点爆炸半径，单位：像素。
 @export var explosion_radius: float = 44.0
-## 爆炸重攻击的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.22
 ## 爆炸范围视觉的持续时间，单位：秒。
 @export var visual_duration: float = 0.2
 
@@ -49,7 +47,6 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	missile.explosion_radius = maxf(explosion_radius, 0.0)
 	missile.damage = maxf(get_damage(unit), 0.0)
 	missile.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	missile.knockback_duration = maxf(knockback_duration, 0.0)
 	missile.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	missile.visual_duration = maxf(visual_duration, 0.0)
 

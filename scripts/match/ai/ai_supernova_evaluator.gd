@@ -19,15 +19,20 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 				elapsed = self_state.skill_charge_elapsed[slot]
 			var radius := nova.get_radius(elapsed)
 			var charge_target := _choose_supernova_target(world, self_state, nova)
-			var should_release := elapsed >= nova.get_charge_time() or radius >= maxf(nova.max_radius, 0.0)
-			if not charge_target.is_empty() and radius >= float(charge_target["distance"]) + float(charge_target["radius"]):
+			var full_charge := elapsed >= nova.get_charge_time() or radius >= maxf(nova.max_radius, 0.0)
+			var should_release := full_charge
+			# 伤害随蓄力比例增长：目标仍在最大范围内时尽量蓄满再放；
+			# 只有目标在当前范围内且预计会在蓄满前离开最大范围时才提前松开。
+			if not full_charge and not charge_target.is_empty() \
+					and radius >= float(charge_target["distance"]) + float(charge_target["radius"]) \
+					and _target_escapes_before_full_charge(world, self_state, nova, elapsed, charge_target):
 				should_release = true
 			if should_release:
 				# 松开即爆炸：按当帧球位与当前半径提交实际球接触，方向沿用运行时“爆炸中心→球”的径向规则。
 				ai._offer_skill(
 					slot, Vector2.ZERO, skill_name, "炸开", "范围爆发", 10.0,
 					"超新星·炸开(%.0f)" % radius, 0.0, false, true,
-					_release_ball_contact(world, self_state, nova, radius))
+					_release_ball_contact(world, self_state, nova, radius, elapsed))
 			else:
 				ai._report_skill_decision(world, skill_name, false, "", radius, 0.0, "charging", "蓄力中")
 			return
@@ -126,9 +131,10 @@ func _evaluate_supernova_charge(
 
 
 ## 松开时的实际球接触：球在当前爆炸半径内才成立，出球方向按运行时“爆炸中心→球”径向换算。
-## 松开已无法撤回，风险交给共享判断：硬风险时本帧不松手，等球离开危险径向再释放。
+## 球速按当前蓄力比例缩放；松开已无法撤回，风险交给共享判断：硬风险时本帧不松手，等球离开危险径向再释放。
 func _release_ball_contact(
-	world: WorldView, self_state: WorldView.UnitSnapshot, nova: SupernovaSkill, radius: float
+	world: WorldView, self_state: WorldView.UnitSnapshot, nova: SupernovaSkill,
+	radius: float, elapsed: float
 ) -> ActualBallContact:
 	if world.ball_attack_protected:
 		return null
@@ -143,7 +149,23 @@ func _release_ball_contact(
 			break
 	return ai._projectile_ball_contact(
 		world, self_state.position, world.ball_position, Vector2.ZERO, 1.0,
-		nova.get_ball_kick_speed(self_state.unit), true, kind, false)
+		nova.get_ball_kick_speed_at_charge(self_state.unit, elapsed), true, kind, false)
+
+
+## 当前锁定的最近目标按速度直线预测，在蓄满前是否会离开最大爆炸范围；静止或仍会留在范围内返回 false。
+func _target_escapes_before_full_charge(
+	world: WorldView, self_state: WorldView.UnitSnapshot, nova: SupernovaSkill,
+	elapsed: float, charge_target: Dictionary
+) -> bool:
+	var remaining := maxf(nova.get_charge_time() - elapsed, 0.0)
+	if remaining <= 0.0:
+		return false
+	var position: Vector2 = charge_target.get("position", self_state.position)
+	var velocity: Vector2 = charge_target.get("velocity", Vector2.ZERO)
+	var velocity_scale := clampf(1.0 - ai.prediction_error, 0.0, 1.0)
+	var predicted := position + velocity * remaining * velocity_scale
+	var max_radius := maxf(nova.max_radius, 0.0)
+	return predicted.distance_to(self_state.position) > max_radius + float(charge_target.get("radius", 0.0))
 
 
 ## 在超新星最大范围内选择最近的有效目标（球或敌方角色），返回距离与目标半径；用于判断能否提前松开。
@@ -159,7 +181,13 @@ func _choose_supernova_target(
 	if not self_state.ball_in_range:
 		var ball_distance := self_state.position.distance_to(world.ball_position)
 		if ball_distance <= max_radius:
-			best = {"distance": ball_distance, "radius": world.ball_radius, "name": "球"}
+			best = {
+				"distance": ball_distance,
+				"radius": world.ball_radius,
+				"position": world.ball_position,
+				"velocity": world.ball_velocity,
+				"name": "球",
+			}
 			best_distance = ball_distance
 
 	for other in world.units:
@@ -171,6 +199,8 @@ func _choose_supernova_target(
 		best = {
 			"distance": distance,
 			"radius": other.body_radius,
+			"position": other.position,
+			"velocity": other.velocity,
 			"name": other.unit.display_name if other.unit != null else "敌",
 		}
 		best_distance = distance

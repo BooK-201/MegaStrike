@@ -98,12 +98,6 @@ func get_half_length() -> float:
 
 
 func _draw() -> void:
-	var half_width := MapPreset.CELL_SIZE * 0.5
-	var half_length := _length_px * 0.5
-	draw_rect(
-		Rect2(-half_width, -half_length, MapPreset.CELL_SIZE, _length_px),
-		GOAL_COLOR
-	)
 	_draw_health_number()
 
 

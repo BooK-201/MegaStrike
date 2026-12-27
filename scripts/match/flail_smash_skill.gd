@@ -15,14 +15,10 @@ extends Skill
 @export var offset_distance: float = 70.0
 ## 圆形范围半径，单位：像素。
 @export var radius: float = 15.0
-## 重攻击的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.3
 ## 命中生效后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.14
 ## 连接角色与圆形的长条宽度，单位：像素；长条从角色中心沿指定方向延伸到圆形中心。
 @export var strip_width: float = 8.0
-## 长条轻攻击击退的持续时间，单位：秒；目标有生命值时只扣血不击退。
-@export var strip_knockback_duration: float = 0.2
 
 
 func _init() -> void:
@@ -82,8 +78,8 @@ func _resolve_after_windup(unit: Unit, token: int, attack_direction: Vector2) ->
 	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
 	SkillArea.apply_directional_flail(
 		unit, unit.global_position, attack_direction, maxf(offset_distance, 0.0), maxf(radius, 0.0),
-		maxf(strip_width, 0.0), skill_damage, skill_knockback, knockback_duration, skill_ball_speed,
-		skill_damage, skill_knockback, maxf(strip_knockback_duration, 0.0), skill_ball_speed)
+		maxf(strip_width, 0.0), skill_damage, skill_knockback, skill_ball_speed,
+		skill_damage, skill_knockback, skill_ball_speed)
 
 
 ## 圆形范围中心；与预览、AI 预估共用。

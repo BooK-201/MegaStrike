@@ -20,7 +20,6 @@ var radius := 7.0
 var explosion_radius := 56.0
 var damage := 0.0
 var knockback_speed := 0.0
-var knockback_duration := 0.2
 var ball_kick_speed := 0.0
 var visual_duration := 0.22
 
@@ -40,8 +39,6 @@ func _ready() -> void:
 	shape_node.shape = circle
 	add_child(shape_node)
 	body_entered.connect(_on_body_entered)
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _consumed:
@@ -99,8 +96,7 @@ func _explode() -> void:
 			if offset.length() > blast_radius + target.get_body_radius():
 				continue
 			var radial := offset.normalized() if not offset.is_zero_approx() else fallback_direction
-			target.take_light_hit(
-				damage, radial, knockback_speed, knockback_duration, source)
+			target.take_light_hit(damage, radial, knockback_speed, source)
 
 		for node in get_tree().get_nodes_in_group(SkillTurret.GROUP_NAME):
 			var turret := node as SkillTurret
@@ -112,8 +108,7 @@ func _explode() -> void:
 			var turret_radial := (
 				turret_offset.normalized() if not turret_offset.is_zero_approx()
 				else fallback_direction)
-			turret.take_light_hit(
-				damage, turret_radial, knockback_speed, knockback_duration)
+			turret.take_light_hit(damage, turret_radial, knockback_speed)
 
 		for node in get_tree().get_nodes_in_group(Ball.GROUP_NAME):
 			var ball := node as Ball
@@ -158,7 +153,13 @@ func dismiss() -> void:
 	queue_free()
 
 
-func _draw() -> void:
-	draw_line(Vector2.ZERO, -direction * 12.0, TRAIL_COLOR, 2.0, true)
-	draw_circle(Vector2.ZERO, radius, BODY_COLOR)
-	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 18, Color.WHITE, 1.2, true)
+func get_perspective_visual_state() -> Dictionary:
+	return {
+		"kind": "orb",
+		"radius": maxf(radius, 0.0),
+		"body_color": BODY_COLOR,
+		"trail_color": TRAIL_COLOR,
+		"trail_length": 12.0,
+		"trail_width": 2.0,
+		"direction": direction,
+	}

@@ -32,8 +32,6 @@ var lifetime := 5.0
 var hit_damage := 0.0
 ## 重攻击击退初速度，单位：像素/秒。
 var knockback_speed := 0.0
-## 重攻击击退持续时间，单位：秒。
-var knockback_duration := 0.0
 ## 碰到球时把球击飞的速度，单位：像素/秒。
 var ball_kick_speed := 0.0
 
@@ -62,8 +60,6 @@ func _ready() -> void:
 	elif global_position.distance_squared_to(_target_position) <= 0.0001:
 		global_position = _target_position
 		_enter_barrier_state()
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _dismissed:
@@ -107,15 +103,14 @@ func _apply_contact_hit(collider: Object, travel_direction: Vector2) -> void:
 		if owner_valid and target.team == owner_unit.team:
 			return
 		target.take_heavy_hit(
-			hit_damage, travel_direction, knockback_speed, knockback_duration,
+			hit_damage, travel_direction, knockback_speed,
 			owner_unit if owner_valid else null)
 		return
 	if collider is SkillTurret:
 		var turret := collider as SkillTurret
 		if not turret.is_alive() or (owner_valid and turret.team == owner_unit.team):
 			return
-		turret.take_heavy_hit(
-			hit_damage, travel_direction, knockback_speed, knockback_duration)
+		turret.take_heavy_hit(hit_damage, travel_direction, knockback_speed)
 		return
 	if collider is Ball:
 		var ball := collider as Ball
@@ -130,13 +125,11 @@ func _enter_barrier_state() -> void:
 	_converted = true
 	collision_layer = BARRIER_COLLISION_LAYER
 	collision_mask = BARRIER_COLLISION_MASK
-	queue_redraw()
-
 
 ## 设置本次投射物的起点、停止位置与参数；必须在加入场景树前调用。
 func configure(
 	unit: Unit, slot: int, radius: float, speed: float, duration: float,
-	contact_damage: float, contact_knockback_speed: float, contact_knockback_duration: float,
+	contact_damage: float, contact_knockback_speed: float,
 	contact_ball_kick_speed: float, from_position: Vector2, to_position: Vector2
 ) -> void:
 	owner_unit = unit
@@ -146,7 +139,6 @@ func configure(
 	lifetime = maxf(duration, 0.0)
 	hit_damage = maxf(contact_damage, 0.0)
 	knockback_speed = maxf(contact_knockback_speed, 0.0)
-	knockback_duration = maxf(contact_knockback_duration, 0.0)
 	ball_kick_speed = maxf(contact_ball_kick_speed, 0.0)
 	_start_position = from_position
 	_target_position = to_position
@@ -171,27 +163,6 @@ func dismiss() -> void:
 	set_deferred("collision_layer", 0)
 	queue_free()
 
-
-func _draw() -> void:
-	if not _converted:
-		_draw_projectile()
-		return
-	draw_circle(Vector2.ZERO, barrier_radius, FILL_COLOR)
-	draw_circle(Vector2.ZERO, barrier_radius * 0.58, INNER_COLOR)
-	draw_arc(Vector2.ZERO, barrier_radius, 0.0, TAU, 28, OUTLINE_COLOR, 1.6, true)
-
-
-## 飞行中的投射物：与屏障同尺寸的圆，外加一段朝向来路的短拖尾；飞行全程大小不变。
-func _draw_projectile() -> void:
-	var projectile_radius := maxf(barrier_radius, 1.0)
-	var forward := _target_position - _start_position
-	if forward.length_squared() > 0.0001:
-		var back := -forward.normalized()
-		draw_line(back * projectile_radius * 1.2, back * projectile_radius * 2.8,
-			Color(OUTLINE_COLOR, 0.45), 2.0, true)
-	draw_circle(Vector2.ZERO, projectile_radius, FILL_COLOR)
-	draw_circle(Vector2.ZERO, projectile_radius * 0.58, INNER_COLOR)
-	draw_arc(Vector2.ZERO, projectile_radius, 0.0, TAU, 28, OUTLINE_COLOR, 1.6, true)
 
 
 func get_perspective_visual_state() -> Dictionary:

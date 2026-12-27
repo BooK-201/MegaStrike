@@ -19,6 +19,7 @@ desktop.ini
 *.bak
 *.orig
 *.log
+*.claude-backup
 
 # 本地个人覆盖，不入库
 AGENTS.local.md

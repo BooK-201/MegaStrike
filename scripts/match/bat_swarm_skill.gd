@@ -13,13 +13,12 @@ extends Skill
 ## 穿透矩形的长度与宽度，单位：像素。
 @export var projectile_length: float = 64.0
 @export var projectile_width: float = 26.0
-## 轻攻击在目标没有生命值时的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.2
+## 吸血比例：按对敌方造成的实际伤害比例回复施放者生命；只有蝙蝠群拥有该参数。
+@export_range(0.0, 1.0, 0.01) var lifesteal_ratio: float = 0.5
 
 
 func _init() -> void:
 	knockback_multiplier = 1.43
-	lifesteal_ratio = 0.5
 
 
 ## 生成穿透矩形蝙蝠群并立即开始冷却。
@@ -45,7 +44,6 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	swarm.projectile_width = maxf(projectile_width, 2.0)
 	swarm.damage = maxf(get_damage(unit), 0.0)
 	swarm.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	swarm.knockback_duration = maxf(knockback_duration, 0.0)
 	swarm.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	swarm.lifesteal_ratio = clampf(lifesteal_ratio, 0.0, 1.0)
 	field.add_child(swarm)

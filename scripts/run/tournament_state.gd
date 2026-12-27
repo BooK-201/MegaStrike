@@ -3,9 +3,10 @@ extends RefCounted
 
 ## 单届 16 队单败淘汰赛的唯一可信数据源。
 ##
-## 首版只有玩家所在的比赛由 match 真实进行；同轮其他对局在玩家比赛结算后
-## 按预置种子强度自动结算（种子序号较小者晋级）。赛事只保存对阵、胜者、当前轮次
-## 与玩家终局，不保存金币、球员或比赛内数据。
+## 只有玩家所在的比赛由 match 真实进行；同轮其他对局在玩家比赛结算后随机决出胜者（D-213）。
+## 15 个对手席位按“不重复轮次”从预设队伍表抽取：每轮用尽候选后才补齐，界面不显示种子编号；
+## 签位仍保留内部种子序号，只作为 D-191 敌方 AI 能力强度与 D-212 敌方技能等级波动的来源。
+## 赛事只保存对阵、胜者、当前轮次与玩家终局，不保存金币、球员或比赛内数据。
 
 const ROUND_COUNT: int = 4
 const ENTRANT_COUNT: int = 16
@@ -14,31 +15,16 @@ const ROUND_COLUMN_NAMES: Array[String] = ["16强", "8强", "4强", "决赛"]
 const ROUND_WIN_TEXT: Array[String] = ["晋级8强", "晋级4强", "晋级决赛", "夺冠"]
 const ROUND_LOSS_TEXT: Array[String] = ["止步16强", "止步8强", "止步4强", "亚军"]
 
-## 16 个签位的种子顺序；首轮相邻两签交手，之后相邻两场胜者合并。
-## 玩家固定为 1 号种子且在首位，因此其余对局都按种子强度结算时，
-## 玩家依次面对 16、8、4、2 号种子。
+## 各轮敌方等级区间（与 ROUND_COUNT 对应，D-224 取代 D-211 的固定等级）。
+const ENEMY_LEVEL_MIN_BY_ROUND: Array[int] = [1, 2, 4, 6]
+const ENEMY_LEVEL_MAX_BY_ROUND: Array[int] = [1, 3, 6, 10]
+
+## 16 个签位的内部种子序号；首轮相邻两签交手，之后相邻两场胜者合并。
+## 玩家固定在首位；序号只用于敌方 AI 能力与技能波动，不决定自动晋级，也不在界面显示（D-213）。
 const BRACKET_SEED_ORDER: Array[int] = [1, 16, 8, 9, 5, 12, 4, 13, 6, 11, 3, 14, 7, 10, 2, 15]
 
-## 种子序号（1 开始）对应的预设队伍资源路径；1 号种子固定是玩家，不读取预设队伍。
-## 按资源路径认队而不是按可编辑的 id：在试验场修改队伍 id 不会改变签表，也不会找不到预设队伍。
-const SEED_TEAM_PATHS: Array[String] = [
-	"", "",
-	"res://scenes/match/teams/team_slime.tres",
-	"res://scenes/match/teams/team_hammer.tres",
-	"res://scenes/match/teams/team_grey_rats.tres",
-	"res://scenes/match/teams/team_slime.tres",
-	"res://scenes/match/teams/team_hammer.tres",
-	"res://scenes/match/teams/team_grey_rats.tres",
-	"res://scenes/match/teams/team_circus.tres",
-	"res://scenes/match/teams/team_allround.tres",
-	"res://scenes/match/teams/team_iron_wall.tres",
-	"res://scenes/match/teams/team_gale.tres",
-	"res://scenes/match/teams/team_blaze.tres",
-	"res://scenes/match/teams/team_allround.tres",
-	"res://scenes/match/teams/team_iron_wall.tres",
-	"res://scenes/match/teams/team_gale.tres",
-	"res://scenes/match/teams/team_gale.tres",
-]
+## 本届赛事专用随机流：开局抽队伍与同轮其他对局随机晋级共用；由 Run 种子派生，可复现。
+var _rng := RandomNumberGenerator.new()
 
 
 class Entrant extends RefCounted:
@@ -72,23 +58,36 @@ var _started: bool = false
 
 
 ## 用预设队伍表创建完整对阵。失败时不改变已有赛事状态。
-## player_label 为对阵表中玩家席位的显示名。
-func start(team_table: TeamTable, player_label: String = "你") -> bool:
+## player_label 为对阵表中玩家席位的显示名；rng_seed 为本届赛事随机流种子（0 表示随机初始化）。
+## 15 个对手席位优先不重复；候选队伍不足时，每用尽一轮再重新补齐，玩家固定在首位签位。
+func start(team_table: TeamTable, player_label: String = "你", rng_seed: int = 0) -> bool:
 	if team_table == null:
 		push_error("TournamentState：缺少预设队伍表。")
 		return false
-	if team_table.teams.is_empty():
+	var candidate_teams: Array[TeamPreset] = []
+	for team in team_table.teams:
+		if team != null:
+			candidate_teams.append(team)
+	if candidate_teams.is_empty():
 		push_error("TournamentState：预设队伍表为空。")
 		return false
-	if BRACKET_SEED_ORDER.size() != ENTRANT_COUNT or SEED_TEAM_PATHS.size() != ENTRANT_COUNT + 1:
-		push_error("TournamentState：赛事种子配置数量不完整。")
+	if BRACKET_SEED_ORDER.size() != ENTRANT_COUNT:
+		push_error("TournamentState：赛事签位数配置不完整。")
 		return false
 
 	var clean_player_label := player_label.strip_edges()
 	if clean_player_label.is_empty():
 		clean_player_label = "你"
 
+	var rng := RandomNumberGenerator.new()
+	if rng_seed != 0:
+		rng.seed = rng_seed
+	else:
+		rng.randomize()
+
 	# 先在局部变量中构建完整赛事，成功后再整体提交。
+	# 每轮不放回抽取；候选不足 15 队时，用尽后重新补齐，让重复尽量晚且分布均匀。
+	var remaining_teams: Array[TeamPreset] = []
 	var new_entrants: Array[Entrant] = []
 	for slot in range(ENTRANT_COUNT):
 		var seed_number := BRACKET_SEED_ORDER[slot]
@@ -98,11 +97,11 @@ func start(team_table: TeamTable, player_label: String = "你") -> bool:
 		if entrant.is_player:
 			entrant.display_name = clean_player_label
 		else:
-			var team_path := SEED_TEAM_PATHS[seed_number]
-			var team := _find_team_by_resource_path(team_table, team_path)
-			if team == null:
-				push_error("TournamentState：赛事种子 %d 号找不到预设队伍文件 %s。" % [seed_number, team_path])
-				return false
+			if remaining_teams.is_empty():
+				remaining_teams = candidate_teams.duplicate()
+			var team_index := rng.randi_range(0, remaining_teams.size() - 1)
+			var team := remaining_teams[team_index]
+			remaining_teams.remove_at(team_index)
 			entrant.team = team
 			entrant.display_name = team.display_name
 		new_entrants.append(entrant)
@@ -110,19 +109,13 @@ func start(team_table: TeamTable, player_label: String = "你") -> bool:
 	var new_matches: Array = _build_empty_matches()
 	entrants = new_entrants
 	_matches = new_matches
+	_rng = rng
 	current_round = 0
 	is_finished = false
 	_player_exit_round = -1
 	_champion_slot = -1
 	_started = true
 	return true
-
-
-func _find_team_by_resource_path(team_table: TeamTable, path: String) -> TeamPreset:
-	for team in team_table.teams:
-		if team != null and team.resource_path == path:
-			return team
-	return null
 
 
 ## 记录玩家在 round_index 轮的胜负并推进整轮。返回结算文案（晋级、止步、夺冠或亚军）；
@@ -200,6 +193,47 @@ func get_player_opponent_seed() -> int:
 	return opponent.seed if opponent != null and not opponent.is_player else 0
 
 
+## 指定轮次的敌方等级区间（x 为最小等级，y 为最大等级）；越界回退 1 级。
+func get_enemy_level_range(round_index: int) -> Vector2i:
+	if (
+		round_index < 0
+		or round_index >= ENEMY_LEVEL_MIN_BY_ROUND.size()
+		or round_index >= ENEMY_LEVEL_MAX_BY_ROUND.size()
+	):
+		return Vector2i(1, 1)
+	return Vector2i(ENEMY_LEVEL_MIN_BY_ROUND[round_index], ENEMY_LEVEL_MAX_BY_ROUND[round_index])
+
+
+## 当前待赛轮上一轮的敌方等级区间；未开赛或首轮回退 1 级，供淘汰招募对应等级（D-228）。
+func get_previous_round_enemy_level_range() -> Vector2i:
+	if not _started or current_round <= 0:
+		return Vector2i(1, 1)
+	return get_enemy_level_range(current_round - 1)
+
+
+## 当前待赛轮、指定敌方单位槽位的等级；同一轮、对手与槽位的结果固定，准备预览和实战共用。
+## 越界、未开赛或已结束时回退为 1 级（D-224）。
+func get_current_enemy_level(unit_slot: int = 0) -> int:
+	if (
+		not _started
+		or is_finished
+		or current_round < 0
+		or current_round >= ENEMY_LEVEL_MIN_BY_ROUND.size()
+		or current_round >= ENEMY_LEVEL_MAX_BY_ROUND.size()
+	):
+		return 1
+	var level_range := get_enemy_level_range(current_round)
+	var minimum_level := level_range.x
+	var maximum_level := level_range.y
+	if maximum_level <= minimum_level:
+		return minimum_level
+	var salt := "megastrike_enemy_level|%d|%d|%d|%d" % [
+		_rng.seed, current_round, get_player_opponent_seed(), maxi(unit_slot, 0)
+	]
+	var level_span := maximum_level - minimum_level + 1
+	return minimum_level + (hash(salt) & 0x7fffffff) % level_span
+
+
 ## 当前待玩家进行的轮次名；赛事结束时返回空字符串。
 func get_current_round_name() -> String:
 	if not _started or is_finished or current_round < 0 or current_round >= ROUND_COUNT:
@@ -223,11 +257,44 @@ func get_champion_label() -> String:
 func get_player_outcome_title() -> String:
 	if not is_finished:
 		return ""
-	if _champion_slot == _player_slot():
+	if is_player_champion():
 		return "冠军"
 	if _player_exit_round >= 0 and _player_exit_round < ROUND_LOSS_TEXT.size():
 		return ROUND_LOSS_TEXT[_player_exit_round]
 	return "赛事结束"
+
+
+## 玩家是否已夺冠；赛事未结束或冠军不是玩家时返回 false。
+func is_player_champion() -> bool:
+	return is_finished and _champion_slot >= 0 and _champion_slot == _player_slot()
+
+
+## 记录当前赛事与随机流状态，供失败后重新挑战恢复本轮（D-222）；不改动任何状态。
+func create_snapshot() -> Dictionary:
+	return {
+		"matches": _matches.duplicate(true),
+		"current_round": current_round,
+		"is_finished": is_finished,
+		"player_exit_round": _player_exit_round,
+		"champion_slot": _champion_slot,
+		"rng_state": _rng.state,
+	}
+
+
+## 用 create_snapshot() 的结果恢复赛事；快照无效时返回 false 且不改状态（D-222）。
+func restore_snapshot(snapshot: Dictionary) -> bool:
+	if snapshot.is_empty():
+		return false
+	var matches_value: Variant = snapshot.get("matches", null)
+	if not (matches_value is Array):
+		return false
+	_matches = (matches_value as Array).duplicate(true)
+	current_round = int(snapshot.get("current_round", 0))
+	is_finished = bool(snapshot.get("is_finished", false))
+	_player_exit_round = int(snapshot.get("player_exit_round", -1))
+	_champion_slot = int(snapshot.get("champion_slot", -1))
+	_rng.state = int(snapshot.get("rng_state", 0))
+	return true
 
 
 ## 对阵表顶部的状态文案：进行中显示轮次与对手，结束后显示结果与冠军。
@@ -244,14 +311,11 @@ func get_status_text() -> String:
 	return "%s · 本届冠军：%s" % [get_player_outcome_title(), get_champion_label()]
 
 
-## 某个签位在界面上的显示名；越界或尚未产生时返回“待定”。
+## 某个签位在界面上的显示名；越界或尚未产生时返回“待定”。界面不显示种子编号（D-213）。
 func get_entrant_label(slot: int) -> String:
 	if slot < 0 or slot >= entrants.size():
 		return "待定"
-	var entrant := entrants[slot]
-	if entrant.is_player:
-		return entrant.display_name
-	return "%d号种子 · %s" % [entrant.seed, entrant.display_name]
+	return entrants[slot].display_name
 
 
 ## 某轮的比赛场数；越界时返回 0。
@@ -271,7 +335,35 @@ func get_match(round_index: int, match_index: int) -> Dictionary:
 	return (round_matches[match_index] as Dictionary).duplicate()
 
 
-## 玩家固定占据的签位；赛事以 1 号种子开头，因此为 0。
+## 所有已结算对局中的负方预设队伍；跳过玩家、空队伍并合并重复的同一队伍资源。
+## 每支被淘汰的队伍只会在其最后一场失利中成为负方，因此不会把仍在晋级的队伍计入。
+func get_eliminated_teams() -> Array[TeamPreset]:
+	var teams: Array[TeamPreset] = []
+	for round_index in range(_matches.size()):
+		for bracket_match in _matches[round_index]:
+			var winner := int(bracket_match.get("winner", -1))
+			if winner < 0:
+				continue
+			var a := int(bracket_match.get("a", -1))
+			var b := int(bracket_match.get("b", -1))
+			var loser := -1
+			if winner == a:
+				loser = b
+			elif winner == b:
+				loser = a
+			else:
+				continue
+			if loser < 0 or loser >= entrants.size():
+				continue
+			var entrant := entrants[loser]
+			if entrant == null or entrant.is_player or entrant.team == null:
+				continue
+			if not teams.has(entrant.team):
+				teams.append(entrant.team)
+	return teams
+
+
+## 玩家固定占据的签位；赛事首位签位为玩家，因此为 0。
 func _player_slot() -> int:
 	for slot in range(entrants.size()):
 		if entrants[slot].is_player:
@@ -325,8 +417,8 @@ func _resolve_unplayed_matches(round_index: int) -> void:
 		var slot_b := int(bracket_match["b"])
 		if slot_a < 0 or slot_b < 0:
 			continue
-		# 种子序号越小越强；种子在整届赛事中不重复，因此不会出现并列。
-		bracket_match["winner"] = slot_a if entrants[slot_a].seed < entrants[slot_b].seed else slot_b
+		# 其他对局随机决出胜者，不再按种子强度（D-213）。
+		bracket_match["winner"] = slot_a if _rng.randi_range(0, 1) == 0 else slot_b
 
 
 func _feed_next_round(round_index: int) -> void:

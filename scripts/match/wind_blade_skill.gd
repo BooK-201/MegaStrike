@@ -9,8 +9,6 @@ extends Skill
 @export var projectile_speed: float = 360.0
 @export var max_distance: float = 380.0
 @export var projectile_radius: float = 7.0
-## 目标无生命值时的击退持续时间，单位：秒。
-@export var knockback_duration: float = 0.2
 
 
 func _init() -> void:
@@ -37,7 +35,6 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	blade.radius = maxf(projectile_radius, 1.0)
 	blade.damage = maxf(get_damage(unit), 0.0)
 	blade.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
-	blade.knockback_duration = maxf(knockback_duration, 0.0)
 	blade.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	field.add_child(blade)
 	blade.global_position = unit.global_position + launch_direction * (unit.get_body_radius() + blade.radius + 2.0)

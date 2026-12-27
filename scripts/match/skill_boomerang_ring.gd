@@ -23,7 +23,6 @@ var max_distance := 210.0
 var ring_radius := 26.0
 var damage := 12.0
 var knockback_speed := 130.0
-var knockback_duration := 0.16
 var ball_kick_speed := 170.0
 
 var _travelled := 0.0
@@ -44,8 +43,6 @@ func _ready() -> void:
 	var shape_node := CollisionShape2D.new()
 	shape_node.shape = shape
 	add_child(shape_node)
-	queue_redraw()
-
 
 func _physics_process(delta: float) -> void:
 	if _finished:
@@ -72,8 +69,6 @@ func _physics_process(delta: float) -> void:
 			return
 		global_position += return_direction * travel
 		_apply_hits(return_direction, _return_hits)
-	queue_redraw()
-
 
 ## 进入回程：清空最近一次命中记录，同一目标可在回程再被命中一次。
 func _begin_return() -> void:
@@ -100,8 +95,7 @@ func _apply_hits(motion_direction: Vector2, hit_map: Dictionary) -> void:
 		if target.global_position.distance_to(global_position) > ring_radius + target.get_body_radius():
 			continue
 		hit_map[target_id] = true
-		target.take_light_hit(
-			damage, attack_direction, knockback_speed, knockback_duration, owner_unit)
+		target.take_light_hit(damage, attack_direction, knockback_speed, owner_unit)
 	var ball := owner_unit.get_tree().get_first_node_in_group(Ball.GROUP_NAME) as Ball
 	if ball == null or ball.is_attack_protected():
 		return
@@ -134,19 +128,6 @@ func dismiss() -> void:
 	set_physics_process(false)
 	queue_free()
 
-
-func _draw() -> void:
-	var radius := maxf(ring_radius, 1.0)
-	# 彩圈由四段偏转的彩色弧段与中间的浅色内环组成，随行程旋转。
-	for index in range(RING_COLORS.size()):
-		var start_angle := _spin + TAU * float(index) / float(RING_COLORS.size())
-		draw_arc(
-			Vector2.ZERO, radius, start_angle, start_angle + TAU / float(RING_COLORS.size()) * 0.78,
-			18, RING_COLORS[index], 4.2, true)
-		var dot_angle := start_angle + PI / float(RING_COLORS.size())
-		draw_circle(Vector2(cos(dot_angle), sin(dot_angle)) * radius, 2.6, RING_COLORS[index])
-	draw_circle(Vector2.ZERO, radius, Color(1.0, 0.92, 0.76, 0.085))
-	draw_arc(Vector2.ZERO, radius * 0.62, 0.0, TAU, 32, Color(1.0, 0.95, 0.8, 0.45), 1.4, true)
 
 
 func get_perspective_visual_state() -> Dictionary:

@@ -15,8 +15,6 @@ const HOOK_SCENE: PackedScene = preload("res://scenes/match/skill_hook_projectil
 @export var max_distance: float = 420.0
 ## 最大存在时间，单位：秒；到时间后消失。
 @export var max_duration: float = 2.5
-## 拉动击退的持续时间，单位：秒；拉动速度按技能击退公式计算。
-@export var pull_duration: float = 0.45
 ## 椭圆投射物的长轴尺寸，单位：像素。
 @export var projectile_length: float = 42.0
 ## 椭圆投射物的短轴尺寸，单位：像素。
@@ -53,7 +51,6 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	hook.max_distance = maxf(max_distance, 0.0)
 	hook.max_duration = maxf(max_duration, 0.0)
 	hook.pull_speed = maxf(get_knockback_speed(unit), 0.0)
-	hook.pull_duration = maxf(pull_duration, 0.0)
 	hook.ball_pull_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	hook.damage = maxf(get_damage(unit), 0.0)
 	hook.projectile_length = maxf(projectile_length, 1.0)

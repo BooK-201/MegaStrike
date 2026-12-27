@@ -34,8 +34,6 @@ var team: int = Unit.TEAM_OWN
 @export var projectile_damage: float = 6.0
 ## 射弹轻攻击在目标没有生命值（含这一下打到 0）时的击退初速度，单位：像素/秒。
 @export var projectile_knockback_speed: float = 160.0
-## 射弹轻攻击击退的持续时间，单位：秒。
-@export var projectile_knockback_duration: float = 0.18
 @export var ball_kick_speed: float = 150.0
 ## 炮台本体与射弹发射点相对中心的偏移；仅表现与弹道起点。
 @export var projectile_spawn_padding: float = 12.0
@@ -110,7 +108,6 @@ func _fire() -> void:
 	projectile.max_distance = maxf(projectile_max_distance, 0.0)
 	projectile.damage = maxf(projectile_damage, 0.0)
 	projectile.knockback_speed = maxf(projectile_knockback_speed, 0.0)
-	projectile.knockback_duration = maxf(projectile_knockback_duration, 0.0)
 	projectile.ball_kick_speed = maxf(ball_kick_speed, 0.0)
 	field.add_child(projectile)
 	projectile.global_position = global_position + direction * maxf(projectile_spawn_padding, 0.0)
@@ -195,7 +192,7 @@ func take_damage(amount: float) -> void:
 
 ## 受到重攻击：承受伤害但不移动，也不触发失衡；接口与 Unit 保持一致。
 func take_heavy_hit(
-	damage: float, _direction: Vector2, _knockback_speed: float, _knockback_duration: float
+	damage: float, _direction: Vector2, _knockback_speed: float
 ) -> bool:
 	if _removed:
 		return false
@@ -205,7 +202,7 @@ func take_heavy_hit(
 
 ## 受到轻攻击：承受伤害但不移动，也不触发失衡；接口与 Unit 保持一致。
 func take_light_hit(
-	damage: float, _direction: Vector2, _knockback_speed: float, _knockback_duration: float
+	damage: float, _direction: Vector2, _knockback_speed: float
 ) -> bool:
 	if _removed:
 		return false
@@ -250,21 +247,7 @@ func _notify_removed() -> void:
 
 
 func _draw() -> void:
-	_draw_body()
 	_draw_status_bars()
-
-
-func _draw_body() -> void:
-	var radius := get_body_radius()
-	var inner_color := body_color.lightened(0.28)
-	var outline_color := body_color.darkened(0.65)
-	# 仅旋转炮台本体图案；血条保持水平，不随炮口方向旋转。
-	draw_set_transform(Vector2.ZERO, _aim_direction.angle(), Vector2.ONE)
-	draw_circle(Vector2.ZERO, radius, body_color)
-	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 24, outline_color, 1.5, true)
-	draw_circle(Vector2.ZERO, radius * 0.52, inner_color)
-	draw_line(Vector2(radius * 0.35, 0.0), Vector2(radius + 5.0, 0.0), outline_color, 3.0, true)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_status_bars() -> void:

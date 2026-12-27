@@ -37,9 +37,12 @@ const MARKER_HIT_TOLERANCE := 10.0
 const DROP_TARGET_RING_GAP := 4.0
 const SELECTION_RING_GAP := 7.0
 const SPAWN_NAME_GAP := 4.0
-
 ## 绑定的真实球场；由准备界面传入。
 var _pitch: Pitch
+## 当前 Run；只按拖动 id 读取角色快照，不保存阵容副本。
+var _run: RunState
+## 当前拖动中的队员 profile id；落点 3D 预览由球场内真实单位显示（D-213）。
+var _drag_profile_id := &""
 ## 当前交互模式；禁用时不处理输入也不绘制。
 var _mode: Mode = Mode.DISABLED
 ## 转场期间锁定拖动、落点与点击。
@@ -73,6 +76,8 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _pitch != null and is_instance_valid(_pitch):
+		_pitch.clear_preview_drop_ghost()
 	_disconnect_pitch_camera(_pitch)
 	var viewport := get_viewport()
 	if viewport != null and viewport.size_changed.is_connected(_on_layout_changed):
@@ -82,6 +87,7 @@ func _exit_tree() -> void:
 ## 绑定本轮真实球场；之后所有重生点与点击区都从该球场及当前相机投影取得。
 func bind_pitch(pitch: Pitch) -> void:
 	if is_instance_valid(_pitch) and _pitch != pitch:
+		_pitch.clear_preview_drop_ghost()
 		_disconnect_pitch_camera(_pitch)
 	_pitch = pitch
 	_connect_pitch_camera()
@@ -92,6 +98,11 @@ func bind_pitch(pitch: Pitch) -> void:
 	_refresh_spawn_markers()
 	_sync_pitch_view_area()
 	queue_redraw()
+
+
+## 绑定当前 Run，供地图拖动与落点预览按 profile id 读取角色外观。
+func bind_run(run: RunState) -> void:
+	_run = run
 
 
 ## 监听球场相机姿态与映射变化；镜头节奏仍由 Pitch 统一调度，本控件只刷新投影结果。
@@ -113,6 +124,8 @@ func _disconnect_pitch_camera(pitch: Pitch) -> void:
 func set_mode(mode: Mode) -> void:
 	_mode = mode
 	_drop_target_slot = -1
+	_drag_profile_id = &""
+	_update_drop_preview()
 	match _mode:
 		Mode.PREPARE:
 			mouse_filter = Control.MOUSE_FILTER_STOP
@@ -135,6 +148,8 @@ func set_interaction_locked(locked: bool) -> void:
 	_interaction_locked = locked
 	if locked:
 		_drop_target_slot = -1
+		_drag_profile_id = &""
+		_update_drop_preview()
 	queue_redraw()
 
 
@@ -172,6 +187,8 @@ func _process(_delta: float) -> void:
 	_sync_pitch_view_area()
 	if _refresh_spawn_markers():
 		queue_redraw()
+	if _drop_target_slot >= 0:
+		_update_drop_preview()
 
 
 func _on_layout_changed() -> void:
@@ -189,6 +206,8 @@ func _on_pitch_camera_changed() -> void:
 		return
 	if _mode == Mode.PREPARE:
 		_refresh_spawn_markers()
+		if _drop_target_slot >= 0:
+			_update_drop_preview()
 	queue_redraw()
 
 
@@ -215,7 +234,8 @@ func _get_drag_data(at_position: Vector2) -> Variant:
 	var slot := _own_forward_slot_at(at_position)
 	if slot < 0 or _own_ids[slot] == &"":
 		return null
-	set_drag_preview(DRAG_AVATAR.create(_own_names[slot], OWN_SPAWN_COLOR))
+	var profile := _run.get_profile_by_id(_own_ids[slot]) if _run != null else null
+	set_drag_preview(DRAG_AVATAR.create(profile, _drag_scene_height(profile)))
 	return {"kind": DRAG_KIND, "profile_id": _own_ids[slot], "from_slot": slot}
 
 
@@ -230,6 +250,7 @@ func _can_drop_data(at_position: Vector2, data: Variant) -> bool:
 		return false
 	_refresh_spawn_markers()
 	var payload: Dictionary = data
+	_drag_profile_id = StringName(payload.get("profile_id", &""))
 	var target_slot := _own_forward_slot_at(at_position)
 	var from_slot := int(payload.get("from_slot", -1))
 	var accepted := false
@@ -260,6 +281,7 @@ func _drop_data(at_position: Vector2, data: Variant) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_DRAG_END:
 		_set_drop_target_slot(-1)
+		_drag_profile_id = &""
 
 
 func _on_mouse_exited() -> void:
@@ -270,7 +292,32 @@ func _set_drop_target_slot(slot: int) -> void:
 	if _drop_target_slot == slot:
 		return
 	_drop_target_slot = slot
+	_update_drop_preview()
 	queue_redraw()
+
+
+## 在有效目标前锋位显示拖动角色的落点预览：由球场内临时 3D 单位显示，与球场同相机同比例（D-213）。
+func _update_drop_preview() -> void:
+	if _pitch == null or not is_instance_valid(_pitch):
+		return
+	if _drop_target_slot <= 0 or _drag_profile_id == &"" or _run == null:
+		_pitch.clear_preview_drop_ghost()
+		return
+	var profile := _run.get_profile_by_id(_drag_profile_id)
+	if profile == null:
+		_pitch.clear_preview_drop_ghost()
+		return
+	_pitch.show_preview_drop_ghost(_drop_target_slot, profile)
+
+
+## 拖动预览在球场当前取景下应匹配的角色屏幕高度（UI 像素）；不可用时返回 0 走默认尺寸。
+func _drag_scene_height(profile: UnitProfile) -> float:
+	if profile == null or _pitch == null or not is_instance_valid(_pitch):
+		return 0.0
+	var reference_spawn := _pitch.own_forward_top_spawn
+	if reference_spawn == null:
+		return 0.0
+	return _pitch.get_preview_unit_screen_height(reference_spawn.position, profile.body_scale)
 
 
 func _is_member_drag(data: Variant) -> bool:
@@ -413,7 +460,8 @@ func _project_marker(raw_marker: Dictionary) -> Dictionary:
 	var local_center: Vector2 = to_local * _pitch.world_to_viewport(world_position)
 	var outline := PackedVector2Array()
 	var projected_radius := 0.0
-	if _pitch.is_perspective_view_active():
+	var perspective_active := _pitch.is_perspective_view_active()
+	if perspective_active:
 		outline.resize(GROUND_CIRCLE_SEGMENTS)
 		for index in range(GROUND_CIRCLE_SEGMENTS):
 			var angle := TAU * float(index) / float(GROUND_CIRCLE_SEGMENTS)
@@ -429,12 +477,21 @@ func _project_marker(raw_marker: Dictionary) -> Dictionary:
 		projected_radius = maxf(
 			local_center.distance_to(local_edge_x),
 			local_center.distance_to(local_edge_y))
+	# 有 3D 单位时名字锚点取头顶血条上方；空位仍取重生点地面中心。
+	var has_unit := bool(raw_marker.get("has_unit", false))
+	var name_anchor := local_center
+	if has_unit and perspective_active:
+		var anchor_plane: Vector2 = raw_marker.get("name_anchor_plane_position", world_position)
+		var anchor_height := float(raw_marker.get("name_anchor_visual_height", 0.0))
+		name_anchor = to_local * _pitch.plane_and_height_to_viewport(anchor_plane, anchor_height)
 	return {
 		"position": local_center,
 		"radius": maxf(projected_radius, MIN_MARKER_RADIUS),
 		"outline": outline,
 		"is_own": bool(raw_marker.get("is_own", false)),
 		"slot": int(raw_marker.get("slot", -1)),
+		"has_unit": has_unit,
+		"name_anchor": name_anchor,
 	}
 
 
@@ -461,6 +518,12 @@ func _markers_equal(left: Array[Dictionary], right: Array[Dictionary]) -> bool:
 		for point_index in range(a_outline.size()):
 			if not a_outline[point_index].is_equal_approx(b_outline[point_index]):
 				return false
+		if bool(a.get("has_unit", false)) != bool(b.get("has_unit", false)):
+			return false
+		var a_anchor: Vector2 = a.get("name_anchor", Vector2.ZERO)
+		var b_anchor: Vector2 = b.get("name_anchor", Vector2.ZERO)
+		if not a_anchor.is_equal_approx(b_anchor):
+			return false
 	return true
 
 
@@ -520,7 +583,12 @@ func _draw() -> void:
 			if _is_selected_marker(marker):
 				_draw_selection_ring(marker)
 
-			_draw_spawn_name(screen_position, radius, outline, name_text if has_player else "空")
+			var has_unit := bool(marker.get("has_unit", false))
+			if has_unit and uses_outline:
+				var name_anchor: Vector2 = marker.get("name_anchor", screen_position)
+				_draw_spawn_name_at(name_anchor, radius, name_text if has_player else "空")
+			else:
+				_draw_spawn_name(screen_position, radius, outline, name_text if has_player else "空")
 		return
 	if _mode == Mode.PAUSE_READONLY and _selected_slot >= 0:
 		for marker in _live_unit_markers():
@@ -590,6 +658,27 @@ func _draw_spawn_name(
 	if outline.size() >= 3:
 		top = _outline_top_y(outline)
 	var baseline := Vector2(center.x - text_size.x * 0.5, top - SPAWN_NAME_GAP)
+	_draw_spawn_name_text(font, baseline, text_size, text, font_size)
+
+
+## 有单位时把名字画在单位头顶血条上方：anchor 为血条上方锚点的本地投影坐标。
+func _draw_spawn_name_at(anchor: Vector2, radius: float, text: String) -> void:
+	var font := get_theme_default_font()
+	if font == null:
+		return
+	var font_size := clampi(int(radius * 1.4), 9, 16)
+	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+	var baseline := Vector2(anchor.x - text_size.x * 0.5, anchor.y - SPAWN_NAME_GAP)
+	_draw_spawn_name_text(font, baseline, text_size, text, font_size)
+
+
+func _draw_spawn_name_text(
+	font: Font,
+	baseline: Vector2,
+	text_size: Vector2,
+	text: String,
+	font_size: int
+) -> void:
 	var background := Rect2(
 		baseline.x - 2.0,
 		baseline.y - text_size.y + 2.0,

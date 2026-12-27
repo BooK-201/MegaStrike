@@ -23,7 +23,6 @@ var max_distance := 0.0
 var max_duration := 0.0
 ## 命中后的拉动参数。
 var pull_speed := 0.0
-var pull_duration := 0.0
 var ball_pull_speed := 0.0
 var damage := 0.0
 ## 椭圆投射物的长轴与短轴尺寸。
@@ -45,8 +44,6 @@ func _ready() -> void:
 	if trigger != null:
 		trigger.body_entered.connect(_on_trigger_body_entered)
 	_sync_collision_size()
-	queue_redraw()
-
 
 ## 按投射物短轴同步本体与命中探测的碰撞半径，使变大的钩子具有对应的命中范围。
 func _sync_collision_size() -> void:
@@ -121,7 +118,7 @@ func _on_trigger_body_entered(body: Node) -> void:
 ## 把角色沿指向施放者的方向拉回，表现为反向击退。
 func _pull_target(target: Unit, pull_direction: Vector2) -> void:
 	var resolved := pull_direction.normalized() if not pull_direction.is_zero_approx() else direction
-	target.take_heavy_hit(damage, resolved, pull_speed, pull_duration, owner_unit)
+	target.take_heavy_hit(damage, resolved, pull_speed, owner_unit)
 
 
 ## 触发命中或到达存在时间后消失。
@@ -140,18 +137,6 @@ func dismiss() -> void:
 	set_physics_process(false)
 	queue_free()
 
-
-func _draw() -> void:
-	var half_length := maxf(projectile_length, 1.0) * 0.5
-	var half_width := maxf(projectile_width, 1.0) * 0.5
-	var points := PackedVector2Array()
-	for index in range(24):
-		var angle := TAU * float(index) / 24.0
-		points.append(Vector2(cos(angle) * half_length, sin(angle) * half_width))
-	draw_colored_polygon(points, BODY_COLOR)
-	var outline := PackedVector2Array(points)
-	outline.append(points[0])
-	draw_polyline(outline, OUTLINE_COLOR, 1.5, true)
 
 
 func get_perspective_visual_state() -> Dictionary:
