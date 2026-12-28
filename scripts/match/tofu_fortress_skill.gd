@@ -150,22 +150,38 @@ func get_travel_time(unit: Unit = null) -> float:
 ## space_state 非空时用圆形扫掠找墙：会碰到墙的那枚投射物提前在墙边落地成为屏障，
 ## 起点也被限制在墙前，不会生成在墙里或穿墙。
 func get_barrier_placements(
-	unit: Unit, aim_direction: Vector2, space_state: PhysicsDirectSpaceState2D = null
+	unit: Unit, aim_direction: Vector2, space_state: PhysicsDirectSpaceState2D = null,
+	radial_directions: Array[Vector2] = []
 ) -> Array[Dictionary]:
 	var placements: Array[Dictionary] = []
 	if unit == null or aim_direction.is_zero_approx():
 		return placements
-	var directions := get_radial_directions(aim_direction, unit)
+	var directions := radial_directions
+	if directions.is_empty():
+		directions = get_radial_directions(aim_direction, unit)
 	var start_radius := get_start_radius(unit)
 	var stop_radius := get_stop_radius(unit)
 	var radius := maxf(barrier_radius, 1.0)
 	var can_cast := space_state != null and unit.is_inside_tree() and stop_radius > start_radius + 0.001
+	var cast_query: PhysicsShapeQueryParameters2D = null
+	var cast_origin := Vector2.ZERO
+	if can_cast:
+		# 同一批径向投射物共用一份形状与查询参数，只改朝向与扫掠距离，避免逐枚新建对象。
+		var cast_shape := CircleShape2D.new()
+		cast_shape.radius = radius
+		cast_query = PhysicsShapeQueryParameters2D.new()
+		cast_query.shape = cast_shape
+		cast_query.collision_mask = WALL_COLLISION_MASK
+		cast_query.collide_with_bodies = true
+		cast_query.collide_with_areas = false
+		cast_query.exclude = []
+		cast_origin = unit.global_position
 	for radial_direction in directions:
 		var actual_start := start_radius
 		var actual_stop := stop_radius
 		if can_cast:
 			var wall_limit := _cast_wall_limit(
-				space_state, unit.global_position, radial_direction, stop_radius, radius)
+				space_state, cast_query, cast_origin, radial_direction, stop_radius)
 			if wall_limit < stop_radius - 0.01:
 				actual_stop = clampf(wall_limit, 0.0, stop_radius)
 				actual_start = minf(start_radius, actual_stop)
@@ -188,20 +204,13 @@ func _get_space_state(unit: Unit) -> PhysicsDirectSpaceState2D:
 
 ## 圆形投射物从施放者中心沿径向扫到 max_radius 时，最早碰到墙的位置（返回中心到施放者的距离）。
 ## 起点就与墙重叠时按零距离处理，投射物立即在原地变成屏障，不会生成在墙里。
+## query 由调用方复用，仅更新变换与扫掠运动。
 func _cast_wall_limit(
-	space_state: PhysicsDirectSpaceState2D, origin: Vector2, direction: Vector2,
-	max_radius: float, radius: float
+	space_state: PhysicsDirectSpaceState2D, query: PhysicsShapeQueryParameters2D,
+	origin: Vector2, direction: Vector2, max_radius: float
 ) -> float:
-	var shape := CircleShape2D.new()
-	shape.radius = maxf(radius, 1.0)
-	var query := PhysicsShapeQueryParameters2D.new()
-	query.shape = shape
 	query.transform = Transform2D(0.0, origin)
 	query.motion = direction.normalized() * maxf(max_radius, 0.0)
-	query.collision_mask = WALL_COLLISION_MASK
-	query.collide_with_bodies = true
-	query.collide_with_areas = false
-	query.exclude = []
 	var cast := space_state.cast_motion(query)
 	if cast.size() < 2:
 		return maxf(max_radius, 0.0)

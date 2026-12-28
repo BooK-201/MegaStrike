@@ -32,6 +32,20 @@ const PERF_REFRESH_INTERVAL_MS := 250
 ## 自动性能采样的活动 AI 帧数与播放速度；只用于作者命令行采样。
 const AUTO_PERF_TICKS := 1800
 const AUTO_PERF_SPEED := 2.0
+## 技能压力测试使用的中性基础角色（无特质）；找不到时退回角色表首项。
+const STRESS_BASE_CHARACTER_ID: StringName = &"chris"
+## 单人页性格滑块：与角色模板及 AiController 同一组五轴；范围取控制器的双极上下限，步长固定 0.1。
+const PERSONALITY_AXIS_FIELDS := [
+	{"key": "aggression", "label": "好斗"},
+	{"key": "showmanship", "label": "表现欲"},
+	{"key": "teamwork", "label": "团队意识"},
+	{"key": "composure", "label": "冷静"},
+	{"key": "initiative", "label": "主动性"},
+]
+const PERSONALITY_STEP := 0.1
+## 性格区三列（标签 / 滑块 / 数值）的固定列宽；滑块列吃掉剩余宽度，保证每行长度一致。
+const PERSONALITY_LABEL_WIDTH := 56.0
+const PERSONALITY_VALUE_WIDTH := 34.0
 
 ## 球场所在的世界节点；子节点按暂停状态一起停止。
 var _world: Node2D
@@ -104,6 +118,10 @@ var _auto_perf_finished := false
 var _auto_perf_scenario := "baseline"
 var _auto_perf_ui := "perf"
 var _auto_perf_ticks := AUTO_PERF_TICKS
+## 命令行技能压力测试：单技能（6 个单位都带同一技能）或技能包（最多 12 个栏位分配多个技能）。
+var _auto_perf_skill_id := ""
+var _auto_perf_skill_pack: Array[StringName] = []
+var _stress_character_table: CharacterTable = null
 var _header_label: Label
 var _pause_button: Button
 var _step_button: Button
@@ -119,6 +137,12 @@ var _perf_tool_row: HBoxContainer
 var _copy_report_button: Button
 var _perf_detail_button: Button
 var _data_label: Label
+## 单人页性格滑块区：只在单人数据模式且有选中 AI 时显示。
+var _personality_section: VBoxContainer
+var _personality_sliders: Dictionary = {}
+var _personality_value_labels: Dictionary = {}
+## 当前选中 AI 的五轴值；滑块改动后作为一整组写回该控制器，避免拖动时读取整份观测快照。
+var _personality_values: Dictionary = {}
 var _config_overlay: Control
 var _config_title: Label
 var _config_note: Label
@@ -386,6 +410,8 @@ func _build_ui() -> void:
 	_single_selector.item_selected.connect(_on_single_selected)
 	sidebar_box.add_child(_single_selector)
 
+	_build_personality_controls(sidebar_box)
+
 	_perf_tool_row = HBoxContainer.new()
 	_perf_tool_row.visible = false
 	sidebar_box.add_child(_perf_tool_row)
@@ -569,6 +595,87 @@ func _make_button(text: String, callback: Callable) -> Button:
 	return button
 
 
+## 单人页的性格区：五个双极轴统一为“固定宽标签 + 等长滑块 + 固定宽数值”三列，只在单人数据模式显示。
+func _build_personality_controls(parent: VBoxContainer) -> void:
+	_personality_section = VBoxContainer.new()
+	_personality_section.visible = false
+	_personality_section.add_theme_constant_override("separation", 2)
+	parent.add_child(_personality_section)
+
+	var heading := Label.new()
+	heading.text = "性格（拖动即时生效）"
+	heading.add_theme_font_size_override("font_size", 10)
+	_personality_section.add_child(heading)
+
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 2)
+	_personality_section.add_child(grid)
+
+	for info in PERSONALITY_AXIS_FIELDS:
+		var key := String(info["key"])
+		var axis_label := Label.new()
+		axis_label.text = String(info["label"])
+		axis_label.custom_minimum_size = Vector2(PERSONALITY_LABEL_WIDTH, 0.0)
+		axis_label.add_theme_font_size_override("font_size", 10)
+		grid.add_child(axis_label)
+
+		var slider := HSlider.new()
+		slider.min_value = AiController.PERSONALITY_MIN
+		slider.max_value = AiController.PERSONALITY_MAX
+		slider.step = PERSONALITY_STEP
+		slider.value = 0.0
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		slider.focus_mode = Control.FOCUS_NONE
+		slider.scrollable = false
+		slider.value_changed.connect(_on_personality_slider_changed.bind(key))
+		grid.add_child(slider)
+
+		var value_label := Label.new()
+		value_label.text = _signed_text(0.0, 1)
+		value_label.custom_minimum_size = Vector2(PERSONALITY_VALUE_WIDTH, 0.0)
+		value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		value_label.add_theme_font_size_override("font_size", 10)
+		grid.add_child(value_label)
+
+		_personality_sliders[key] = slider
+		_personality_value_labels[key] = value_label
+		_personality_values[key] = 0.0
+
+
+## 把观测快照里的五轴值同步到滑块与数值标签；程序化设值不触发写回。
+func _sync_personality_controls(personality: Dictionary) -> void:
+	for info in PERSONALITY_AXIS_FIELDS:
+		var key := String(info["key"])
+		var value := float(personality.get(key, 0.0))
+		_personality_values[key] = value
+		var slider: HSlider = _personality_sliders[key]
+		if not is_equal_approx(slider.value, value):
+			slider.set_value_no_signal(value)
+		var value_label: Label = _personality_value_labels[key]
+		value_label.text = _signed_text(value, 1)
+
+
+## 拖动任一性格滑块：数值按 0.1 步长更新，并立即写回当前选中 AI 的控制器（仅本次观察场内）。
+func _on_personality_slider_changed(value: float, key: String) -> void:
+	_personality_values[key] = value
+	if _personality_value_labels.has(key):
+		var value_label: Label = _personality_value_labels[key]
+		value_label.text = _signed_text(value, 1)
+	if _pitch == null or not is_instance_valid(_pitch) or _data_mode != DATA_MODE_SINGLE:
+		return
+	_pitch.set_ai_observation_personality(
+		_single_index,
+		float(_personality_values.get("aggression", 0.0)),
+		float(_personality_values.get("showmanship", 0.0)),
+		float(_personality_values.get("teamwork", 0.0)),
+		float(_personality_values.get("composure", 0.0)),
+		float(_personality_values.get("initiative", 0.0)))
+
+
 ## 按当前地图与阵容创建一张新的观察用球场；保留当前暂停状态、时间倍率选择与观察视角。
 func _create_pitch() -> void:
 	_end_view_pan()
@@ -588,6 +695,8 @@ func _create_pitch() -> void:
 	if _pitch == null:
 		push_error("AI 观察场：pitch_scene 根节点不是 Pitch。")
 		return
+	if _stress_character_table != null:
+		_pitch.enemy_table = _stress_character_table
 
 	_pitch.ai_control_player = true
 	_pitch.debug_cheats_enabled = false
@@ -596,7 +705,7 @@ func _create_pitch() -> void:
 		var sampler := _pitch.get_ai_perf_sampler()
 		if sampler != null:
 			sampler.scenario = "%s|ui=%s|detail=%s" % [
-				_auto_perf_scenario if _auto_perf else "manual",
+				_auto_perf_scenario_label() if _auto_perf else "manual",
 				_auto_perf_ui if _auto_perf else str(_data_mode),
 				str(_perf_detail_enabled)]
 	_pitch.configure_observation_own_team(own_team)
@@ -701,6 +810,8 @@ func _refresh_panels() -> void:
 		return
 	if _perf_tool_row != null:
 		_perf_tool_row.visible = false
+	if _personality_section != null:
+		_personality_section.visible = false
 	if _data_mode == DATA_MODE_PERF:
 		if _single_selector != null:
 			_single_selector.visible = false
@@ -736,6 +847,9 @@ func _refresh_panels() -> void:
 		_data_label.text = "\n".join(lines)
 		return
 	_single_index = clampi(_single_index, 0, entries.size() - 1)
+	if _data_mode == DATA_MODE_SINGLE:
+		_sync_personality_controls(entries[_single_index]["personality"])
+		_personality_section.visible = true
 	_data_label.text = _format_single_entry(entries[_single_index])
 
 
@@ -792,7 +906,6 @@ func _format_all_entry(entry: Dictionary) -> String:
 ## 单人模式：详细属性、性格、能力、技能栏位与当前决策。
 func _format_single_entry(entry: Dictionary) -> String:
 	var attributes: Dictionary = entry["attributes"]
-	var personality: Dictionary = entry["personality"]
 	var flags: Dictionary = entry["flags"]
 	var abilities: Dictionary = entry["abilities"]
 	var modifiers: Dictionary = entry["ability_modifiers"]
@@ -813,9 +926,6 @@ func _format_single_entry(entry: Dictionary) -> String:
 	lines.append("击打冷却 %.2fs · 体型半径 %.1f · 攻击半径 %.1f" % [
 		float(attributes["strike_cooldown"]), float(attributes["body_radius"]),
 		float(attributes["attack_radius"])])
-	lines.append("性格 好斗 %.2f · 表现 %.2f · 团队 %.2f · 冷静 %.2f" % [
-		float(personality["aggression"]), float(personality["showmanship"]),
-		float(personality["teamwork"]), float(personality["composure"])])
 	lines.append("决策温度 %.2f · 意愿 %s · 还手 %.1fs" % [
 		float(entry["decision_temperature"]), _format_intent(entry),
 		float(entry["retaliation_left"])])
@@ -1399,6 +1509,14 @@ func _parse_auto_perf_args() -> void:
 			_auto_perf_ui = arg.trim_prefix("--ai-perf-ui=")
 		elif arg.begins_with("--ai-perf-ticks="):
 			_auto_perf_ticks = maxi(int(arg.trim_prefix("--ai-perf-ticks=")), 1)
+		elif arg.begins_with("--ai-perf-skill="):
+			_auto_perf_skill_id = arg.trim_prefix("--ai-perf-skill=").strip_edges()
+		elif arg.begins_with("--ai-perf-skill-pack="):
+			_auto_perf_skill_pack.clear()
+			for part in arg.trim_prefix("--ai-perf-skill-pack=").split(",", false):
+				var skill_id := StringName(part.strip_edges())
+				if skill_id != &"":
+					_auto_perf_skill_pack.append(skill_id)
 	_apply_auto_perf_scenario()
 	if _auto_perf_ui == "all":
 		_data_mode = DATA_MODE_ALL
@@ -1426,6 +1544,10 @@ func _apply_auto_perf_scenario() -> void:
 	if _find_map_index(map_id) >= 0:
 		_map_id = map_id
 
+	if _has_auto_perf_skill_stress():
+		_apply_auto_perf_skill_stress()
+		return
+
 	if heavy:
 		_own_ids.assign([&"dubu", &"dubu", &"dubu"])
 		_opponent_ids.assign([&"dubu", &"dubu", &"dubu"])
@@ -1440,6 +1562,58 @@ func _apply_auto_perf_scenario() -> void:
 		_opponent_ids.assign(allround_ids)
 	_own_preset_index = _find_matching_preset_index(_own_ids)
 	_opponent_preset_index = _find_matching_preset_index(_opponent_ids)
+
+
+func _has_auto_perf_skill_stress() -> bool:
+	return not _auto_perf_skill_id.is_empty() or not _auto_perf_skill_pack.is_empty()
+
+
+## 技能压力测试：生成仅存在于本进程内的角色模板副本，按指定技能覆盖栏位，不改写角色表资源。
+func _apply_auto_perf_skill_stress() -> void:
+	var base := CHARACTER_TABLE.get_by_id(STRESS_BASE_CHARACTER_ID)
+	if base == null and not _characters.is_empty():
+		base = _characters[0]
+	if base == null:
+		push_error("AI 性能采样：找不到技能压力测试基础角色。")
+		return
+	_stress_character_table = CharacterTable.new()
+	var own_ids: Array[StringName] = []
+	var opponent_ids: Array[StringName] = []
+	for unit_index in range(6):
+		var slot_ids: Array[StringName] = [&"", &""]
+		if not _auto_perf_skill_id.is_empty():
+			slot_ids[0] = StringName(_auto_perf_skill_id)
+		else:
+			for slot in range(2):
+				var index := unit_index * 2 + slot
+				if index < _auto_perf_skill_pack.size():
+					slot_ids[slot] = _auto_perf_skill_pack[index]
+		var template_id := StringName("stress_%d" % unit_index)
+		var template := base.duplicate() as CharacterTemplate
+		template.id = template_id
+		template.name = "压力测试 %d" % (unit_index + 1)
+		template.skill_ids = slot_ids
+		_stress_character_table.characters.append(template)
+		if unit_index < 3:
+			own_ids.append(template_id)
+		else:
+			opponent_ids.append(template_id)
+	_own_ids.assign(own_ids)
+	_opponent_ids.assign(opponent_ids)
+	_own_preset_index = 0
+	_opponent_preset_index = 0
+
+
+## 性能报告中的场景标签：技能压力测试把技能名单写进 scenario 字段，便于对照报告。
+func _auto_perf_scenario_label() -> String:
+	if not _auto_perf_skill_id.is_empty():
+		return "skill=%s" % _auto_perf_skill_id
+	if not _auto_perf_skill_pack.is_empty():
+		var parts := PackedStringArray()
+		for skill_id in _auto_perf_skill_pack:
+			parts.append(String(skill_id))
+		return "skillpack=%s" % ",".join(parts)
+	return _auto_perf_scenario
 
 
 func _start_auto_perf() -> void:

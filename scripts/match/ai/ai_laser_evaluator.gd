@@ -31,7 +31,8 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			slot, heading, skill_name, target_label, purpose, value,
 			"激光·%s·%s(%.2f)" % [purpose, target_label, value],
 			float(option["floor"]), bool(option.get("ball_contact", false)), false,
-			option.get("actual_ball_contact") as ActualBallContact)
+			option.get("actual_ball_contact") as ActualBallContact,
+			option.get("contributions", []))
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -88,6 +89,7 @@ func _choose_laser_option(
 
 		var gross := 0.0
 		var enemy_count := 0
+		var enemy_contributions: Array = []
 		var purpose := "远程压制"
 		var target_label := "敌"
 		for other in world.units:
@@ -101,7 +103,10 @@ func _choose_laser_option(
 			var advantage := ai._evaluate_enemy_skill_advantage(
 				world, other, laser.get_damage(self_state.unit), true, ai.heavy_punch_ball_range)
 			var weight := 1.0 if other == anchor_enemy else 0.6
-			gross += float(advantage["value"]) * weight
+			var advantage_value := float(advantage["value"]) * weight
+			gross += advantage_value
+			enemy_contributions.append({
+				"purpose": String(advantage["purpose"]), "value": advantage_value})
 			enemy_count += 1
 			if other == anchor_enemy:
 				purpose = String(advantage["purpose"])
@@ -111,18 +116,20 @@ func _choose_laser_option(
 				saw_enemy = true
 
 		var ball_value := 0.0
+		var ball_purpose := ""
 		var contact: ActualBallContact = null
 		var ball_in_rect := _point_in_rect(
 			self_state.position, heading, predicted_ball, world.ball_radius, reach, half_width)
 		if not world.ball_attack_protected and ball_in_rect:
 			var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
 			ball_value = float(route["value"])
+			ball_purpose = String(route["purpose"])
 			gross += ball_value
 			contact = ActualBallContact.make(
 				true, 1.0, predicted_ball, heading, laser.get_ball_kick_speed(self_state.unit),
 				ActualBallContact.Kind.PRIMARY if anchor_enemy == null else ActualBallContact.Kind.INCIDENTAL,
 				ActualBallContact.Source.AREA_SWEEP, true)
-			contact.purpose = String(route["purpose"])
+			contact.purpose = ball_purpose
 
 		if enemy_count <= 0 and anchor_enemy != null:
 			continue
@@ -136,6 +143,10 @@ func _choose_laser_option(
 		elif enemy_count <= 0:
 			target_label = "球"
 			purpose = String(contact.purpose)
+		var contributions: Array = []
+		if not ball_purpose.is_empty() and ball_value > 0.0:
+			contributions.append({"purpose": ball_purpose, "value": ball_value})
+		contributions.append_array(enemy_contributions)
 		best = {
 			"direction": heading,
 			"score": gross,
@@ -144,6 +155,7 @@ func _choose_laser_option(
 			"floor": floor,
 			"ball_contact": contact != null,
 			"actual_ball_contact": contact,
+			"contributions": contributions,
 		}
 		best_value = gross
 

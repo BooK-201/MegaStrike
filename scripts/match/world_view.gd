@@ -86,6 +86,13 @@ class TurretSnapshot extends RefCounted:
 	var position: Vector2
 	var body_radius: float
 
+## 同帧共享的球路轨迹：按固定步长推进的位置与速度序列，避免逐步分配字典。
+class BallTrajectory extends RefCounted:
+	var step := 0.0
+	var velocity_scale := 1.0
+	var positions := PackedVector2Array()
+	var velocities := PackedVector2Array()
+
 var ball_position := Vector2.ZERO
 var ball_velocity := Vector2.ZERO
 var ball_deceleration := 0.0
@@ -131,11 +138,17 @@ var prediction_step := 0.05
 ## 本场已进行的 AI 活动时间；用于确定性摆动，不引入随机数。
 var elapsed_time := 0.0
 
-## 同一帧内的触球时间估算缓存：键覆盖单位、实际半径、起终网格、地形版本、预测参数与位置；每帧重建。
+## 同一帧内的触球时间估算缓存：按单位快照对象索引，内层按球速缩放比例区分；每帧重建。
 var _touch_cache := {}
 
-## 同一帧内的拦截点估算缓存：键覆盖单位、实际半径、起终网格、地形版本、预测参数与位置。
+## 同一帧内的拦截点估算缓存：按单位快照对象索引，内层按球速缩放比例区分。
 var _intercept_cache := {}
+
+## 同一帧内的球直线可行性缓存：键为起终点四元组；每帧重建。
+var _line_cache := {}
+
+## 同一帧内的球位置预测缓存：键为 (time, velocity_scale)；每帧重建。
+var _predict_cache := {}
 
 ## 同一帧内单位到目标点的步行成本缓存（仅被挡、需要路径查询的候选）；键覆盖单位、实际半径、起终网格、地形版本与预测参数。
 var _unit_walk_cost_cache := {}
@@ -146,8 +159,12 @@ const FRAME_PATH_QUERY_LIMIT := 64
 const UNIT_WALK_COST_CACHE_LIMIT := 512
 var _path_query_budget_left := FRAME_PATH_QUERY_LIMIT
 
-## 同一帧内共享的球路预测状态缓存：键为步长与球速缩放比例；WorldView 每帧重建，不跨帧保留。
-var _ball_path_cache := {}
+## 同一帧内共享的球路轨迹缓存：键为 (步长, 球速缩放比例)；WorldView 每帧重建，不跨帧保留。
+var _ball_trajectories := {}
+## 单步推进结果暂存，供 _step_ball 的调用方读取，避免每步返回新字典。
+var _step_position := Vector2.ZERO
+var _step_velocity := Vector2.ZERO
+var _step_speed := 0.0
 
 ## 技能评估器的同帧只读结果缓存；键必须包含技能、队伍及所有会影响结果的参数。
 var evaluator_cache := {}
@@ -295,17 +312,22 @@ func _estimate_unit_walk_cost(
 
 
 ## 球从当前位置到目标的直线路线是否会穿过墙或屏障；目标在球门后方时还检查球门开口。
+## 同帧相同起终点的查询直接复用结果；缓存随每帧新建的 WorldView 失效。
 func has_ball_line(from: Vector2, to: Vector2) -> bool:
+	var key := Vector4(from.x, from.y, to.x, to.y)
+	if _line_cache.has(key):
+		return bool(_line_cache[key])
+	var clear := true
 	if terrain != null and not terrain.has_clear_line(from, to, true):
-		return false
-
-	if field_bounds.has_point(to):
-		return true
-	if to.x > field_bounds.end.x:
-		return _ball_goal_exit_clear(from, to, field_bounds.end.x)
-	if to.x < field_bounds.position.x:
-		return _ball_goal_exit_clear(from, to, field_bounds.position.x)
-	return true
+		clear = false
+	elif field_bounds.has_point(to):
+		clear = true
+	elif to.x > field_bounds.end.x:
+		clear = _ball_goal_exit_clear(from, to, field_bounds.end.x)
+	elif to.x < field_bounds.position.x:
+		clear = _ball_goal_exit_clear(from, to, field_bounds.position.x)
+	_line_cache[key] = clear
+	return clear
 
 
 func _ball_goal_exit_clear(from: Vector2, to: Vector2, side_x: float) -> bool:
@@ -445,20 +467,157 @@ func assess_own_goal_risk(
 ## 缓存只在当帧有效；多个单位与评估器因此共用同一条基准球路，不必各自重复推进。
 ## 球停下后后续状态保持不变，返回同一个已停下的状态。
 func ball_path_state(step: float, index: int, velocity_scale: float = 1.0) -> Dictionary:
-	var key := var_to_str(step) + "|" + var_to_str(velocity_scale)
-	var states: Array = _ball_path_cache.get(key, [])
-	if states.is_empty():
-		states.append({"position": ball_position, "velocity": ball_velocity * velocity_scale})
-	while states.size() <= index:
-		var last: Dictionary = states[states.size() - 1]
-		var last_velocity: Vector2 = last["velocity"]
-		if last_velocity.is_zero_approx():
-			states.append(last)
+	var trajectory := _get_ball_trajectory(step, velocity_scale)
+	_ensure_ball_steps(trajectory, index)
+	var resolved := mini(index, trajectory.positions.size() - 1)
+	return {
+		"position": trajectory.positions[resolved],
+		"velocity": trajectory.velocities[resolved],
+	}
+
+
+## 返回从当前球位置起按 step 推进 steps 步的完整位置序列（长度 steps + 1）；
+## 与 ball_path_state 共用同一份同帧轨迹缓存，供直线滚动等需要整条球路的评估器直接读取。
+func ball_path_positions(step: float, steps: int, velocity_scale: float = 1.0) -> PackedVector2Array:
+	var trajectory := _get_ball_trajectory(step, velocity_scale)
+	_ensure_ball_steps(trajectory, steps)
+	return trajectory.positions.slice(0, steps + 1)
+
+
+## 取或创建一条同帧球路轨迹；首项为当前球位置与按缩放比例后的球速。
+func _get_ball_trajectory(step: float, velocity_scale: float) -> BallTrajectory:
+	var key := Vector2(step, velocity_scale)
+	var trajectory: BallTrajectory = _ball_trajectories.get(key)
+	if trajectory == null:
+		trajectory = BallTrajectory.new()
+		trajectory.step = step
+		trajectory.velocity_scale = velocity_scale
+		trajectory.positions.append(ball_position)
+		trajectory.velocities.append(ball_velocity * velocity_scale)
+		_ball_trajectories[key] = trajectory
+	return trajectory
+
+
+## 保证轨迹至少推进到第 index 步；球停下后后续位置与速度保持不变。
+## 与 _step_ball 同一推进规则，但在循环内展开以减少逐步方法调用。
+func _ensure_ball_steps(trajectory: BallTrajectory, index: int) -> void:
+	if trajectory.positions.size() > index:
+		return
+	var bounds := field_bounds.grow(-ball_radius)
+	var has_bounds := bounds.size.x > 0.0 and bounds.size.y > 0.0
+	var bounds_min_x := bounds.position.x
+	var bounds_min_y := bounds.position.y
+	var bounds_max_x := bounds.end.x
+	var bounds_max_y := bounds.end.y
+	var step := trajectory.step
+	var decel_base := maxf(ball_deceleration, 0.0)
+	var decel_threshold := maxf(ball_high_speed_threshold, 0.0)
+	var decel_rate := maxf(ball_high_speed_deceleration_rate, 0.0)
+	var terrain_ref := terrain
+	var terrain_has_shapes := terrain_ref != null and terrain_ref._has_ball_shapes
+	var terrain_origin := Vector2.ZERO
+	var terrain_cell_size := 1.0
+	var terrain_max_x := 0
+	var terrain_max_y := 0
+	if terrain_ref != null:
+		terrain_origin = terrain_ref.field_bounds.position
+		terrain_cell_size = terrain_ref.cell_size
+		terrain_max_x = terrain_ref.grid_size.x - 1
+		terrain_max_y = terrain_ref.grid_size.y - 1
+	var positions := trajectory.positions
+	var velocities := trajectory.velocities
+	while positions.size() <= index:
+		var last := positions.size() - 1
+		var position := positions[last]
+		var velocity := velocities[last]
+		if velocity.is_zero_approx():
+			positions.append(position)
+			velocities.append(velocity)
 			continue
-		states.append(_advance_ball(
-			last["position"], last_velocity, step, field_bounds.grow(-ball_radius)))
-	_ball_path_cache[key] = states
-	return states[mini(index, states.size() - 1)]
+		var length := velocity.length()
+		var speed := length
+		if step > 0.0:
+			var decel := decel_base
+			if speed > decel_threshold:
+				decel += (speed - decel_threshold) * decel_rate
+			speed = maxf(speed - decel * step, 0.0)
+		if speed <= 0.0:
+			velocity = Vector2.ZERO
+		else:
+			velocity = velocity / length * speed
+			var previous_position := position
+			position += velocity * step
+			if has_bounds:
+				if position.x < bounds_min_x:
+					position.x = bounds_min_x * 2.0 - position.x
+					velocity.x = absf(velocity.x)
+				elif position.x > bounds_max_x:
+					position.x = bounds_max_x * 2.0 - position.x
+					velocity.x = -absf(velocity.x)
+				if position.y < bounds_min_y:
+					position.y = bounds_min_y * 2.0 - position.y
+					velocity.y = absf(velocity.y)
+				elif position.y > bounds_max_y:
+					position.y = bounds_max_y * 2.0 - position.y
+					velocity.y = -absf(velocity.y)
+			if terrain_ref != null:
+				var local := previous_position - terrain_origin
+				var from_x := clampi(int(floor(local.x / terrain_cell_size)), 0, terrain_max_x)
+				var from_y := clampi(int(floor(local.y / terrain_cell_size)), 0, terrain_max_y)
+				local = position - terrain_origin
+				var to_x := clampi(int(floor(local.x / terrain_cell_size)), 0, terrain_max_x)
+				var to_y := clampi(int(floor(local.y / terrain_cell_size)), 0, terrain_max_y)
+				var slope_hit := {}
+				if terrain_has_shapes:
+					# 只有线段经过的格子登记了球阻挡形状时才做形状求交，开阔场地直接跳过。
+					var has_shape := false
+					if from_x == to_x and from_y == to_y:
+						var single_cell := Vector2i(from_x, from_y)
+						has_shape = (
+							terrain_ref._ball_poly_cells.has(single_cell)
+							or terrain_ref._ball_cyl_cells.has(single_cell))
+					else:
+						var scan_x0 := mini(from_x, to_x)
+						var scan_x1 := maxi(from_x, to_x)
+						var scan_y0 := mini(from_y, to_y)
+						var scan_y1 := maxi(from_y, to_y)
+						for scan_y in range(scan_y0, scan_y1 + 1):
+							for scan_x in range(scan_x0, scan_x1 + 1):
+								var scan_cell := Vector2i(scan_x, scan_y)
+								if (
+									terrain_ref._ball_poly_cells.has(scan_cell)
+									or terrain_ref._ball_cyl_cells.has(scan_cell)
+								):
+									has_shape = true
+									break
+							if has_shape:
+								break
+					if has_shape:
+						slope_hit = terrain_ref._find_shape_collision(previous_position, position, true)
+				if not slope_hit.is_empty():
+					var slope_normal: Vector2 = slope_hit["normal"]
+					velocity = velocity.bounce(slope_normal)
+					if bool(slope_hit.get("bounce", false)):
+						velocity = _apply_bounce_wall_bonus(velocity)
+					position = previous_position
+				elif from_x != to_x or from_y != to_y:
+					var to_cell := Vector2i(to_x, to_y)
+					if (
+						terrain_ref.walls.has(to_cell)
+						or terrain_ref.barriers.has(to_cell)
+						or terrain_ref.bounce_walls.has(to_cell)
+					):
+						if absf(velocity.x) >= absf(velocity.y):
+							velocity.x = -velocity.x
+						else:
+							velocity.y = -velocity.y
+						if terrain_ref.bounce_walls.has(to_cell):
+							velocity = _apply_bounce_wall_bonus(velocity)
+						position = previous_position
+		positions.append(position)
+		velocities.append(velocity)
+	trajectory.positions = positions
+	trajectory.velocities = velocities
 
 
 ## 估算单位按恒定速度去拦截球时最早能抵达的球位置（兼容包装）：
@@ -475,42 +634,27 @@ func find_intercept_position(state: UnitSnapshot, velocity_scale: float = 1.0) -
 ## goal, goal_gap, path_queries, reason}；ok 为 false 时 position 为最后预测球路位置，不表示可触球。
 func find_intercept_estimate(state: UnitSnapshot, velocity_scale: float = 1.0) -> Dictionary:
 	var started_us := Time.get_ticks_usec() if perf != null and perf.is_in_tick() else 0
-	var key := _intercept_cache_key(state, velocity_scale)
+	var entry := _cache_entry_for(_intercept_cache, state)
 	var result: Dictionary
-	if _intercept_cache.has(key):
-		result = _intercept_cache[key]
+	if entry.has(velocity_scale):
+		result = entry[velocity_scale]
 	else:
 		result = _find_intercept_estimate(state, velocity_scale)
 		if String(result.get("reason", "")) != "budget_exhausted":
-			_intercept_cache[key] = result
+			entry[velocity_scale] = result
 	if started_us > 0:
 		perf.record("intercept_estimate", Time.get_ticks_usec() - started_us)
 	return result
 
 
-func _intercept_cache_key(state: UnitSnapshot, velocity_scale: float) -> String:
-	var start_grid := terrain.nav_cell_at(state.position) if terrain != null else Vector2i.ZERO
-	var end_grid := terrain.nav_cell_at(ball_position) if terrain != null else Vector2i.ZERO
-	var terrain_revision := terrain.revision if terrain != null else 0
-	var parts := PackedStringArray([
-		str(state.unit.get_instance_id() if state.unit != null else 0),
-		"%.4f" % state.body_radius,
-		"%d,%d" % [start_grid.x, start_grid.y],
-		"%d,%d" % [end_grid.x, end_grid.y],
-		str(terrain_revision),
-		"%.5f" % velocity_scale,
-		"%.4f" % prediction_horizon,
-		"%.4f" % prediction_step,
-		"%.3f" % ball_radius,
-		"%.3f" % ball_deceleration,
-		"%.3f" % ball_high_speed_threshold,
-		"%.3f" % ball_high_speed_deceleration_rate,
-		"%.3f" % state.move_speed,
-		"%.3f" % state.attack_radius,
-		"%.3f,%.3f" % [state.position.x, state.position.y],
-		"%.3f,%.3f" % [ball_position.x, ball_position.y],
-	])
-	return "|".join(parts)
+## 取某单位快照在当前帧缓存里的子字典（内层按球速缩放比例区分）；
+## 快照与球位置在一帧内只读不变，因此无需再拼接长字符串键。
+func _cache_entry_for(cache: Dictionary, state: UnitSnapshot) -> Dictionary:
+	if cache.has(state):
+		return cache[state]
+	var entry := {}
+	cache[state] = entry
+	return entry
 
 
 func _find_intercept_estimate(state: UnitSnapshot, velocity_scale: float = 1.0) -> Dictionary:
@@ -555,7 +699,7 @@ func _find_intercept_estimate(state: UnitSnapshot, velocity_scale: float = 1.0) 
 			"reason": "no_prediction",
 		}
 
-	var ball_state := {"position": ball_position, "velocity": ball_velocity * velocity_scale}
+	var trajectory := _get_ball_trajectory(prediction_step, velocity_scale)
 	var elapsed := 0.0
 	var full_steps := 0
 	var bounds := field_bounds.grow(-ball_radius)
@@ -563,13 +707,19 @@ func _find_intercept_estimate(state: UnitSnapshot, velocity_scale: float = 1.0) 
 	while elapsed < prediction_horizon:
 		var step := minf(prediction_step, prediction_horizon - elapsed)
 		elapsed += step
+		var position: Vector2
+		var velocity: Vector2
 		if step < prediction_step:
-			ball_state = _advance_ball(ball_state["position"], ball_state["velocity"], step, bounds)
+			_ensure_ball_steps(trajectory, full_steps)
+			var last_index := trajectory.positions.size() - 1
+			_step_ball(trajectory.positions[last_index], trajectory.velocities[last_index], step, bounds)
+			position = _step_position
+			velocity = _step_velocity
 		else:
 			full_steps += 1
-			ball_state = ball_path_state(prediction_step, full_steps, velocity_scale)
-		var position: Vector2 = ball_state["position"]
-		var velocity: Vector2 = ball_state["velocity"]
+			_ensure_ball_steps(trajectory, full_steps)
+			position = trajectory.positions[full_steps]
+			velocity = trajectory.velocities[full_steps]
 		last_position = position
 		var distance := position.distance_to(state.position)
 		var lower_arrive := 0.0 if distance <= reach else maxf(0.0, distance - reach) / move_speed
@@ -634,35 +784,6 @@ func estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) -> 
 	return result
 
 
-func _touch_cache_key(state: UnitSnapshot, velocity_scale: float) -> String:
-	var start_grid := terrain.nav_cell_at(state.position) if terrain != null else Vector2i.ZERO
-	var end_grid := terrain.nav_cell_at(ball_position) if terrain != null else Vector2i.ZERO
-	var terrain_revision := terrain.revision if terrain != null else 0
-	var parts := PackedStringArray([
-		str(state.unit.get_instance_id() if state.unit != null else 0),
-		"%.4f" % state.body_radius,
-		"%d,%d" % [start_grid.x, start_grid.y],
-		"%d,%d" % [end_grid.x, end_grid.y],
-		str(terrain_revision),
-		"%.5f" % velocity_scale,
-		"%.4f" % prediction_horizon,
-		"%.4f" % prediction_step,
-		"%.3f" % ball_radius,
-		"%.3f" % ball_deceleration,
-		"%.3f" % ball_high_speed_threshold,
-		"%.3f" % ball_high_speed_deceleration_rate,
-		"%.3f" % state.move_speed,
-		"%.3f" % state.attack_radius,
-		"%.3f" % state.strike_cooldown_left,
-		"%.3f" % float(1 if state.stunned else 0),
-		"%.3f" % float(1 if state.strike_locked else 0),
-		"%.3f" % float(1 if state.action_locked else 0),
-		"%.3f,%.3f" % [state.position.x, state.position.y],
-		"%.3f,%.3f" % [ball_position.x, ball_position.y],
-	])
-	return "|".join(parts)
-
-
 ## 估算某球路采样点能否在击打冷却与到达范围条件下被有效触球。
 func _touch_candidate_at(
 	state: UnitSnapshot, position: Vector2, distance: float, reach: float,
@@ -686,6 +807,20 @@ func _touch_candidate_at(
 			"direct": true,
 			"used_detour": false,
 		}
+	var move_speed := maxf(state.move_speed, 0.001)
+	if terrain == null or terrain.has_walkable_clear_line(state.position, position, state.body_radius):
+		# 直线可通时直接得到与 _direct_walk_cost 相同的路径长度，省去两次字典分配。
+		var direct_effective := maxf(0.0, distance - reach)
+		var direct_arrive := direct_effective / move_speed
+		return {
+			"ok": true,
+			"touch_time": maxf(cooldown, direct_arrive),
+			"arrive_time": direct_arrive,
+			"effective_distance": direct_effective,
+			"path_length": distance,
+			"direct": true,
+			"used_detour": false,
+		}
 	var walk := _estimate_unit_walk_cost(state, position, velocity_scale, budget)
 	if not bool(walk.get("ok", false)):
 		return {"ok": false, "reason": String(walk.get("reason", "unreachable"))}
@@ -695,7 +830,7 @@ func _touch_candidate_at(
 	var direct := bool(walk.get("direct", false))
 	var path_length := float(walk.get("path_length", INF))
 	var effective := maxf(0.0, path_length - reach + gap)
-	var arrive := effective / maxf(state.move_speed, 0.001)
+	var arrive := effective / move_speed
 	return {
 		"ok": true,
 		"touch_time": maxf(cooldown, arrive),
@@ -708,9 +843,9 @@ func _touch_candidate_at(
 
 
 func _estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) -> Dictionary:
-	var cache_key := _touch_cache_key(state, velocity_scale)
-	if _touch_cache.has(cache_key):
-		return _touch_cache[cache_key]
+	var cache_entry := _cache_entry_for(_touch_cache, state)
+	if cache_entry.has(velocity_scale):
+		return cache_entry[velocity_scale]
 
 	var reach := state.attack_radius + ball_radius
 	var cooldown := maxf(state.strike_cooldown_left, 0.0)
@@ -728,7 +863,7 @@ func _estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) ->
 	}
 	if state.stunned or state.strike_locked:
 		result["reason"] = "locked"
-		_touch_cache[cache_key] = result
+		cache_entry[velocity_scale] = result
 		return result
 	var radius := state.body_radius
 	if state.ball_in_range and cooldown <= 0.0 and state.can_strike_normal:
@@ -748,36 +883,46 @@ func _estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) ->
 				"effective_distance": 0.0,
 				"path_length": 0.0,
 			}
-			_touch_cache[cache_key] = result
+			cache_entry[velocity_scale] = result
 			return result
 
-	var ball_state := {"position": ball_position, "velocity": ball_velocity * velocity_scale}
+	var trajectory := _get_ball_trajectory(prediction_step, velocity_scale)
+	# 预先补齐整个预测窗口的轨迹，循环内直接读数组，避免每步查缓存或调用推进方法。
+	if prediction_step > 0.0:
+		_ensure_ball_steps(trajectory, int(ceil(prediction_horizon / prediction_step)) + 1)
+	var positions := trajectory.positions
+	var velocities := trajectory.velocities
 	var elapsed := 0.0
 	var full_steps := 0
 	var bounds := field_bounds.grow(-ball_radius)
 	var move_speed := maxf(state.move_speed, 0.001)
+	var effective_speed := 0.0 if state.action_locked else move_speed
+	var state_x := state.position.x
+	var state_y := state.position.y
 	var budget := {"left": TOUCH_PATH_QUERY_LIMIT}
 	var fail_reason := "out_of_time"
 	while elapsed < prediction_horizon and prediction_step > 0.0:
 		var step := minf(prediction_step, prediction_horizon - elapsed)
 		elapsed += step
+		var position: Vector2
+		var velocity: Vector2
 		if step < prediction_step:
-			ball_state = _advance_ball(ball_state["position"], ball_state["velocity"], step, bounds)
+			_step_ball(positions[full_steps], velocities[full_steps], step, bounds)
+			position = _step_position
+			velocity = _step_velocity
 		else:
 			full_steps += 1
-			ball_state = ball_path_state(prediction_step, full_steps, velocity_scale)
-		var position: Vector2 = ball_state["position"]
-		var velocity: Vector2 = ball_state["velocity"]
+			position = positions[full_steps]
+			velocity = velocities[full_steps]
 		var stop_sample := velocity.is_zero_approx()
-		var distance := position.distance_to(state.position)
-		var lower_arrive := INF
-		if distance <= reach:
-			lower_arrive = 0.0
-		elif not state.action_locked:
-			lower_arrive = maxf(0.0, distance - reach) / move_speed
-		var lower_touch := maxf(cooldown, lower_arrive)
-		if not stop_sample and lower_touch > elapsed + 0.000001:
+		var dx := position.x - state_x
+		var dy := position.y - state_y
+		var distance_sq := dx * dx + dy * dy
+		# 与原先“距离下界到达时间 > 当前采样时刻则跳过”等价，先用平方距离避免每步开方。
+		var allowed := reach + effective_speed * (elapsed + 0.000001)
+		if not stop_sample and (cooldown > elapsed + 0.000001 or distance_sq > allowed * allowed):
 			continue
+		var distance := sqrt(distance_sq)
 		var candidate := _touch_candidate_at(
 			state, position, distance, reach, cooldown, velocity_scale, budget)
 		if bool(candidate.get("ok", false)):
@@ -807,7 +952,7 @@ func _estimate_normal_touch(state: UnitSnapshot, velocity_scale: float = 1.0) ->
 	result["reason"] = fail_reason
 	result["path_queries"] = TOUCH_PATH_QUERY_LIMIT - int(budget["left"])
 	if fail_reason != "budget_exhausted":
-		_touch_cache[cache_key] = result
+		cache_entry[velocity_scale] = result
 	return result
 
 
@@ -817,17 +962,23 @@ func predict_ball_position(time: float, velocity_scale: float = 1.0) -> Vector2:
 	var remaining := maxf(time, 0.0)
 	if remaining <= 0.0 or prediction_step <= 0.0:
 		return ball_position
+	var cache_key := Vector2(time, velocity_scale)
+	if _predict_cache.has(cache_key):
+		return _predict_cache[cache_key]
 
 	var full_steps := 0
 	while remaining >= prediction_step:
 		remaining -= prediction_step
 		full_steps += 1
-	var ball_state := ball_path_state(prediction_step, full_steps, velocity_scale)
+	var trajectory := _get_ball_trajectory(prediction_step, velocity_scale)
+	_ensure_ball_steps(trajectory, full_steps)
+	var result := trajectory.positions[full_steps]
 	if remaining > 0.0:
-		ball_state = _advance_ball(
-			ball_state["position"], ball_state["velocity"],
+		_step_ball(
+			result, trajectory.velocities[full_steps],
 			remaining, field_bounds.grow(-ball_radius))
-	var result: Vector2 = ball_state["position"]
+		result = _step_position
+	_predict_cache[cache_key] = result
 	return result
 
 
@@ -938,13 +1089,21 @@ func ball_time_to_travel(initial_speed: float, distance: float) -> float:
 	return upper
 
 
-## 推进一段球路模拟并返回新的位置与速度；供单位拦截预测与飞弹球路预测共用。
-func _advance_ball(position: Vector2, velocity: Vector2, step: float, bounds: Rect2) -> Dictionary:
-	var speed := decay_ball_speed(velocity.length(), step)
+## 按现有预测规则推进球一步；结果写入 _step_position / _step_velocity / _step_speed，避免每步分配字典。
+## 地图没有斜面/圆柱等几何形状时跳过形状求交包装（其性能计时也随之省略），结果不变。
+func _step_ball(position: Vector2, velocity: Vector2, step: float, bounds: Rect2) -> void:
+	var length := velocity.length()
+	var speed := length
+	if length > 0.0 and step > 0.0:
+		var decel := maxf(ball_deceleration, 0.0)
+		var threshold := maxf(ball_high_speed_threshold, 0.0)
+		if speed > threshold:
+			decel += (speed - threshold) * maxf(ball_high_speed_deceleration_rate, 0.0)
+		speed = maxf(speed - decel * step, 0.0)
 	if speed <= 0.0:
 		velocity = Vector2.ZERO
 	else:
-		velocity = velocity.normalized() * speed
+		velocity = velocity / length * speed
 		var previous_position := position
 		position += velocity * step
 
@@ -963,8 +1122,12 @@ func _advance_ball(position: Vector2, velocity: Vector2, step: float, bounds: Re
 				position.y = bounds.end.y * 2.0 - position.y
 				velocity.y = -absf(velocity.y)
 
-		if terrain != null:
-			var slope_hit := terrain.find_shape_collision(previous_position, position, true)
+		var terrain_ref := terrain
+		if terrain_ref != null:
+			var slope_hit := {}
+			if terrain_ref._has_ball_shapes:
+				# 球路逐步推演是内部预测步骤，直接求交，不逐步记录为独立的形状查询耗时。
+				slope_hit = terrain_ref._find_shape_collision(previous_position, position, true)
 			if not slope_hit.is_empty():
 				var slope_normal: Vector2 = slope_hit["normal"]
 				velocity = velocity.bounce(slope_normal)
@@ -972,18 +1135,39 @@ func _advance_ball(position: Vector2, velocity: Vector2, step: float, bounds: Re
 					velocity = _apply_bounce_wall_bonus(velocity)
 				position = previous_position
 			else:
-				var from_cell := terrain.world_to_cell(previous_position)
-				var to_cell := terrain.world_to_cell(position)
-				if to_cell != from_cell and terrain.is_ball_blocked_cell(to_cell):
-					if absf(velocity.x) >= absf(velocity.y):
-						velocity.x = -velocity.x
-					else:
-						velocity.y = -velocity.y
-					if terrain.is_bounce_wall_cell(to_cell):
-						velocity = _apply_bounce_wall_bonus(velocity)
-					position = previous_position
+				var origin := terrain_ref.field_bounds.position
+				var cs := terrain_ref.cell_size
+				var max_x := terrain_ref.grid_size.x - 1
+				var max_y := terrain_ref.grid_size.y - 1
+				var local := previous_position - origin
+				var from_x := clampi(int(floor(local.x / cs)), 0, max_x)
+				var from_y := clampi(int(floor(local.y / cs)), 0, max_y)
+				local = position - origin
+				var to_x := clampi(int(floor(local.x / cs)), 0, max_x)
+				var to_y := clampi(int(floor(local.y / cs)), 0, max_y)
+				if from_x != to_x or from_y != to_y:
+					var to_cell := Vector2i(to_x, to_y)
+					if (
+						terrain_ref.walls.has(to_cell)
+						or terrain_ref.barriers.has(to_cell)
+						or terrain_ref.bounce_walls.has(to_cell)
+					):
+						if absf(velocity.x) >= absf(velocity.y):
+							velocity.x = -velocity.x
+						else:
+							velocity.y = -velocity.y
+						if terrain_ref.bounce_walls.has(to_cell):
+							velocity = _apply_bounce_wall_bonus(velocity)
+						position = previous_position
+	_step_position = position
+	_step_velocity = velocity
+	_step_speed = velocity.length()
 
-	return {"position": position, "velocity": velocity}
+
+## 推进一段球路模拟并返回新的位置与速度；供旧接口与外部调用方使用。
+func _advance_ball(position: Vector2, velocity: Vector2, step: float, bounds: Rect2) -> Dictionary:
+	_step_ball(position, velocity, step, bounds)
+	return {"position": _step_position, "velocity": _step_velocity}
 
 
 ## 按球撞弹力墙后的固定加速量提高预测球速。

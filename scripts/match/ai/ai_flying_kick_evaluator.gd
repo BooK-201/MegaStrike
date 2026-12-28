@@ -24,6 +24,15 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		var value := float(option["score"])
 		var purpose := String(option.get("purpose", "冲刺"))
 		var target_label := String(option.get("target_label", "目标"))
+		var contributions: Array = []
+		var raw_contributions: Variant = option.get("contributions", [])
+		if raw_contributions is Array:
+			for entry in raw_contributions:
+				if entry is Dictionary:
+					contributions.append({
+						"purpose": String(entry.get("purpose", "")),
+						"value": float(entry.get("value", 0.0)),
+					})
 		# 冲刺命中与球路共用叠加瞄准误差后的最终方向；撞人方案附带击球时一并计入球路收益。
 		var heading: Vector2 = ai._apply_aim_error(world, option["direction"], 1.0)
 		var ball_contact := ai._line_ball_contact(
@@ -37,7 +46,10 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		if ball_contact != null and not bool(option.get("ball_contact", false)):
 			var route := ai._evaluate_ball_skill_route(world, ball_contact.point, heading)
 			if not String(route["purpose"]).is_empty():
-				value += float(route["value"]) * 0.65
+				var route_value := float(route["value"]) * 0.65
+				value += route_value
+				contributions.append({
+					"purpose": String(route["purpose"]), "value": route_value})
 				ball_contact.value_counted = true
 				ball_contact.purpose = String(route["purpose"])
 		elif ball_contact != null:
@@ -47,7 +59,7 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		ai._offer_skill(
 			slot, heading, skill_name, target_label, purpose, value,
 			action_text, float(option["floor"]), bool(option.get("ball_contact", false)),
-			false, ball_contact)
+			false, ball_contact, contributions)
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -72,7 +84,7 @@ func _choose_flying_kick_option(
 	# 瞄准目标中心时，沿瞄准线可到达的目标中心距离为 dash 加目标体型半径（D-129）。
 	var ball_floor := maxf(AiController.SKILL_MIN_ADVANTAGE, maxf(ai.missile_min_ball_score, 0.0))
 	var best := {}
-	var best_value := -INF
+	var best_weighted := -INF
 	var saw_target := false
 
 	var ball_offset := world.ball_position - self_state.position
@@ -85,15 +97,21 @@ func _choose_flying_kick_option(
 			if not String(route["purpose"]).is_empty():
 				saw_target = true
 				if route_value >= ball_floor:
-					best = {
-						"direction": ball_direction,
-						"score": route_value,
-						"purpose": String(route["purpose"]),
-						"target_label": "球",
-						"floor": ball_floor,
-						"ball_contact": true,
-					}
-					best_value = route_value
+					var route_contributions: Array = [{
+						"purpose": String(route["purpose"]), "value": route_value}]
+					var route_weighted := ai.get_personality_weighted_value(
+						String(route["purpose"]), "飞踢", route_value, route_contributions)
+					if route_weighted > best_weighted:
+						best = {
+							"direction": ball_direction,
+							"score": route_value,
+							"purpose": String(route["purpose"]),
+							"target_label": "球",
+							"floor": ball_floor,
+							"ball_contact": true,
+							"contributions": route_contributions,
+						}
+						best_weighted = route_weighted
 		else:
 			saw_target = true
 
@@ -110,7 +128,13 @@ func _choose_flying_kick_option(
 		var advantage := ai._evaluate_enemy_skill_advantage(
 			world, other, kick.get_damage(self_state.unit), true, ai.missile_enemy_ball_range)
 		var value := float(advantage["value"])
-		if value < AiController.SKILL_MIN_ADVANTAGE or value <= best_value:
+		if value < AiController.SKILL_MIN_ADVANTAGE:
+			continue
+		var advantage_contributions: Array = [{
+			"purpose": String(advantage["purpose"]), "value": value}]
+		var advantage_weighted := ai.get_personality_weighted_value(
+			String(advantage["purpose"]), "飞踢", value, advantage_contributions)
+		if advantage_weighted <= best_weighted:
 			continue
 		best = {
 			"direction": offset / distance,
@@ -119,8 +143,9 @@ func _choose_flying_kick_option(
 			"target_label": "敌",
 			"floor": AiController.SKILL_MIN_ADVANTAGE,
 			"ball_contact": false,
+			"contributions": advantage_contributions,
 		}
-		best_value = value
+		best_weighted = advantage_weighted
 
 	if best.is_empty():
 		if saw_target:

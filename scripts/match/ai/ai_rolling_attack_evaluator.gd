@@ -22,9 +22,52 @@ const CONTEST_RACE_MARGIN := 0.05
 const DEFEND_RACE_TOLERANCE := 0.10
 ## 球速低于该值时不构成“正在飞向球门的来球”。
 const THREAT_MIN_SPEED := 30.0
+## 单次评估最多完整推演的滚动方向数；其余方向只做廉价的停球可达预筛。
+const MAX_ROLL_SIMS_PER_CHOICE := 4
+## 同一 AI 物理帧内所有滚动评估共享的完整推演上限，防止多个单位同时枚举造成尖峰。
+const MAX_ROLL_SIMS_PER_FRAME := 8
+const FRAME_SIM_USED_KEY := "roll_sims_used"
+## 技能内部明细计时槽位：一次评估内本地累加，评估结束时批量提交给性能采样器。
+const DETAIL_KEYS := [
+	"detail|roll_ball_path",
+	"detail|roll_normal_control",
+	"detail|roll_reach",
+	"detail|roll_sim",
+	"detail|roll_score",
+	"detail|roll_race",
+]
+const DETAIL_ROLL_BALL_PATH := 0
+const DETAIL_ROLL_NORMAL_CONTROL := 1
+const DETAIL_ROLL_REACH := 2
+const DETAIL_ROLL_SIM := 3
+const DETAIL_ROLL_SCORE := 4
+const DETAIL_ROLL_RACE := 5
+var _detail_us := PackedInt64Array()
+var _detail_calls := PackedInt64Array()
+var _detail_max := PackedInt64Array()
+var _detail_active := false
+
+
+func _init() -> void:
+	_detail_us.resize(DETAIL_KEYS.size())
+	_detail_calls.resize(DETAIL_KEYS.size())
+	_detail_max.resize(DETAIL_KEYS.size())
 
 
 func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
+	var perf := world.perf
+	_detail_active = perf != null and perf.detailed_evaluators and perf.is_in_tick()
+	if _detail_active:
+		for index in range(DETAIL_KEYS.size()):
+			_detail_us[index] = 0
+			_detail_calls[index] = 0
+			_detail_max[index] = 0
+	_evaluate_core(world, self_state)
+	if _detail_active:
+		_flush_details(perf)
+
+
+func _evaluate_core(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 	var skill_name := "滚动出击"
 	var has_slot := false
 	var reason_code := "no_slot"
@@ -83,12 +126,12 @@ func _choose_roll_option(
 	var horizon := maxf(duration, maxf(world.prediction_horizon, duration))
 	var detail_started := _detail_start(world)
 	var ball_path := _simulate_ball_path(world, horizon, velocity_scale)
-	_detail_end(world, "roll_ball_path", detail_started)
+	_detail_add(DETAIL_ROLL_BALL_PATH, detail_started)
 	var roll_steps := maxi(1, int(ceil(duration / SIM_STEP)))
 	var threat_time := _own_goal_reach_time(world, ball_path)
 	detail_started = _detail_start(world)
 	var normal_race := _normal_control_times(world, velocity_scale)
-	_detail_end(world, "roll_normal_control", detail_started)
+	_detail_add(DETAIL_ROLL_NORMAL_CONTROL, detail_started)
 	var own_normal := float(normal_race["own"])
 	var enemy_normal := float(normal_race["enemy"])
 
@@ -116,8 +159,9 @@ func _choose_roll_option(
 			continue
 		_add_candidate_direction(directions, other.position - self_state.position)
 
-	var best := {}
-	var best_score := -INF
+	# 先用廉价的停球可达预筛留下可能有效的方向，并按最早可能接触球的时间排序，
+	# 让有限推演预算优先给更早停住球的方向。
+	var candidates: Array[Dictionary] = []
 	var reject_code := "no_contact"
 	var reject_text := "滚动路径上没有能及时触发并停住球的机会"
 	for base_direction in directions:
@@ -128,17 +172,39 @@ func _choose_roll_option(
 		# 只有撞击发生在停球范围内才算有效；滚动扫掠段整个够不到球时，
 		# 逐帧地形/单位/炮台检查不可能产生有效撞击，直接跳过这条方向。
 		detail_started = _detail_start(world)
-		var may_stop := _roll_may_stop_ball(
+		var contact_step := _roll_ball_contact_step(
 			self_state, roll, direction, ball_path, roll_steps, world.ball_radius)
-		_detail_end(world, "roll_reach", detail_started)
-		if not may_stop:
+		_detail_add(DETAIL_ROLL_REACH, detail_started)
+		if contact_step <= 0:
 			reject_code = "ball_out_of_reach"
 			reject_text = "滚动路径靠近不了球，停不住球"
 			continue
+		candidates.append({
+			"direction": direction,
+			"contact_step": contact_step,
+			"order": candidates.size(),
+		})
+	candidates.sort_custom(func(a, b):
+		var a_step := int(a["contact_step"])
+		var b_step := int(b["contact_step"])
+		if a_step != b_step:
+			return a_step < b_step
+		return int(a["order"]) < int(b["order"]))
+
+	var best := {}
+	var best_score := -INF
+	var sims_used := 0
+	for candidate in candidates:
+		var frame_sims := int(world.evaluator_cache.get(FRAME_SIM_USED_KEY, 0))
+		if sims_used >= MAX_ROLL_SIMS_PER_CHOICE or frame_sims >= MAX_ROLL_SIMS_PER_FRAME:
+			break
+		world.evaluator_cache[FRAME_SIM_USED_KEY] = frame_sims + 1
+		sims_used += 1
+		var direction: Vector2 = candidate["direction"]
 		detail_started = _detail_start(world)
 		var outcome := _simulate_roll(
 			world, self_state, roll, direction, ball_path, roll_steps)
-		_detail_end(world, "roll_sim", detail_started)
+		_detail_add(DETAIL_ROLL_SIM, detail_started)
 		if String(outcome.get("outcome", "")) != "impact":
 			continue
 		if not bool(outcome.get("ball_stopped", false)):
@@ -148,7 +214,7 @@ func _choose_roll_option(
 		detail_started = _detail_start(world)
 		var scored := _score_impact(
 			world, self_state, roll, outcome, threat_time, own_normal, enemy_normal, direction)
-		_detail_end(world, "roll_score", detail_started)
+		_detail_add(DETAIL_ROLL_SCORE, detail_started)
 		if not scored.has("score"):
 			reject_code = String(scored.get("reason_code", reject_code))
 			reject_text = String(scored.get("reason_text", reject_text))
@@ -164,23 +230,19 @@ func _choose_roll_option(
 ## 把球按当前速度、减速、反弹与地形预测成逐帧位置表；索引 i 对应 i * SIM_STEP 秒。
 func _simulate_ball_path(
 	world: WorldView, horizon: float, velocity_scale: float
-) -> Array[Vector2]:
+) -> PackedVector2Array:
 	var cache_key := "roll_ball_path|%s|%s" % [
 		var_to_str(horizon), var_to_str(velocity_scale)]
 	if world.evaluator_cache.has(cache_key):
 		return world.evaluator_cache[cache_key]
 	var steps := maxi(int(ceil(horizon / SIM_STEP)), 1)
-	var path: Array[Vector2] = [world.ball_position]
-	for index in range(1, steps + 1):
-		var state := world.ball_path_state(SIM_STEP, index, velocity_scale)
-		var point: Vector2 = state["position"]
-		path.append(point)
+	var path := world.ball_path_positions(SIM_STEP, steps, velocity_scale)
 	world.evaluator_cache[cache_key] = path
 	return path
 
 
 ## 球按预测轨迹首次到达本方球门线、且落点在球门开口内的时间；不构成威胁时返回 -1。
-func _own_goal_reach_time(world: WorldView, ball_path: Array[Vector2]) -> float:
+func _own_goal_reach_time(world: WorldView, ball_path: PackedVector2Array) -> float:
 	if world.ball_velocity.length() < THREAT_MIN_SPEED:
 		return -1.0
 	var attack_sign := ai._attack_sign()
@@ -242,7 +304,7 @@ func _is_our_attack(world: WorldView) -> bool:
 ## 敌人保持当前快照位置，只有球路继续使用共享的未来预测。
 func _simulate_roll(
 	world: WorldView, self_state: WorldView.UnitSnapshot, roll: RollingAttackSkill,
-	direction: Vector2, ball_path: Array[Vector2], roll_steps: int
+	direction: Vector2, ball_path: PackedVector2Array, roll_steps: int
 ) -> Dictionary:
 	var speed := maxf(roll.roll_speed, 0.0)
 	var body_radius := maxf(self_state.body_radius, 0.0)
@@ -251,6 +313,12 @@ func _simulate_roll(
 	var previous := start
 	var last_ball_index := ball_path.size() - 1
 	var roll_end := start + direction * speed * float(roll_steps) * SIM_STEP
+	var field_limit := world.field_bounds.grow(1.0)
+	# 滚动是恒向直线位移：整条滚动路径的撞墙时刻一次算完，循环里只比较步号。
+	var wall_step := 0
+	if world.terrain != null:
+		wall_step = world.terrain.first_walk_blocked_step(
+			start, direction, speed, SIM_STEP, roll_steps)
 
 	# 敌人和炮台只按当前位置参与推演。先用整条滚动路径排除不可能接触的目标，
 	# 后续逐帧只检查预筛后的小集合；这不预测敌人的移动轨迹。
@@ -273,28 +341,57 @@ func _simulate_roll(
 		var elapsed := float(step_index) * SIM_STEP
 		var center := start + direction * speed * elapsed
 		var ball_at_time := ball_path[mini(step_index, last_ball_index)]
-		var hit_wall := (
-			(world.terrain != null and not world.terrain.has_walkable_line(previous, center))
-			or not world.field_bounds.grow(1.0).has_point(center)
-		)
+		var hit_wall := step_index == wall_step or not field_limit.has_point(center)
 		if hit_wall:
 			# 运行时撞墙同样停下并结算范围攻击；以最后一段可行走位置近似撞墙点。
 			return _impact_outcome(
 				world, self_state, attack_radius, previous, elapsed, ball_at_time)
-		var ball_contact_radius := body_radius + world.ball_radius
-		var touched := (
-			not world.ball_attack_protected
-			and _segment_distance_squared(ball_at_time, previous, center)
-				<= ball_contact_radius * ball_contact_radius
-		)
-		for other in nearby_enemies:
-			var contact_radius := body_radius + other.body_radius
-			if _segment_distance_squared(other.position, previous, center) <= contact_radius * contact_radius:
+		# 本步位移线段对球、敌人与炮台共用，避免逐个目标重算线段向量与长度。
+		var segment := center - previous
+		var segment_len_sq := segment.length_squared()
+		var segment_x := segment.x
+		var segment_y := segment.y
+		var has_segment := segment_len_sq > 0.000001
+		var previous_x := previous.x
+		var previous_y := previous.y
+		var touched := false
+		if not world.ball_attack_protected:
+			var ball_contact_radius := body_radius + world.ball_radius
+			var dx := ball_at_time.x - previous_x
+			var dy := ball_at_time.y - previous_y
+			var weight := 0.0
+			if has_segment:
+				weight = clampf((dx * segment_x + dy * segment_y) / segment_len_sq, 0.0, 1.0)
+			var ox := dx - segment_x * weight
+			var oy := dy - segment_y * weight
+			if ox * ox + oy * oy <= ball_contact_radius * ball_contact_radius:
 				touched = true
-		for turret in nearby_turrets:
-			var contact_radius: float = body_radius + float(turret.body_radius)
-			if _segment_distance_squared(turret.position, previous, center) <= contact_radius * contact_radius:
-				touched = true
+		if not touched:
+			for other in nearby_enemies:
+				var contact_radius := body_radius + other.body_radius
+				var dx := other.position.x - previous_x
+				var dy := other.position.y - previous_y
+				var weight := 0.0
+				if has_segment:
+					weight = clampf((dx * segment_x + dy * segment_y) / segment_len_sq, 0.0, 1.0)
+				var ox := dx - segment_x * weight
+				var oy := dy - segment_y * weight
+				if ox * ox + oy * oy <= contact_radius * contact_radius:
+					touched = true
+					break
+		if not touched:
+			for turret in nearby_turrets:
+				var contact_radius: float = body_radius + float(turret.body_radius)
+				var dx: float = turret.position.x - previous_x
+				var dy: float = turret.position.y - previous_y
+				var weight := 0.0
+				if has_segment:
+					weight = clampf((dx * segment_x + dy * segment_y) / segment_len_sq, 0.0, 1.0)
+				var ox := dx - segment_x * weight
+				var oy := dy - segment_y * weight
+				if ox * ox + oy * oy <= contact_radius * contact_radius:
+					touched = true
+					break
 		if not touched:
 			previous = center
 			continue
@@ -348,7 +445,7 @@ func _score_impact(
 		return {"reason_code": "too_late", "reason_text": "滚动停球晚于来球到达门前"}
 	var detail_started := _detail_start(world)
 	var race := _race_after_impact(world, self_state, roll, outcome)
-	_detail_end(world, "roll_race", detail_started)
+	_detail_add(DETAIL_ROLL_RACE, detail_started)
 	var own_after := float(race["own"])
 	var enemy_after := float(race["enemy"])
 	if own_after >= INF - 0.001:
@@ -473,19 +570,30 @@ func _impact_target_label(hit_units: Array) -> String:
 	return "球路"
 
 
-func _detail_start(world: WorldView) -> int:
-	var perf := world.perf
-	if perf == null or not perf.detailed_evaluators or not perf.is_in_tick():
+func _detail_start(_world: WorldView) -> int:
+	if not _detail_active:
 		return 0
 	return Time.get_ticks_usec()
 
 
-func _detail_end(world: WorldView, key: String, started_us: int) -> void:
+## 明细计时先累加在评估器本地的定长数组里，结束时统一批量提交给性能采样器。
+func _detail_add(index: int, started_us: int) -> void:
 	if started_us <= 0:
 		return
-	var perf := world.perf
-	if perf != null:
-		perf.record("detail|" + key, Time.get_ticks_usec() - started_us)
+	var elapsed := Time.get_ticks_usec() - started_us
+	_detail_us[index] += elapsed
+	_detail_calls[index] += 1
+	if elapsed > _detail_max[index]:
+		_detail_max[index] = elapsed
+
+
+func _flush_details(perf: AiPerfSampler) -> void:
+	for index in range(DETAIL_KEYS.size()):
+		var calls := int(_detail_calls[index])
+		if calls <= 0:
+			continue
+		perf.record_batch(
+			String(DETAIL_KEYS[index]), int(_detail_us[index]), calls, int(_detail_max[index]))
 
 
 func _add_candidate_direction(directions: Array[Vector2], offset: Vector2) -> void:
@@ -498,23 +606,31 @@ func _add_candidate_direction(directions: Array[Vector2], offset: Vector2) -> vo
 	directions.append(direction)
 
 
-## 滚动中心在持续时间内扫过的线段，能否在某一帧把球纳入停球范围。
-## 这是“停住球”的必要条件：够不到球时不必逐帧推演地形与撞击顺序。
-func _roll_may_stop_ball(
+## 滚动中心在持续时间内扫过的线段，最早在哪一步能把球纳入停球范围；0 表示全程够不到。
+## 这是“停住球”的必要条件：够不到球时不必逐帧推演地形与撞击顺序；步号同时用作推演优先级。
+func _roll_ball_contact_step(
 	self_state: WorldView.UnitSnapshot, roll: RollingAttackSkill, direction: Vector2,
-	ball_path: Array[Vector2], roll_steps: int, ball_radius: float
-) -> bool:
+	ball_path: PackedVector2Array, roll_steps: int, ball_radius: float
+) -> int:
 	var reach := roll.get_attack_radius(self_state.body_radius) + maxf(ball_radius, 0.0) + 0.001
 	var reach_squared := reach * reach
 	var from_position := self_state.position
 	var to_position := from_position + direction * maxf(roll.roll_speed, 0.0) \
 		* float(roll_steps) * SIM_STEP
+	var segment := to_position - from_position
+	var length_squared := segment.length_squared()
 	var last_ball_index := ball_path.size() - 1
 	for step_index in range(1, roll_steps + 1):
 		var point: Vector2 = ball_path[mini(step_index, last_ball_index)]
-		if _segment_distance_squared(point, from_position, to_position) <= reach_squared:
-			return true
-	return false
+		var distance_squared := 0.0
+		if length_squared <= 0.000001:
+			distance_squared = point.distance_squared_to(from_position)
+		else:
+			var weight := clampf((point - from_position).dot(segment) / length_squared, 0.0, 1.0)
+			distance_squared = point.distance_squared_to(from_position + segment * weight)
+		if distance_squared <= reach_squared:
+			return step_index
+	return 0
 
 
 ## 点到线段的最近距离平方；避免候选预筛在高频循环里反复开方。

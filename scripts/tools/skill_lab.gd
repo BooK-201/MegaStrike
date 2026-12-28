@@ -61,18 +61,22 @@ const TAB_TAGS := 4
 const TAB_DESCRIPTION := 5
 const TAB_INFO := 6
 ## 角色设计页的可编辑数值字段：属性名、显示标签、折叠分区（性格/属性）、范围与步长。
+## 性格五轴用滑块；其余浮点字段的最小调整步长为 0.1，整数或更大步长保持不变。
 const CHARACTER_NUMBER_FIELDS := [
-	{"property": "ai_aggression", "label": "好斗", "group": "性格", "min": 0.0, "max": 1.0, "step": 0.01},
-	{"property": "ai_showmanship", "label": "表现欲", "group": "性格", "min": 0.0, "max": 1.0, "step": 0.01},
-	{"property": "ai_teamwork", "label": "团队意识", "group": "性格", "min": 0.0, "max": 1.0, "step": 0.01},
-	{"property": "ai_composure", "label": "冷静", "group": "性格", "min": 0.0, "max": 1.0, "step": 0.01},
-	{"property": "ai_chase_priority", "label": "追球主动性", "group": "性格", "min": 0.05, "max": 1.0, "step": 0.01},
-	{"property": "move_speed", "label": "移动速度", "group": "属性", "min": 0.0, "max": 1000.0, "step": 0.01},
-	{"property": "attack_power", "label": "攻击力", "group": "属性", "min": 0.0, "max": 1000.0, "step": 0.01},
+	{"property": "ai_aggression", "label": "好斗", "group": "性格", "min": -5.0, "max": 5.0, "step": 0.1},
+	{"property": "ai_showmanship", "label": "表现欲", "group": "性格", "min": -5.0, "max": 5.0, "step": 0.1},
+	{"property": "ai_teamwork", "label": "团队意识", "group": "性格", "min": -5.0, "max": 5.0, "step": 0.1},
+	{"property": "ai_composure", "label": "冷静", "group": "性格", "min": -5.0, "max": 5.0, "step": 0.1},
+	{"property": "ai_initiative", "label": "主动性", "group": "性格", "min": -5.0, "max": 5.0, "step": 0.1},
+	{"property": "move_speed", "label": "移动速度", "group": "属性", "min": 0.0, "max": 1000.0, "step": 0.1},
+	{"property": "attack_power", "label": "攻击力", "group": "属性", "min": 0.0, "max": 1000.0, "step": 0.1},
 	{"property": "max_health", "label": "血量", "group": "属性", "min": 1.0, "max": 100000.0, "step": 1.0},
-	{"property": "body_scale", "label": "体型倍率", "group": "属性", "min": 0.05, "max": 5.0, "step": 0.01},
-	{"property": "strike_cooldown", "label": "击打冷却", "group": "属性", "min": 0.0, "max": 10.0, "step": 0.01},
+	{"property": "body_scale", "label": "体型倍率", "group": "属性", "min": 0.05, "max": 5.0, "step": 0.1},
+	{"property": "strike_cooldown", "label": "击打冷却", "group": "属性", "min": 0.0, "max": 10.0, "step": 0.1},
 ]
+## 性格区三列（标签 / 滑块 / 数值）的固定列宽；滑块列吃掉剩余宽度，五轴每行等长对齐。
+const PERSONALITY_LABEL_WIDTH := 56.0
+const PERSONALITY_VALUE_WIDTH := 34.0
 ## “球”页可编辑的球节点参数：属性名、显示标签、类型、分组与输入范围/步长。
 const BALL_TUNE_FIELDS := [
 	{"property": "radius", "label": "球半径", "group": "球体", "type": TYPE_FLOAT, "min": 1.0, "max": 64.0, "step": 0.5},
@@ -81,8 +85,8 @@ const BALL_TUNE_FIELDS := [
 	{"property": "high_speed_deceleration_rate", "label": "高速减速系数", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 50.0, "step": 0.1},
 	{"property": "bounce_wall_speed_bonus", "label": "弹力墙加速", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 2000.0, "step": 5.0},
 	{"property": "trail_enabled", "label": "运动拖尾", "group": "拖尾与外观", "type": TYPE_BOOL},
-	{"property": "trail_duration", "label": "拖尾时长", "group": "拖尾与外观", "type": TYPE_FLOAT, "min": 0.0, "max": 5.0, "step": 0.01},
-	{"property": "trail_width_scale", "label": "拖尾宽度比例", "group": "拖尾与外观", "type": TYPE_FLOAT, "min": 0.0, "max": 5.0, "step": 0.05},
+	{"property": "trail_duration", "label": "拖尾时长", "group": "拖尾与外观", "type": TYPE_FLOAT, "min": 0.0, "max": 5.0, "step": 0.1},
+	{"property": "trail_width_scale", "label": "拖尾宽度比例", "group": "拖尾与外观", "type": TYPE_FLOAT, "min": 0.0, "max": 5.0, "step": 0.1},
 	{"property": "trail_color", "label": "拖尾颜色", "group": "拖尾与外观", "type": TYPE_COLOR},
 	{"property": "overtime_color", "label": "加时赛颜色", "group": "拖尾与外观", "type": TYPE_COLOR},
 ]
@@ -267,10 +271,10 @@ var _attack_power_speed_influence := 0.0
 var _base_knockback_strength := 0.0
 var _knockback_decay_time := 0.0
 var _knockback_stop_speed := 0.0
-var _attack_influence_spin: SpinBox
-var _base_knockback_spin: SpinBox
-var _knockback_decay_time_spin: SpinBox
-var _knockback_stop_speed_spin: SpinBox
+var _attack_influence_field: LabNumberField
+var _base_knockback_field: LabNumberField
+var _knockback_decay_time_field: LabNumberField
+var _knockback_stop_speed_field: LabNumberField
 ## 是否有尚未写回角色表的角色修改（属性、描述、名称、特质或默认技能）。
 var _character_dirty := false
 ## 是否有尚未写回队伍表的队伍修改；_dirty_teams 记录具体需要写回文件的队伍。
@@ -348,7 +352,10 @@ var _character_tag_input: LineEdit
 var _character_trait_effect_option: OptionButton
 var _character_description_input: TextEdit
 var _character_fields_box: VBoxContainer
-var _character_spins := {}
+## 角色属性数值输入框与性格滑块：属性名 → 控件。
+var _character_fields := {}
+var _character_personality_sliders := {}
+var _character_personality_value_labels := {}
 ## 队伍页：队伍选择、名称、三个槽位的角色下拉与成员摘要。
 var _team_option: OptionButton
 var _team_summary_label: Label
@@ -691,43 +698,55 @@ func _build_control_panel(column: VBoxContainer) -> void:
 
 	# 全局参数：收到一个可展开/收起的栏位里，即时作用于本场全部试验单位。
 	var global_params := _make_collapsible_section(box, "全局参数", false)
-	_attack_influence_spin = _add_combat_param_row(
-		global_params, "攻击力球速影响", 0.0, 1.0, 0.01, _attack_power_speed_influence,
+	_attack_influence_field = _add_combat_param_row(
+		global_params, "攻击力球速影响", 0.0, 1.0, 0.1, _attack_power_speed_influence,
 		_on_attack_influence_changed)
-	_attack_influence_spin.allow_greater = false
-	_base_knockback_spin = _add_combat_param_row(
-		global_params, "基础击退参数", 0.0, 1000.0, 0.01, _base_knockback_strength,
+	_attack_influence_field.allow_greater = false
+	_base_knockback_field = _add_combat_param_row(
+		global_params, "基础击退参数", 0.0, 1000.0, 0.1, _base_knockback_strength,
 		_on_base_knockback_changed)
-	_knockback_decay_time_spin = _add_combat_param_row(
-		global_params, "击退衰减时间", 0.0, 5.0, 0.01, _knockback_decay_time,
+	_knockback_decay_time_field = _add_combat_param_row(
+		global_params, "击退衰减时间", 0.0, 5.0, 0.1, _knockback_decay_time,
 		_on_knockback_decay_time_changed)
-	_knockback_stop_speed_spin = _add_combat_param_row(
+	_knockback_stop_speed_field = _add_combat_param_row(
 		global_params, "击退停止速度", 0.0, 1000.0, 1.0, _knockback_stop_speed,
 		_on_knockback_stop_speed_changed)
+
+
+## 创建试验场统一的数值输入框：只接受数字，失焦提交，聚焦时暂停施放者键鼠输入。
+func _make_number_field(
+	min_value: float, max_value: float, step_value: float, initial_value: float,
+	integer_only: bool = false, allow_greater: bool = false, allow_lesser: bool = false
+) -> LabNumberField:
+	var field := LabNumberField.new()
+	field.min_value = min_value
+	field.max_value = max_value
+	field.step = step_value
+	field.integer_only = integer_only
+	field.allow_greater = allow_greater
+	field.allow_lesser = allow_lesser
+	field.custom_minimum_size = Vector2(120.0, 0.0)
+	field.size_flags_horizontal = Control.SIZE_SHRINK_END
+	field.add_theme_font_size_override("font_size", 10)
+	field.value = initial_value
+	field.focus_entered.connect(_on_text_input_focus_entered)
+	field.focus_exited.connect(_on_text_input_focus_exited)
+	return field
 
 
 ## 在控制面板追加一行战斗参数（标签 + 数值框）；返回值便于后续同步显示。
 func _add_combat_param_row(
 	box: VBoxContainer, label_text: String, min_value: float, max_value: float,
 	step: float, initial_value: float, callback: Callable
-) -> SpinBox:
+) -> LabNumberField:
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	row.add_child(_make_row_label(label_text))
-	var spin := SpinBox.new()
-	spin.focus_mode = Control.FOCUS_NONE
-	spin.min_value = min_value
-	spin.max_value = max_value
-	spin.allow_greater = true
-	spin.step = step
-	spin.update_on_text_changed = true
-	spin.custom_minimum_size = Vector2(120.0, 0.0)
-	spin.size_flags_horizontal = Control.SIZE_SHRINK_END
-	spin.add_theme_font_size_override("font_size", 10)
-	spin.value = initial_value
-	spin.value_changed.connect(callback)
-	row.add_child(spin)
-	return spin
+	var field := _make_number_field(
+		min_value, max_value, step, initial_value, false, true)
+	field.value_changed.connect(callback)
+	row.add_child(field)
+	return field
 
 
 ## 修改/信息面板：上方是“角色 / 队伍 / 数值 / 词条 / 简介 / 状态·记录”标签页；技能页另有调整栏位行。
@@ -911,7 +930,7 @@ func _build_character_ui(parent: VBoxContainer) -> void:
 	info_box.add_child(_character_description_input)
 
 	var personality_box := _make_collapsible_section(_character_fields_box, "性格", true)
-	_add_character_number_group(personality_box, "性格")
+	_build_character_personality_controls(personality_box)
 	var attribute_box := _make_collapsible_section(_character_fields_box, "属性", true)
 	_add_character_number_group(attribute_box, "属性")
 
@@ -920,6 +939,58 @@ func _add_character_number_group(parent: VBoxContainer, group_title: String) -> 
 	for info in CHARACTER_NUMBER_FIELDS:
 		if String(info["group"]) == group_title:
 			_add_character_number_row(parent, info)
+
+
+## 性格五轴：每轴一行，统一为固定宽标签列、等长滑块列与固定宽数值列，拖动即时写入角色模板。
+func _build_character_personality_controls(parent: VBoxContainer) -> void:
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 3)
+	parent.add_child(grid)
+	for info in CHARACTER_NUMBER_FIELDS:
+		if String(info["group"]) != "性格":
+			continue
+		var prop_name := String(info["property"])
+		var axis_label := Label.new()
+		axis_label.text = String(info["label"])
+		axis_label.custom_minimum_size = Vector2(PERSONALITY_LABEL_WIDTH, 0.0)
+		axis_label.add_theme_font_size_override("font_size", 10)
+		grid.add_child(axis_label)
+
+		var slider := HSlider.new()
+		slider.min_value = float(info["min"])
+		slider.max_value = float(info["max"])
+		slider.step = float(info["step"])
+		slider.value = 0.0
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		slider.focus_mode = Control.FOCUS_NONE
+		slider.scrollable = false
+		slider.value_changed.connect(_on_character_personality_changed.bind(prop_name))
+		grid.add_child(slider)
+
+		var value_label := Label.new()
+		value_label.text = _format_personality_value(0.0)
+		value_label.custom_minimum_size = Vector2(PERSONALITY_VALUE_WIDTH, 0.0)
+		value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		value_label.add_theme_font_size_override("font_size", 10)
+		grid.add_child(value_label)
+
+		_character_personality_sliders[prop_name] = slider
+		_character_personality_value_labels[prop_name] = value_label
+
+
+func _format_personality_value(value: float) -> String:
+	return ("+" if value >= 0.0 else "-") + ("%.1f" % absf(value))
+
+
+func _on_character_personality_changed(value: float, prop_name: String) -> void:
+	var value_label: Label = _character_personality_value_labels.get(prop_name)
+	if value_label != null:
+		value_label.text = _format_personality_value(value)
+	_on_character_number_changed(value, prop_name)
 
 
 ## 角色页的单行文本输入框：与技能简介、词条共用“聚焦时暂停施放者输入”的焦点回调。
@@ -968,17 +1039,13 @@ func _add_character_number_row(parent: VBoxContainer, info: Dictionary) -> void:
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.add_theme_font_size_override("font_size", 10)
 	row.add_child(label)
-	var spin := SpinBox.new()
-	spin.min_value = float(info["min"])
-	spin.max_value = float(info["max"])
-	spin.step = float(info["step"])
-	spin.update_on_text_changed = true
-	spin.custom_minimum_size = Vector2(120.0, 0.0)
-	spin.size_flags_horizontal = Control.SIZE_SHRINK_END
-	spin.add_theme_font_size_override("font_size", 10)
-	spin.value_changed.connect(_on_character_number_changed.bind(prop_name))
-	row.add_child(spin)
-	_character_spins[prop_name] = spin
+	var step_value := float(info["step"])
+	var field := _make_number_field(
+		float(info["min"]), float(info["max"]), step_value, 0.0,
+		is_equal_approx(step_value, 1.0))
+	field.value_changed.connect(_on_character_number_changed.bind(prop_name))
+	row.add_child(field)
+	_character_fields[prop_name] = field
 
 
 ## 切换标签时只在技能编辑页显示“调整栏位”；角色、队伍与状态/记录页不显示。
@@ -1454,7 +1521,7 @@ func _on_attack_influence_changed(value: float) -> void:
 		return
 	_attack_power_speed_influence = value
 	_apply_combat_values()
-	_tune_notice = "已应用：攻击力球速影响 = %.2f（仅本次技能试验场）" % value
+	_tune_notice = "已应用：攻击力球速影响 = %s（仅本次技能试验场）" % _format_seconds(value)
 	_refresh_tuning_status()
 
 
@@ -1463,7 +1530,7 @@ func _on_base_knockback_changed(value: float) -> void:
 		return
 	_base_knockback_strength = value
 	_apply_combat_values()
-	_tune_notice = "已应用：基础击退参数 = %.2f（仅本次技能试验场）" % value
+	_tune_notice = "已应用：基础击退参数 = %s（仅本次技能试验场）" % _format_seconds(value)
 	_refresh_tuning_status()
 
 
@@ -1472,7 +1539,7 @@ func _on_knockback_decay_time_changed(value: float) -> void:
 		return
 	_knockback_decay_time = value
 	_apply_combat_values()
-	_tune_notice = "已应用：击退衰减时间 = %.2f（仅本次技能试验场）" % value
+	_tune_notice = "已应用：击退衰减时间 = %s（仅本次技能试验场）" % _format_seconds(value)
 	_refresh_tuning_status()
 
 
@@ -1481,7 +1548,7 @@ func _on_knockback_stop_speed_changed(value: float) -> void:
 		return
 	_knockback_stop_speed = value
 	_apply_combat_values()
-	_tune_notice = "已应用：击退停止速度 = %.2f（仅本次技能试验场）" % value
+	_tune_notice = "已应用：击退停止速度 = %s（仅本次技能试验场）" % _format_seconds(value)
 	_refresh_tuning_status()
 
 
@@ -1553,18 +1620,12 @@ func _add_ball_field_row(info: Dictionary) -> void:
 		picker.color_changed.connect(_on_ball_color_changed.bind(prop_name))
 		row.add_child(picker)
 		return
-	var spin := SpinBox.new()
-	spin.min_value = float(info.get("min", 0.0))
-	spin.max_value = float(info.get("max", 1000000.0))
-	spin.allow_greater = true
-	spin.step = float(info.get("step", 0.01))
-	spin.update_on_text_changed = true
-	spin.custom_minimum_size = Vector2(120.0, 0.0)
-	spin.size_flags_horizontal = Control.SIZE_SHRINK_END
-	spin.add_theme_font_size_override("font_size", 10)
-	spin.value = float(current) if current is float or current is int else 0.0
-	spin.value_changed.connect(_on_ball_value_changed.bind(prop_name))
-	row.add_child(spin)
+	var initial_value := float(current) if current is float or current is int else 0.0
+	var field := _make_number_field(
+		float(info.get("min", 0.0)), float(info.get("max", 1000000.0)),
+		float(info.get("step", 0.1)), initial_value, false, true)
+	field.value_changed.connect(_on_ball_value_changed.bind(prop_name))
+	row.add_child(field)
 
 
 func _on_ball_value_changed(value: float, prop_name: String) -> void:
@@ -1830,22 +1891,13 @@ func _add_tune_field_row(skill: Skill, info: Dictionary, parent: Control) -> voi
 		checkbox.toggled.connect(_on_tune_bool_changed.bind(prop_name, skill.id))
 		row.add_child(checkbox)
 		return
-	var spin := SpinBox.new()
-	spin.min_value = -1000000.0
-	spin.max_value = 1000000.0
-	spin.allow_greater = true
-	spin.allow_lesser = true
-	spin.step = 1.0 if prop_type == TYPE_INT else 0.01
-	if prop_type == TYPE_INT:
-		spin.rounded = true
 	# 输入时就提交，不用回车或点别处；否则改完直接去放技能仍会用旧值。
-	spin.update_on_text_changed = true
-	spin.custom_minimum_size = Vector2(120.0, 0.0)
-	spin.size_flags_horizontal = Control.SIZE_SHRINK_END
-	spin.add_theme_font_size_override("font_size", 10)
-	spin.value = float(_get_tune_value(skill, prop_name))
-	spin.value_changed.connect(_on_tune_value_changed.bind(prop_name, prop_type, skill.id))
-	row.add_child(spin)
+	var is_integer := prop_type == TYPE_INT
+	var field := _make_number_field(
+		-1000000.0, 1000000.0, 1.0 if is_integer else 0.1,
+		float(_get_tune_value(skill, prop_name)), is_integer, true, true)
+	field.value_changed.connect(_on_tune_value_changed.bind(prop_name, prop_type, skill.id))
+	row.add_child(field)
 
 
 func _append_tag_row(skill: Skill, text: String) -> LineEdit:
@@ -1871,7 +1923,7 @@ func _append_tag_row(skill: Skill, text: String) -> LineEdit:
 	return input
 
 
-## 编辑词条或简介文本框时暂停施放者的键鼠输入，避免输入字母时同时移动或释放技能；离开文本框后恢复。
+## 编辑文本或数值输入框时暂停施放者的键鼠输入，避免输入时同时移动或释放技能；离开输入框后恢复。
 func _on_text_input_focus_entered() -> void:
 	_view_pan_restore_player_input = false
 	if _pitch != null and is_instance_valid(_pitch) and _pitch.player != null:
@@ -2484,9 +2536,18 @@ func _refresh_character_fields() -> void:
 		_character_description_input.text = character.description
 		for info in CHARACTER_NUMBER_FIELDS:
 			var prop_name := String(info["property"])
-			var spin := _character_spins.get(prop_name) as SpinBox
-			if spin != null:
-				spin.set_value_no_signal(float(character.get(prop_name)))
+			var raw_value := float(character.get(prop_name))
+			if String(info["group"]) == "性格":
+				var slider := _character_personality_sliders.get(prop_name) as HSlider
+				if slider != null:
+					slider.set_value_no_signal(raw_value)
+				var value_label := _character_personality_value_labels.get(prop_name) as Label
+				if value_label != null:
+					value_label.text = _format_personality_value(raw_value)
+			else:
+				var field := _character_fields.get(prop_name) as LabNumberField
+				if field != null:
+					field.set_value_no_signal(raw_value)
 	else:
 		_character_id_input.text = ""
 		_character_name_input.text = ""
@@ -3311,6 +3372,11 @@ func _on_teammate_toggled(pressed: bool) -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var button_event := event as InputEventMouseButton
+		if (
+			button_event.pressed
+			and button_event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]
+		):
+			_release_text_focus_outside(button_event.position)
 		if _handle_view_pan_button(button_event):
 			get_viewport().set_input_as_handled()
 			return
@@ -3332,6 +3398,21 @@ func _input(event: InputEvent) -> void:
 		if key_event.physical_keycode == KEY_R or key_event.keycode == KEY_R:
 			_on_reset_pressed()
 			get_viewport().set_input_as_handled()
+
+
+## 点击当前文本框或数值输入框以外的地方时释放焦点，触发提交与退出编辑。
+func _release_text_focus_outside(click_position: Vector2) -> void:
+	var focus_owner := get_viewport().gui_get_focus_owner()
+	if focus_owner == null:
+		return
+	if not (focus_owner is LineEdit or focus_owner is TextEdit):
+		return
+	var focus_control := focus_owner as Control
+	if focus_control == null:
+		return
+	if focus_control.get_global_rect().has_point(click_position):
+		return
+	focus_control.release_focus()
 
 
 ## 鼠标在球场区域滚动滚轮缩放视角：上滚拉近、下滚回到默认取景；右侧面板与文本框上的滚轮不处理。

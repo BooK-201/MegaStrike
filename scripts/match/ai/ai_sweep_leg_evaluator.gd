@@ -30,7 +30,8 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		ai._offer_skill(
 			slot, heading, skill_name, target_label, purpose, value, action_text,
 			float(option["floor"]), bool(option.get("ball_contact", false)), false,
-			option.get("actual_ball_contact") as ActualBallContact)
+			option.get("actual_ball_contact") as ActualBallContact,
+			option.get("contributions", []))
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -70,12 +71,14 @@ func _choose_sweep_leg_option(
 		ball_value = float(ball_route["value"])
 
 	var best := {}
-	var best_value := -INF
+	var best_weighted := -INF
 	var saw_target := ball_in_range
 	var strongest_enemy_value := 0.0
 	var strongest_enemy_direction := Vector2.ZERO
 	var strongest_enemy_label := "敌"
+	var strongest_enemy_purpose := "打血量"
 	var assist_enemy_value := 0.0
+	var assist_contributions: Array = []
 
 	for other in world.units:
 		if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
@@ -88,15 +91,23 @@ func _choose_sweep_leg_option(
 		var advantage := ai._evaluate_enemy_skill_advantage(
 			world, other, sweep.get_damage(self_state.unit), true, ai.heavy_punch_ball_range)
 		var enemy_value := float(advantage["value"])
+		var enemy_purpose := String(advantage["purpose"])
 		var enemy_direction := _radial_direction(offset, self_state)
 		if enemy_value > strongest_enemy_value:
 			assist_enemy_value += strongest_enemy_value * 0.6
+			if strongest_enemy_value > 0.0:
+				assist_contributions.append({
+					"purpose": strongest_enemy_purpose,
+					"value": strongest_enemy_value * 0.6})
 			strongest_enemy_value = enemy_value
 			strongest_enemy_direction = enemy_direction
+			strongest_enemy_purpose = enemy_purpose
 			var target_name := other.unit.display_name if other.unit != null else ""
 			strongest_enemy_label = "敌" if target_name.is_empty() else "敌·%s" % target_name
 		else:
 			assist_enemy_value += enemy_value * 0.6
+			assist_contributions.append({
+				"purpose": enemy_purpose, "value": enemy_value * 0.6})
 
 	if strongest_enemy_value > 0.0:
 		var gross := strongest_enemy_value + ball_value
@@ -108,20 +119,35 @@ func _choose_sweep_leg_option(
 					ActualBallContact.Kind.INCIDENTAL,
 					String(ball_route.get("purpose", "")))
 			var label := strongest_enemy_label if contact == null else strongest_enemy_label + "+球"
-			best = {
-				"direction": strongest_enemy_direction,
-				"score": gross,
-				"purpose": "打血量",
-				"target_label": label,
-				"floor": AiController.SKILL_MIN_ADVANTAGE,
-				"ball_contact": false,
-				"actual_ball_contact": contact,
-			}
-			best_value = gross
+			var contributions: Array = [{
+				"purpose": strongest_enemy_purpose, "value": strongest_enemy_value}]
+			if ball_in_range and not String(ball_route.get("purpose", "")).is_empty() \
+					and ball_value > 0.0:
+				contributions.append({
+					"purpose": String(ball_route["purpose"]), "value": ball_value})
+			var candidate_weighted := ai.get_personality_weighted_value(
+				strongest_enemy_purpose, "扫堂腿", gross, contributions)
+			if gross >= AiController.SKILL_MIN_ADVANTAGE and candidate_weighted > best_weighted:
+				best = {
+					"direction": strongest_enemy_direction,
+					"score": gross,
+					"purpose": "打血量",
+					"target_label": label,
+					"floor": AiController.SKILL_MIN_ADVANTAGE,
+					"ball_contact": false,
+					"actual_ball_contact": contact,
+					"contributions": contributions,
+				}
+				best_weighted = candidate_weighted
 
 	if ball_in_range and not String(ball_route.get("purpose", "")).is_empty():
 		var gross := ball_value + assist_enemy_value
-		if gross >= ball_floor and gross > best_value:
+		var contributions: Array = [{
+			"purpose": String(ball_route["purpose"]), "value": ball_value}]
+		contributions.append_array(assist_contributions)
+		var candidate_weighted := ai.get_personality_weighted_value(
+			String(ball_route["purpose"]), "扫堂腿", gross, contributions)
+		if gross >= ball_floor and candidate_weighted > best_weighted:
 			var contact := _make_ball_contact(
 				predicted_ball, ball_direction, sweep, self_state.unit,
 				ActualBallContact.Kind.PRIMARY,
@@ -134,8 +160,9 @@ func _choose_sweep_leg_option(
 				"floor": ball_floor,
 				"ball_contact": true,
 				"actual_ball_contact": contact,
+				"contributions": contributions,
 			}
-			best_value = gross
+			best_weighted = candidate_weighted
 
 	if best.is_empty():
 		if saw_target:

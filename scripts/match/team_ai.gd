@@ -124,6 +124,6 @@ func _claim_distance(world: WorldView, controller: AiController) -> float:
 			touch_time = float(touch["time"])
 	if touch_time == INF:
 		return INF
-	# 主动性越低，等效认领成本越高；默认 1 时与原“谁更近谁追球”的排序方向一致。
+	# 主动性轴决定认领成本的倍率：正极更主动、负极更愿意让队友处理；中性为 1。
 	var effective_distance := touch_time * maxf(snapshot.move_speed, 0.001)
-	return effective_distance / clampf(controller.chase_priority, 0.05, 1.0)
+	return effective_distance / maxf(controller.get_claim_priority(), 0.001)

@@ -30,7 +30,8 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 		ai._offer_skill(
 			slot, heading, skill_name, target_label, purpose, value, action_text,
 			float(option["floor"]), bool(option.get("ball_contact", false)), false,
-			option.get("actual_ball_contact") as ActualBallContact)
+			option.get("actual_ball_contact") as ActualBallContact,
+			option.get("contributions", []))
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -58,7 +59,7 @@ func _choose_heavy_punch_option(
 	var velocity_scale := clampf(1.0 - ai.prediction_error, 0.0, 1.0)
 	var ball_floor := maxf(AiController.SKILL_MIN_ADVANTAGE, maxf(ai.missile_min_ball_score, 0.0))
 	var best := {}
-	var best_value := -INF
+	var best_weighted := -INF
 	var saw_enemy := false
 	var saw_invulnerable := false
 	var predicted_ball := world.predict_ball_position(lead, velocity_scale)
@@ -75,6 +76,7 @@ func _choose_heavy_punch_option(
 				var route_value := float(route["value"])
 				if not String(route["purpose"]).is_empty():
 					var enemy_value := 0.0
+					var enemy_contributions: Array = []
 					for other in world.units:
 						if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
 							continue
@@ -84,9 +86,17 @@ func _choose_heavy_punch_option(
 							continue
 						var blast := ai._evaluate_enemy_skill_advantage(
 							world, other, punch.get_damage(self_state.unit), true, ai.heavy_punch_ball_range)
-						enemy_value += float(blast["value"]) * 0.6
+						var blast_value := float(blast["value"]) * 0.6
+						enemy_value += blast_value
+						enemy_contributions.append({
+							"purpose": String(blast["purpose"]), "value": blast_value})
 					var gross := route_value + enemy_value
-					if gross >= ball_floor and gross > best_value:
+					var contributions: Array = [{
+						"purpose": String(route["purpose"]), "value": route_value}]
+					contributions.append_array(enemy_contributions)
+					var candidate_weighted := ai.get_personality_weighted_value(
+						String(route["purpose"]), "重拳", gross, contributions)
+					if gross >= ball_floor and candidate_weighted > best_weighted:
 						var contact := ActualBallContact.make(
 							true, 1.0, predicted_ball, heading, punch.get_ball_kick_speed(self_state.unit),
 							ActualBallContact.Kind.PRIMARY,
@@ -102,8 +112,9 @@ func _choose_heavy_punch_option(
 							"ball_value": route_value,
 							"enemy_value": enemy_value,
 							"actual_ball_contact": contact,
+							"contributions": contributions,
 						}
-						best_value = gross
+						best_weighted = candidate_weighted
 
 	for other in world.units:
 		if other.team == ai.team or other.unit == ai.unit:
@@ -129,17 +140,26 @@ func _choose_heavy_punch_option(
 		var gross := float(advantage["value"])
 		var contact: ActualBallContact = null
 		var ball_value := 0.0
+		var contributions: Array = [{
+			"purpose": String(advantage["purpose"]), "value": float(advantage["value"])}]
 		if not world.ball_attack_protected and _point_in_punch_rect(
 			self_state.position, heading, predicted_ball, world.ball_radius, reach, width):
 			var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
 			ball_value = float(route["value"])
 			gross += ball_value
+			if not String(route["purpose"]).is_empty() and ball_value > 0.0:
+				contributions.append({
+					"purpose": String(route["purpose"]), "value": ball_value})
 			contact = ActualBallContact.make(
 				true, 1.0, predicted_ball, heading, punch.get_ball_kick_speed(self_state.unit),
 				ActualBallContact.Kind.INCIDENTAL,
 				ActualBallContact.Source.AREA_SWEEP, true)
 			contact.purpose = String(route["purpose"])
-		if gross < AiController.SKILL_MIN_ADVANTAGE or gross <= best_value:
+		if gross < AiController.SKILL_MIN_ADVANTAGE:
+			continue
+		var candidate_weighted := ai.get_personality_weighted_value(
+			String(advantage["purpose"]), "重拳", gross, contributions)
+		if candidate_weighted <= best_weighted:
 			continue
 		var label := "敌" if contact == null else "敌+球"
 		var target_name := other.unit.display_name if other.unit != null else ""
@@ -155,8 +175,9 @@ func _choose_heavy_punch_option(
 			"ball_value": ball_value,
 			"enemy_value": float(advantage["value"]),
 			"actual_ball_contact": contact,
+			"contributions": contributions,
 		}
-		best_value = gross
+		best_weighted = candidate_weighted
 
 	if best.is_empty():
 		if saw_enemy:

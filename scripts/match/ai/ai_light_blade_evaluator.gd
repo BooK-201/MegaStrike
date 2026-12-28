@@ -43,7 +43,7 @@ func evaluate(world: WorldView, self_state: WorldView.UnitSnapshot) -> void:
 			slot, heading, skill_name, target_label, purpose, value,
 			"光之刃·%s·%s(%.2f)" % [purpose, target_label, value],
 			float(option["floor"]), bool(option.get("ball_contact", false)), false,
-			ball_contact)
+			ball_contact, option.get("contributions", []))
 		return
 	if not has_slot:
 		ai._clear_skill_decision(skill_name)
@@ -93,6 +93,7 @@ func _choose_light_blade_option(
 		var first_purpose := ""
 		var first_target := ""
 		var enemy_count := 0
+		var enemy_contributions: Array = []
 		for other in world.units:
 			if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
 				continue
@@ -102,7 +103,10 @@ func _choose_light_blade_option(
 			var advantage := ai._evaluate_enemy_skill_advantage(
 				world, other, blade.get_damage(self_state.unit) + (6.0 if other.frozen else 0.0), true,
 				ai.heavy_punch_ball_range)
-			gross += float(advantage["value"]) * (1.0 if enemy_count == 0 else 0.64)
+			var advantage_value := float(advantage["value"]) * (1.0 if enemy_count == 0 else 0.64)
+			gross += advantage_value
+			enemy_contributions.append({
+				"purpose": String(advantage["purpose"]), "value": advantage_value})
 			if enemy_count == 0:
 				first_purpose = String(advantage["purpose"])
 				first_target = "敌·%s" % (other.unit.display_name if other.unit != null else "")
@@ -126,6 +130,9 @@ func _choose_light_blade_option(
 			continue
 		if value <= best_value:
 			continue
+		var contributions: Array = enemy_contributions.duplicate()
+		if not route_purpose.is_empty() and route_value > 0.0:
+			contributions.append({"purpose": route_purpose, "value": route_value})
 		best = {
 			"direction": direction,
 			"score": value,
@@ -139,6 +146,7 @@ func _choose_light_blade_option(
 			"velocity_scale": velocity_scale,
 			"route_value": route_value,
 			"ball_purpose": route_purpose,
+			"contributions": contributions,
 		}
 		best_value = value
 	if best.is_empty():

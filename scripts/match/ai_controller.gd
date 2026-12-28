@@ -84,12 +84,13 @@ var _pending_skill_events: Array[Dictionary] = []
 ## 本帧各技能评估器提交的候选行动；统一按目的权重与温度抽样后只执行一项。
 var _skill_offers: Array[Dictionary] = []
 
-## AI 性格四轴，取值 0..1；由角色模板快照注入，仅影响 AI 的决策权重与温度。
-var personality_aggression := 0.5
-var personality_showmanship := 0.5
-var personality_teamwork := 0.5
-var personality_composure := 0.5
-## AI 能力四轴，取值 0..1（中性默认见 ABILITY_NEUTRAL）；与性格四轴、单位属性相互独立。
+## AI 性格五轴，双极刻度 -5..+5、0 中性；由角色模板快照注入，仅影响 AI 的决策权重与温度。
+var personality_aggression := 0.0
+var personality_showmanship := 0.0
+var personality_teamwork := 0.0
+var personality_composure := 0.0
+var personality_initiative := 0.0
+## AI 能力四轴，取值 0..1（中性默认见 ABILITY_NEUTRAL）；与性格五轴、单位属性相互独立。
 ## 由 Pitch 在比赛侧解析后注入，控制器不读取 RunState 或 TournamentState。
 var ability_reaction_speed := 0.5
 var ability_observation := 0.5
@@ -107,8 +108,6 @@ var _reaction_delay_scale := 1.0
 var _contact_error_scale := 1.0
 var _projectile_error_scale := 1.0
 var _decision_error_sigma := 0.0
-## 动态球权认领的主动性倍率；越低，队伍越倾向让其他队友去追球。
-var chase_priority := 1.0
 ## 当前帧决策温度（供观察调试）；温度越高，越可能在接近的方案中选择非最高收益者。
 var debug_decision_temperature := 0.0
 ## 本帧选中的候选在决策能力收益估计误差下的记录（只读观测；与性格权重、温度分开）。
@@ -119,6 +118,14 @@ var debug_decision_weighted_score := 0.0
 ## 短期意愿：上一技能目的与剩余的保持时间（秒）。
 var _last_action_purpose := ""
 var _intent_hold_left := 0.0
+## 每个技能上一次未发原因文本；与去重键一起用于跳过重复的调试文本刷新。
+var _last_skip_texts: Dictionary = {}
+## 冷却中原因文本缓存（按栏位记录显示到十分位后的数值与文本），避免每帧做浮点格式化。
+var _cooldown_text_cache: Dictionary = {}
+## 同帧瞄准误差摆动缓存：时间、相位与敌方难度误差角。
+var _aim_error_cached_time := -1.0
+var _aim_error_cached_phase := 0.0
+var _aim_error_cached_angle := 0.0
 ## 受伤后的短暂还手倾向；_last_health 只在单场/单控制器生命周期内使用。
 var _retaliation_time_left := 0.0
 var _last_health := -1.0
@@ -227,6 +234,68 @@ const ABILITY_PROJECTILE_ERROR_SCALE_HIGH := 0.75
 const ABILITY_DECISION_ERROR_SIGMA_MAX := 0.24
 const ABILITY_DECISION_ERROR_SIGMA_MIN := 0.008
 const ABILITY_DECISION_ERROR_MAX_RATIO := 0.35
+## 性格双极刻度：-5..+5，0 中性；响应曲线中段平缓、两端更陡（|t|^1.5）。
+const PERSONALITY_MIN := -5.0
+const PERSONALITY_MAX := 5.0
+const PERSONALITY_CURVE_POWER := 1.5
+## 性格目的权重为对数系数（乘法对称，中性 1.0）；单候选总对数权重与最终倍率保持宽松上限。
+const PERSONALITY_WEIGHT_LOG_LIMIT := 1.2
+const PERSONALITY_MULTIPLIER_MIN := 0.2
+const PERSONALITY_MULTIPLIER_MAX := 5.0
+## 所有技能对表现欲的通用偏好系数；普通击打本身在目的表中带反向系数。
+const PERSONALITY_SKILL_SHOWMANSHIP := 0.25
+## 主动性对球权认领成本的对数倍率系数：正极更主动、负极更愿意让队友处理。
+const INITIATIVE_CLAIM_LOG_COEFFICIENT := 0.65
+## 目的权重表：通用目的 -> {性格轴: 对数系数}；覆盖全部评估器可能产出的目的。
+const PERSONALITY_PURPOSE_WEIGHTS := {
+	"射门": {"showmanship": 0.70, "aggression": 0.25},
+	"范围爆发": {"showmanship": 0.70, "aggression": 0.25},
+	"打血量": {"aggression": 0.70, "composure": -0.20},
+	"打失衡": {"aggression": 0.70, "composure": -0.20},
+	"追击": {"aggression": 0.70, "composure": -0.20},
+	"压制防线": {"aggression": 0.70, "composure": -0.20},
+	"争抢干扰": {"aggression": 0.70, "composure": -0.20},
+	"争抢球权": {"aggression": 0.55, "teamwork": 0.30, "initiative": 0.25, "composure": -0.15},
+	"抢占球权": {"aggression": 0.55, "teamwork": 0.30, "initiative": 0.25, "composure": -0.15},
+	"推进": {"initiative": 0.60, "teamwork": 0.30, "aggression": 0.15},
+	"解围": {"teamwork": 0.65, "composure": 0.30},
+	"保护球门": {"teamwork": 0.65, "composure": 0.30},
+	"挡球保护": {"teamwork": 0.65, "composure": 0.30},
+	"回防": {"teamwork": 0.65, "composure": 0.30},
+	"接应来球": {"teamwork": 0.50, "composure": 0.25, "initiative": 0.25},
+	"前插接应": {"teamwork": 0.50, "composure": 0.25, "initiative": 0.25},
+	"机动占位": {"teamwork": 0.50, "composure": 0.25, "initiative": 0.25},
+	"回位": {"teamwork": 0.55, "composure": 0.30, "initiative": -0.15},
+	"布置": {"teamwork": 0.50, "composure": 0.25, "initiative": 0.10},
+	"布置火力": {"teamwork": 0.50, "composure": 0.25, "initiative": 0.10},
+	"封锁球路": {"teamwork": 0.50, "composure": 0.25, "initiative": 0.10},
+	"治疗支援": {"teamwork": 0.70, "composure": 0.25, "showmanship": -0.15},
+	"范围冰冻": {"teamwork": 0.55, "composure": 0.30, "aggression": -0.20},
+	"范围压制": {"teamwork": 0.55, "composure": 0.30, "aggression": -0.20},
+	"穿刺压制": {"aggression": 0.60, "showmanship": 0.25},
+	"灼伤压制": {"aggression": 0.60, "showmanship": 0.25},
+	"远程压制": {"aggression": 0.60, "showmanship": 0.25},
+	"突击压制": {"aggression": 0.60, "showmanship": 0.25},
+	"穿透压制": {"aggression": 0.60, "showmanship": 0.25},
+	"干扰": {"showmanship": 0.55, "aggression": 0.35},
+	"来回干扰": {"showmanship": 0.55, "aggression": 0.35},
+	"球路干扰": {"showmanship": 0.55, "aggression": 0.30},
+	"回收球权": {"teamwork": 0.55, "aggression": 0.25, "initiative": 0.20},
+	"团队加速": {"teamwork": 0.60, "initiative": 0.20},
+	"普通击打": {"showmanship": -0.25},
+	"团队让球": {"teamwork": 0.60, "initiative": -0.25, "composure": 0.10},
+	"冲刺": {"aggression": 0.40, "showmanship": 0.20},
+	"长距离机动": {"initiative": 0.45, "teamwork": 0.15},
+	"拉拽干扰": {"aggression": 0.45, "initiative": 0.25},
+	"移动": {"initiative": 0.45, "teamwork": 0.15},
+}
+## 冷静轴的温度与压力分段端点：中性 0 对齐旧 0.5 默认。
+const PERSONALITY_TEMPERATURE_NEUTRAL := 0.265
+const PERSONALITY_TEMPERATURE_CALM := 0.055
+const PERSONALITY_TEMPERATURE_HOT := 0.56
+const PERSONALITY_PRESSURE_NEUTRAL := 0.575
+const PERSONALITY_PRESSURE_CALM := 0.25
+const PERSONALITY_PRESSURE_HOT := 1.10
 ## 飞弹瞄准固定点迭代次数；少量迭代即可覆盖常见球速与目标移动。
 const MISSILE_AIM_ITERATIONS := 6
 
@@ -313,13 +382,38 @@ func _init() -> void:
 ## 从角色模板快照注入 AI 性格；不修改角色数值、技能或输入。
 func configure_personality(
 	aggression: float, showmanship: float, teamwork: float, composure: float,
-	claim_priority: float = 1.0
+	initiative: float = 0.0
 ) -> void:
-	personality_aggression = clampf(aggression, 0.0, 1.0)
-	personality_showmanship = clampf(showmanship, 0.0, 1.0)
-	personality_teamwork = clampf(teamwork, 0.0, 1.0)
-	personality_composure = clampf(composure, 0.0, 1.0)
-	chase_priority = clampf(claim_priority, 0.05, 1.0)
+	personality_aggression = clampf(aggression, PERSONALITY_MIN, PERSONALITY_MAX)
+	personality_showmanship = clampf(showmanship, PERSONALITY_MIN, PERSONALITY_MAX)
+	personality_teamwork = clampf(teamwork, PERSONALITY_MIN, PERSONALITY_MAX)
+	personality_composure = clampf(composure, PERSONALITY_MIN, PERSONALITY_MAX)
+	personality_initiative = clampf(initiative, PERSONALITY_MIN, PERSONALITY_MAX)
+
+
+## 单轴双极性格值归一化为 -1..1 的响应强度：中段平缓、两端更陡；0 严格中性。
+func get_personality_unit(axis: String) -> float:
+	var value := 0.0
+	match axis:
+		"aggression":
+			value = personality_aggression
+		"showmanship":
+			value = personality_showmanship
+		"teamwork":
+			value = personality_teamwork
+		"composure":
+			value = personality_composure
+		"initiative":
+			value = personality_initiative
+	var t := clampf(value / PERSONALITY_MAX, -1.0, 1.0)
+	if is_zero_approx(t):
+		return 0.0
+	return signf(t) * pow(absf(t), PERSONALITY_CURVE_POWER)
+
+
+## 主动性轴对应的球权认领倍率；中性 1，正极更主动，负极更愿意让队友处理。
+func get_claim_priority() -> float:
+	return exp(INITIATIVE_CLAIM_LOG_COEFFICIENT * get_personality_unit("initiative"))
 
 
 ## 注入基础预测/瞄准误差（原有敌方难度参数）；与能力修正分开保存，重复调用不叠加。
@@ -422,9 +516,10 @@ func get_ability_individual_offset_dict() -> Dictionary:
 
 ## 供 AI 调试与观察场读取的性格/当前温度摘要；只读，不参与决策。
 func get_personality_debug_text() -> String:
-	return "性格 好斗%.2f 表现%.2f 团队%.2f 冷静%.2f · 温度%.2f" % [
+	return "性格 好斗%.1f 表现%.1f 团队%.1f 冷静%.1f 主动%.1f · 温度%.2f" % [
 		personality_aggression, personality_showmanship,
-		personality_teamwork, personality_composure, debug_decision_temperature]
+		personality_teamwork, personality_composure, personality_initiative,
+		debug_decision_temperature]
 
 
 ## 供 AI 调试与观察场读取的能力与最终误差摘要；只读，不参与决策。
@@ -646,7 +741,14 @@ func _skill_block_reason(self_state: WorldView.UnitSnapshot, slot: int) -> Strin
 	if self_state.skill_active[slot]:
 		return "生效中"
 	if self_state.skill_cooldown_left[slot] > 0.0:
-		return "冷却%.1fs" % self_state.skill_cooldown_left[slot]
+		var cooldown := self_state.skill_cooldown_left[slot]
+		var rounded_tenths := int(round(cooldown * 10.0))
+		var cached: Dictionary = _cooldown_text_cache.get(slot, {})
+		if int(cached.get("tenths", -1)) == rounded_tenths:
+			return String(cached.get("text", ""))
+		var text := "冷却%.1fs" % cooldown
+		_cooldown_text_cache[slot] = {"tenths": rounded_tenths, "text": text}
+		return text
 
 	var skill := self_state.skills[slot] if slot < self_state.skills.size() else null
 	if skill is OverdriveSkill and slot < self_state.skill_heat.size():
@@ -696,7 +798,7 @@ func _offer_skill(
 	slot: int, direction: Vector2, skill_name: String, target_label: String,
 	purpose: String, value: float, action_text: String, floor: float = SKILL_MIN_ADVANTAGE,
 	ball_contact: bool = false, release: bool = false,
-	actual_ball_contact: ActualBallContact = null
+	actual_ball_contact: ActualBallContact = null, contributions: Array = []
 ) -> void:
 	_skill_offers.append({
 		"slot": slot,
@@ -711,6 +813,7 @@ func _offer_skill(
 		"ball_contact": ball_contact,
 		"release": release,
 		"actual_ball_contact": actual_ball_contact,
+		"contributions": contributions,
 	})
 
 
@@ -857,11 +960,15 @@ func _evaluate_skills(
 		var candidate: Dictionary = candidates[index]
 		var purpose := "普通击打"
 		var skill_name := "普通击打"
+		var contributions: Array = []
 		var kind := String(candidate["kind"])
 		if kind == "skill":
 			var skill_offer: Dictionary = _skill_offers[int(candidate["offer_index"])]
 			purpose = String(skill_offer["purpose"])
 			skill_name = String(skill_offer["skill_name"])
+			var raw_contributions: Variant = skill_offer.get("contributions", [])
+			if raw_contributions is Array:
+				contributions = raw_contributions
 		elif kind == "defer":
 			purpose = "团队让球"
 			skill_name = "团队让球"
@@ -871,12 +978,15 @@ func _evaluate_skills(
 		var estimated_raw := maxf(raw, 0.0) * (1.0 + estimate_ratio)
 		candidate["decision_error_ratio"] = estimate_ratio
 		candidate["estimated_raw"] = estimated_raw
+		var personality_multiplier := _personality_multiplier(purpose, skill_name, contributions)
+		candidate["personality_multiplier"] = personality_multiplier
 		if kind == "skill":
 			var annotated_offer: Dictionary = _skill_offers[int(candidate["offer_index"])]
 			annotated_offer["decision_error_sigma"] = decision_sigma
 			annotated_offer["decision_error_ratio"] = estimate_ratio
 			annotated_offer["estimated_score"] = estimated_raw
-		var weighted := estimated_raw * _personality_multiplier(purpose, skill_name)
+			annotated_offer["personality_multiplier"] = personality_multiplier
+		var weighted := estimated_raw * personality_multiplier
 		var gumbel := _decision_gumbel(String(candidate["key"]), world.elapsed_time)
 		var sampled := weighted + debug_decision_temperature * gumbel
 		candidate["weighted"] = weighted
@@ -951,13 +1061,13 @@ func _apply_own_goal_risk(world: WorldView, offer: Dictionary) -> void:
 ## 性格对软风险的重视倍率；硬风险不受性格影响。团队意识/冷静越高越保守，
 ## 表现欲只在候选本身有正面收益时允许更多风险，不做角色专属分支。
 func _own_goal_risk_weight(raw_value: float) -> float:
-	var team_drive := clampf(personality_teamwork, 0.0, 1.0)
-	var calm := clampf(personality_composure, 0.0, 1.0)
-	var show := clampf(personality_showmanship, 0.0, 1.0)
-	var weight := 0.8 + team_drive * 0.3 + calm * 0.2
+	var team_drive := get_personality_unit("teamwork")
+	var calm := get_personality_unit("composure")
+	var show := get_personality_unit("showmanship")
+	var weight := 1.0 + team_drive * 0.20 + calm * 0.15
 	if raw_value >= SKILL_MIN_ADVANTAGE:
-		weight -= show * 0.15
-	return clampf(weight, 0.72, 1.25)
+		weight -= show * 0.12
+	return clampf(weight, 0.55, 1.55)
 
 
 ## 报告未选中的技能候选：硬风险或风险扣分后低于门槛记为 own_goal_risk，否则按实际落选原因记录。
@@ -1021,6 +1131,17 @@ func _annotate_last_skill_event(offer: Dictionary, weighted: float, temperature:
 	event["decision_error_sigma"] = float(offer.get("decision_error_sigma", _decision_error_sigma))
 	event["decision_error_ratio"] = float(offer.get("decision_error_ratio", 0.0))
 	event["estimated_score"] = float(offer.get("estimated_score", offer["value"]))
+	event["personality_multiplier"] = float(offer.get("personality_multiplier", 1.0))
+	var contribution_copy: Array = []
+	var raw_contributions: Variant = offer.get("contributions", [])
+	if raw_contributions is Array:
+		for entry in raw_contributions:
+			if entry is Dictionary:
+				contribution_copy.append({
+					"purpose": String(entry.get("purpose", "")),
+					"value": float(entry.get("value", 0.0)),
+				})
+	event["weighted_contributions"] = contribution_copy
 	event["weighted_score"] = weighted
 	event["temperature"] = temperature
 	for key in [
@@ -1080,53 +1201,63 @@ func _teammate_can_strike_ball(world: WorldView) -> bool:
 	return false
 
 
-## 性格对目的收益的权重，以及短期意愿/受伤还手的小幅加成。返回约 0.72..1.35 的倍率。
-func _personality_multiplier(purpose: String, skill_name: String) -> float:
-	var aggression := (personality_aggression - 0.5) * 2.0
-	var show := (personality_showmanship - 0.5) * 2.0
-	var team_drive := (personality_teamwork - 0.5) * 2.0
-	var calm := (personality_composure - 0.5) * 2.0
-	var mult := 1.0
-	match purpose:
-		"射门":
-			mult += show * 0.20 + aggression * 0.08
-		"范围爆发":
-			mult += show * 0.22 + aggression * 0.08
-		"打血量", "打失衡", "追击", "压制防线", "争抢干扰":
-			mult += aggression * 0.16 - calm * 0.03
-		"争抢球权", "抢占球权":
-			mult += aggression * 0.10 + team_drive * 0.05 - calm * 0.03
-		"推进":
-			mult += team_drive * 0.08 + aggression * 0.05
-		"解围", "保护球门", "挡球保护", "回防":
-			mult += team_drive * 0.14 + calm * 0.04
-		"接应来球", "前插接应", "回位", "机动占位", "布置", "布置火力", "封锁球路":
-			mult += team_drive * 0.10 + calm * 0.03
-		"治疗支援":
-			mult += team_drive * 0.22 + calm * 0.04 - show * 0.05
-		"范围冰冻", "范围压制":
-			mult += team_drive * 0.09 + calm * 0.05 - aggression * 0.02
-		"穿刺压制", "灼伤压制":
-			mult += aggression * 0.10 + show * 0.04
-		"普通击打":
-			mult -= show * 0.08
-		"团队让球":
-			mult += team_drive * 0.12
+## 单个通用目的的乘法权重：对数系数 × 双极强度求和；技能通用表现欲偏好对所有技能生效。
+func _personality_purpose_weight(purpose: String, skill_name: String) -> float:
+	var log_weight := 0.0
+	var axes: Dictionary = PERSONALITY_PURPOSE_WEIGHTS.get(purpose, {})
+	for axis in axes:
+		log_weight += float(axes[axis]) * get_personality_unit(String(axis))
 	if skill_name != "普通击打" and skill_name != "团队让球":
-		mult += show * 0.025
+		log_weight += PERSONALITY_SKILL_SHOWMANSHIP * get_personality_unit("showmanship")
+	log_weight = clampf(log_weight, -PERSONALITY_WEIGHT_LOG_LIMIT, PERSONALITY_WEIGHT_LOG_LIMIT)
+	return exp(log_weight)
+
+
+## 性格对候选收益的权重，以及短期意愿/受伤还手的小幅加成。
+## 复合动作用贡献向量（多条通用目的）按价值加权平均；普通候选退回单一目的。
+func _personality_multiplier(purpose: String, skill_name: String, contributions: Array = []) -> float:
+	var mult := _personality_purpose_weight(purpose, skill_name)
+	if not contributions.is_empty():
+		var total_value := 0.0
+		var weighted_sum := 0.0
+		for entry in contributions:
+			if not (entry is Dictionary):
+				continue
+			var c_purpose := String(entry.get("purpose", ""))
+			var c_value := maxf(float(entry.get("value", 0.0)), 0.0)
+			if c_purpose.is_empty() or c_value <= 0.0001:
+				continue
+			total_value += c_value
+			weighted_sum += c_value * _personality_purpose_weight(c_purpose, skill_name)
+		if total_value > 0.0001:
+			mult = weighted_sum / total_value
 	if _retaliation_time_left > 0.0 and purpose in [
 		"射门", "打血量", "打失衡", "追击", "压制防线", "争抢干扰", "争抢球权", "抢占球权"
 	]:
 		mult += RETALIATION_BONUS * clampf(_retaliation_time_left / maxf(RETALIATION_TIME, 0.001), 0.0, 1.0)
 	if _intent_hold_left > 0.0 and purpose == _last_action_purpose:
 		mult += INTENT_HOLD_BONUS * clampf(_intent_hold_left / maxf(INTENT_HOLD_TIME, 0.001), 0.0, 1.0)
-	return clampf(mult, 0.72, 1.35)
+	return clampf(mult, PERSONALITY_MULTIPLIER_MIN, PERSONALITY_MULTIPLIER_MAX)
 
 
-## 当前决策温度：冷静越高基准越低；被逼抢/受伤时升高；门前险情或明确得分机会时收紧。
+## 供评估器内部比较同类目标时使用：与控制器统一择优同一份性格权重，原始门槛仍由调用方先判定。
+func get_personality_weighted_value(
+	purpose: String, skill_name: String, value: float, contributions: Array = []
+) -> float:
+	return maxf(value, 0.0) * _personality_multiplier(purpose, skill_name, contributions)
+
+
+## 当前决策温度：冷静双极轴决定中性基准与压力敏感度；被逼抢/受伤时升高；门前险情或明确得分机会时收紧。
 func _decision_temperature(world: WorldView, self_state: WorldView.UnitSnapshot) -> float:
-	var composure := clampf(personality_composure, 0.0, 1.0)
-	var base := lerpf(0.48, 0.05, composure)
+	var composure := get_personality_unit("composure")
+	var base := (
+		lerpf(PERSONALITY_TEMPERATURE_NEUTRAL, PERSONALITY_TEMPERATURE_CALM, composure)
+		if composure >= 0.0
+		else lerpf(PERSONALITY_TEMPERATURE_NEUTRAL, PERSONALITY_TEMPERATURE_HOT, -composure))
+	var pressure_scale := (
+		lerpf(PERSONALITY_PRESSURE_NEUTRAL, PERSONALITY_PRESSURE_CALM, composure)
+		if composure >= 0.0
+		else lerpf(PERSONALITY_PRESSURE_NEUTRAL, PERSONALITY_PRESSURE_HOT, -composure))
 	var field_width := maxf(world.field_bounds.size.x, 1.0)
 	var own_goal := _own_goal_position(world)
 	var attack_goal := _attack_goal_position(world)
@@ -1149,11 +1280,11 @@ func _decision_temperature(world: WorldView, self_state: WorldView.UnitSnapshot)
 	var health_ratio := clampf(self_state.health / maxf(self_state.max_health, 1.0), 0.0, 1.0)
 	var pressure := crowding * 0.6 + (1.0 - health_ratio) * 0.4
 	var temperature := base
-	temperature *= 1.0 + pressure * lerpf(0.9, 0.25, composure)
+	temperature *= 1.0 + pressure * pressure_scale
 	temperature *= 1.0 - stakes * 0.4
 	if has_finisher:
 		temperature *= 0.7
-	return clampf(temperature, 0.025, 0.5)
+	return clampf(temperature, 0.02, 0.7)
 
 
 ## 本帧某候选的 Gumbel 采样键；由角色位置/队伍/职责/时期/候选名确定性派生，不占用全局随机数。
@@ -1191,6 +1322,8 @@ func _choose_projectile_target(
 	var distance_limit := maxf(max_distance, 0.0)
 	if projectile_speed <= 0.0 or distance_limit <= 0.0:
 		return {"reason_code": "no_range", "reason_text": "弹道技能没有有效射程"}
+	# 执行误差倍率只取决于施放者与当前局面，整次评估算一次，传给球/敌人各发命中率估算。
+	var shot_error_factor := _projectile_error_factor(world, self_state)
 	var ball_floor := maxf(SKILL_MIN_ADVANTAGE, maxf(missile_min_ball_score, 0.0))
 	var best := {}
 	var best_value := -INF
@@ -1216,7 +1349,7 @@ func _choose_projectile_target(
 				world, self_state, shot_key + "|ball", ball_direction,
 				float(ball_aim.get("time", 0.0)), self_state.position.distance_to(hit_point),
 				world.ball_velocity.length(), world.ball_radius, projectile_radius,
-				area_radius, shot_salvo, true, cooldown_seconds)
+				area_radius, shot_salvo, true, cooldown_seconds, shot_error_factor)
 			# 用最终提交方向结算球路与风险，而不是叠加误差前的预判中心。
 			var actual_direction: Vector2 = shot["direction"]
 			var route := _evaluate_ball_skill_route(world, hit_point, actual_direction)
@@ -1264,7 +1397,7 @@ func _choose_projectile_target(
 	var enemy_aim := _find_projectile_enemy_aim(
 		world, self_state, self_state.position, speed, distance_limit, projectile_radius,
 		damage, maxf(ball_focus_range, 0.0), cooldown_seconds, area_radius,
-		shot_salvo, shot_key + "|enemy", ball_kick_speed, ball_blast)
+		shot_salvo, shot_key + "|enemy", ball_kick_speed, ball_blast, shot_error_factor)
 	if enemy_aim.has("direction"):
 		var enemy_value := float(enemy_aim["score"])
 		if enemy_value >= float(enemy_aim.get("floor", SKILL_MIN_ADVANTAGE)) \
@@ -1374,11 +1507,20 @@ func _report_skill_decision(
 ) -> void:
 	var key := ""
 	if fired:
-		key = "fired|%s|%s" % [purpose, target]
+		key = "fired|" + purpose + "|" + target
 		_skill_decision_texts[skill_name] = "%s[%s] 已发:%s(%.2f)" % [skill_name, purpose, target, score]
+		_last_skip_texts.erase(skill_name)
 	else:
-		key = "skip|%s" % reason_code
-		_skill_decision_texts[skill_name] = "%s 未发(%s)" % [skill_name, reason_text]
+		key = "skip|" + reason_code
+		# 同一技能连续多帧处于相同未发状态（例如冷却中）时文本不变，直接返回，
+		# 避免每帧重建拼接文本与刷新整串技能摘要。
+		if (
+			String(_last_skill_decision_keys.get(skill_name, "")) == key
+			and String(_last_skip_texts.get(skill_name, "")) == reason_text
+		):
+			return
+		_last_skip_texts[skill_name] = reason_text
+		_skill_decision_texts[skill_name] = skill_name + " 未发(" + reason_text + ")"
 	var perf := world.perf
 	var started_us := Time.get_ticks_usec() if perf != null else 0
 	_refresh_skill_decision_text()
@@ -1408,6 +1550,7 @@ func _report_skill_decision(
 ## 清除某个技能的当前决策摘要与去重键（该技能不再装备时调用）。
 func _clear_skill_decision(skill_name: String) -> void:
 	_last_skill_decision_keys.erase(skill_name)
+	_last_skip_texts.erase(skill_name)
 	_skill_decision_texts.erase(skill_name)
 	_refresh_skill_decision_text()
 
@@ -1468,7 +1611,7 @@ func _find_projectile_enemy_aim(
 	projectile_speed: float, max_distance_limit: float, projectile_radius: float,
 	damage: float, ball_focus_range: float, cooldown_seconds: float,
 	area_radius: float, salvo_count: int, shot_key: String,
-	ball_kick_speed: float, ball_blast: bool = false
+	ball_kick_speed: float, ball_blast: bool = false, error_factor: float = -1.0
 ) -> Dictionary:
 	var speed := maxf(projectile_speed, 0.001)
 	var max_distance := maxf(max_distance_limit, 0.0)
@@ -1494,6 +1637,15 @@ func _find_projectile_enemy_aim(
 			reason_text = "目标处于跳跃空中"
 			continue
 		var target_velocity := other.velocity * velocity_scale
+		# 目标即使全速朝施放者移动也进不了射程：直接跳过后续迭代与线路查询。
+		var max_target_travel := target_velocity.length() * max_time
+		if (
+			origin.distance_to(other.position) - max_target_travel
+			> max_distance + other.body_radius + projectile_radius
+		):
+			reason_code = "no_target_intercept"
+			reason_text = "无法预判敌方移动"
+			continue
 		var time := clampf(origin.distance_to(other.position) / speed, 0.0, max_time)
 		for _iteration in range(MISSILE_AIM_ITERATIONS):
 			var predicted_target := other.position + target_velocity * time
@@ -1521,7 +1673,8 @@ func _find_projectile_enemy_aim(
 		var assessment := _assess_projectile_shot(
 			world, self_state, "%s|%d" % [shot_key, enemy_ordinal], aim_direction,
 			time, distance, other.velocity.length(), other.body_radius,
-			projectile_radius, area_radius, salvo_count, false, cooldown_seconds)
+			projectile_radius, area_radius, salvo_count, false, cooldown_seconds,
+			error_factor)
 		var actual_direction: Vector2 = assessment["direction"]
 		var side := _projectile_ball_side_effect(
 			world, origin, actual_direction, distance, time, projectile_radius,
@@ -1668,9 +1821,12 @@ func _assess_projectile_shot(
 	world: WorldView, self_state: WorldView.UnitSnapshot, shot_key: String,
 	direction: Vector2, travel_time: float, travel_distance: float, target_speed: float,
 	target_radius: float, projectile_radius: float, area_radius: float, salvo_count: int,
-	target_is_ball: bool, cooldown_seconds: float
+	target_is_ball: bool, cooldown_seconds: float, error_factor: float = -1.0
 ) -> Dictionary:
-	var execution_sigma := maxf(projectile_aim_error_radians, 0.0) * _projectile_error_factor(world, self_state)
+	var factor := error_factor
+	if factor < 0.0:
+		factor = _projectile_error_factor(world, self_state)
+	var execution_sigma := maxf(projectile_aim_error_radians, 0.0) * factor
 	# 敌方难度误差仍另有摆动；这里只把它计入命中率估计，不让概率高估难度带来的偏差。
 	execution_sigma += absf(aim_error_radians) * 0.5
 	# 球比角色更可预测：滚动/反弹仍有误差，但小于会主动变向的角色。
@@ -1712,8 +1868,11 @@ func _approx_erf(x: float) -> float:
 
 ## 执行误差倍率：冷静越低、受伤或被贴身逼抢时越大，刚被击伤后短时间再放大一点。
 func _projectile_error_factor(world: WorldView, self_state: WorldView.UnitSnapshot) -> float:
-	var composure := clampf(personality_composure, 0.0, 1.0)
-	var factor := lerpf(1.55, 0.65, composure)
+	var composure := get_personality_unit("composure")
+	var factor := (
+		lerpf(1.1, 0.65, composure)
+		if composure >= 0.0
+		else lerpf(1.1, 1.8, -composure))
 	var health_ratio := clampf(self_state.health / maxf(self_state.max_health, 1.0), 0.0, 1.0)
 	factor *= 1.0 + (1.0 - health_ratio) * 0.35
 	var nearest_enemy := INF
@@ -1980,12 +2139,22 @@ func _own_goal_position(world: WorldView) -> Vector2:
 
 ## 按确定性摆动给踢球方向叠加敌方难度误差与触球质量误差；两者都为 0 时原样返回。
 ## 最终方向只在此处叠加一次；自家球门风险与执行共用同一份叠加后的方向。
+## 误差角度只取决于控制器与当前帧时间，同帧多次调用复用，避免每个候选方向重复三角函数。
 func _apply_aim_error(world: WorldView, direction: Vector2, quality: float) -> Vector2:
 	var contact_error := contact_quality_error_radians * (1.0 - clampf(quality, 0.0, 1.0)) * _contact_error_scale
 	if aim_error_radians <= 0.0 and contact_error <= 0.0:
 		return direction
-
-	var phase := home_position.x * 0.031 + home_position.y * 0.017 + float(team) * 1.3 + float(role) * 0.9
-	var enemy_error_angle := sin(world.elapsed_time * AIM_ERROR_FREQUENCY + phase) * aim_error_radians
-	var contact_error_angle := sin(world.elapsed_time * CONTACT_ERROR_FREQUENCY + phase * 1.7) * contact_error
-	return direction.rotated(enemy_error_angle + contact_error_angle)
+	if world.elapsed_time != _aim_error_cached_time:
+		_aim_error_cached_time = world.elapsed_time
+		_aim_error_cached_phase = (
+			home_position.x * 0.031 + home_position.y * 0.017
+			+ float(team) * 1.3 + float(role) * 0.9)
+		_aim_error_cached_angle = (
+			sin(world.elapsed_time * AIM_ERROR_FREQUENCY + _aim_error_cached_phase)
+			* aim_error_radians)
+	var angle := _aim_error_cached_angle
+	if contact_error > 0.0:
+		angle += sin(
+			world.elapsed_time * CONTACT_ERROR_FREQUENCY + _aim_error_cached_phase * 1.7
+		) * contact_error
+	return direction.rotated(angle)

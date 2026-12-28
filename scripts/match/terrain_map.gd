@@ -100,6 +100,23 @@ var _ball_cylinder_shapes: Array = []
 ## 球员阻挡形状按格子索引，供带半径的圆/胶囊通行查询做局部宽相剔除。
 var _player_poly_cells := {}
 var _player_cyl_cells := {}
+## 球阻挡形状按格子索引，供球路形状求交按线段覆盖的格子取候选形状。
+var _ball_poly_cells := {}
+var _ball_cyl_cells := {}
+## 带体型的球员直线查询按格合并的阻挡标记：1 整格墙，2 整格弹力墙，4 多边形形状，8 圆柱形状。
+var _player_blocked_cells := {}
+var _player_shape_count := 0
+var _ball_shape_count := 0
+## 是否存在需要几何求交的形状；没有时直线/球路查询可直接跳过形状包装。
+var _has_player_shapes := false
+var _has_ball_shapes := false
+## 内部网格内是否有整格墙或整格弹力墙；外围墙环在内部网格之外，不参与带体型直线查询。
+var _has_internal_walls := false
+## 形状求交的当前最优结果暂存，避免在热路径里为每个候选形状分配结果字典。
+var _collision_best_distance := INF
+var _collision_best_point := Vector2.ZERO
+var _collision_best_normal := Vector2.ZERO
+var _collision_best_bounce := false
 
 ## 按实际半径惰性生成并缓存的导航数据；键为精确半径，同体型共享，不同体型分开。
 var _nav_data_cache := {}
@@ -168,29 +185,62 @@ func _init(preset: MapPreset = null, bounds: Rect2 = Rect2(-240, -144, 480, 288)
 
 
 func _build_shape_sources() -> void:
-	_append_polygon_source(_player_polygon_shapes, slopes, false, false, true)
-	_append_polygon_source(_player_polygon_shapes, bounce_slopes, false, true, true)
-	_append_polygon_source(_player_polygon_shapes, round_walls, true, false, true)
-	_append_polygon_source(_player_polygon_shapes, bounce_round_walls, true, true, true)
+	_append_polygon_source(_player_polygon_shapes, slopes, false, false, _player_poly_cells)
+	_append_polygon_source(_player_polygon_shapes, bounce_slopes, false, true, _player_poly_cells)
+	_append_polygon_source(_player_polygon_shapes, round_walls, true, false, _player_poly_cells)
+	_append_polygon_source(_player_polygon_shapes, bounce_round_walls, true, true, _player_poly_cells)
 
-	_append_polygon_source(_ball_polygon_shapes, slopes, false, false)
-	_append_polygon_source(_ball_polygon_shapes, bounce_slopes, false, true)
-	_append_polygon_source(_ball_polygon_shapes, barrier_slopes, false, false)
-	_append_polygon_source(_ball_polygon_shapes, round_walls, true, false)
-	_append_polygon_source(_ball_polygon_shapes, bounce_round_walls, true, true)
-	_append_polygon_source(_ball_polygon_shapes, barrier_round_walls, true, false)
+	_append_polygon_source(_ball_polygon_shapes, slopes, false, false, _ball_poly_cells)
+	_append_polygon_source(_ball_polygon_shapes, bounce_slopes, false, true, _ball_poly_cells)
+	_append_polygon_source(_ball_polygon_shapes, barrier_slopes, false, false, _ball_poly_cells)
+	_append_polygon_source(_ball_polygon_shapes, round_walls, true, false, _ball_poly_cells)
+	_append_polygon_source(_ball_polygon_shapes, bounce_round_walls, true, true, _ball_poly_cells)
+	_append_polygon_source(_ball_polygon_shapes, barrier_round_walls, true, false, _ball_poly_cells)
 
-	_append_cylinder_source(_player_cylinder_shapes, cylinders, false, true)
-	_append_cylinder_source(_player_cylinder_shapes, bounce_cylinders, true, true)
+	_append_cylinder_source(_player_cylinder_shapes, cylinders, false, _player_cyl_cells)
+	_append_cylinder_source(_player_cylinder_shapes, bounce_cylinders, true, _player_cyl_cells)
 
-	_append_cylinder_source(_ball_cylinder_shapes, cylinders, false)
-	_append_cylinder_source(_ball_cylinder_shapes, bounce_cylinders, true)
-	_append_cylinder_source(_ball_cylinder_shapes, barrier_cylinders, false)
+	_append_cylinder_source(_ball_cylinder_shapes, cylinders, false, _ball_cyl_cells)
+	_append_cylinder_source(_ball_cylinder_shapes, bounce_cylinders, true, _ball_cyl_cells)
+	_append_cylinder_source(_ball_cylinder_shapes, barrier_cylinders, false, _ball_cyl_cells)
+
+	_has_player_shapes = (
+		not _player_polygon_shapes.is_empty() or not _player_cylinder_shapes.is_empty())
+	_has_ball_shapes = (
+		not _ball_polygon_shapes.is_empty() or not _ball_cylinder_shapes.is_empty())
+	_player_shape_count = _player_polygon_shapes.size() + _player_cylinder_shapes.size()
+	_ball_shape_count = _ball_polygon_shapes.size() + _ball_cylinder_shapes.size()
+	_player_blocked_cells.clear()
+	for cell in walls:
+		if is_inside(cell):
+			_player_blocked_cells[cell] = int(_player_blocked_cells.get(cell, 0)) | 1
+	for cell in bounce_walls:
+		if is_inside(cell):
+			_player_blocked_cells[cell] = int(_player_blocked_cells.get(cell, 0)) | 2
+	for cell in _player_poly_cells:
+		_player_blocked_cells[cell] = int(_player_blocked_cells.get(cell, 0)) | 4
+	for cell in _player_cyl_cells:
+		_player_blocked_cells[cell] = int(_player_blocked_cells.get(cell, 0)) | 8
+	_has_internal_walls = false
+	for cell in walls:
+		if is_inside(cell):
+			_has_internal_walls = true
+			break
+	if not _has_internal_walls:
+		for cell in bounce_walls:
+			if is_inside(cell):
+				_has_internal_walls = true
+				break
+
+
+## 当前地图是否存在需要几何求交的球阻挡形状（斜面、圆角墙、圆柱）。
+func has_ball_shapes() -> bool:
+	return _has_ball_shapes
 
 
 func _append_polygon_source(
 	target: Array, cells: Dictionary, is_round: bool, is_bounce: bool,
-	index_for_player: bool = false
+	index_cells: Dictionary = {}
 ) -> void:
 	for cell in cells:
 		var cell_rect := _cell_rect_world(Vector2i(cell))
@@ -215,15 +265,15 @@ func _append_polygon_source(
 			"inside_center": inside_center,
 		}
 		target.append(shape)
-		if index_for_player:
+		if not index_cells.is_empty():
 			var key := Vector2i(cell)
-			if not _player_poly_cells.has(key):
-				_player_poly_cells[key] = []
-			_player_poly_cells[key].append(shape)
+			if not index_cells.has(key):
+				index_cells[key] = []
+			index_cells[key].append(shape)
 
 
 func _append_cylinder_source(
-	target: Array, cells: Dictionary, is_bounce: bool, index_for_player: bool = false
+	target: Array, cells: Dictionary, is_bounce: bool, index_cells: Dictionary = {}
 ) -> void:
 	for cell in cells:
 		var cell_rect := _cell_rect_world(Vector2i(cell))
@@ -235,11 +285,11 @@ func _append_cylinder_source(
 			"bounce": is_bounce,
 		}
 		target.append(shape)
-		if index_for_player:
+		if not index_cells.is_empty():
 			var key := Vector2i(cell)
-			if not _player_cyl_cells.has(key):
-				_player_cyl_cells[key] = []
-			_player_cyl_cells[key].append(shape)
+			if not index_cells.has(key):
+				index_cells[key] = []
+			index_cells[key].append(shape)
 
 
 ## 格子是否在当前地图的内部网格内。
@@ -312,28 +362,34 @@ func _has_walkable_clear_line(from: Vector2, to: Vector2, radius: float) -> bool
 
 ## 线段（含两端半径 safe_radius 的圆）是否与任何墙类或弹力墙形状相交；屏障不参与。
 func _segment_hits_player_shapes(from: Vector2, to: Vector2, safe_radius: float) -> bool:
+	if _player_blocked_cells.is_empty():
+		return false
 	var aabb_min := Vector2(minf(from.x, to.x), minf(from.y, to.y)) - Vector2(safe_radius, safe_radius)
 	var aabb_max := Vector2(maxf(from.x, to.x), maxf(from.y, to.y)) + Vector2(safe_radius, safe_radius)
 	var min_cell := _point_to_cell(aabb_min)
 	var max_cell := _point_to_cell(aabb_max)
 	var max_x := grid_size.x - 1
 	var max_y := grid_size.y - 1
-	min_cell = Vector2i(clampi(min_cell.x, 0, max_x), clampi(min_cell.y, 0, max_y))
-	max_cell = Vector2i(clampi(max_cell.x, 0, max_x), clampi(max_cell.y, 0, max_y))
+	var x0 := clampi(min_cell.x, 0, max_x)
+	var x1 := clampi(max_cell.x, 0, max_x)
+	var y0 := clampi(min_cell.y, 0, max_y)
+	var y1 := clampi(max_cell.y, 0, max_y)
 	var safe_radius_sq := safe_radius * safe_radius
-	var blocking_walls := walls
-	var blocking_bounce := bounce_walls
-	for y in range(min_cell.y, max_cell.y + 1):
-		for x in range(min_cell.x, max_cell.x + 1):
+	var blocked := _player_blocked_cells
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
 			var cell := Vector2i(x, y)
-			if blocking_walls.has(cell) or blocking_bounce.has(cell):
+			var flags := int(blocked.get(cell, 0))
+			if flags == 0:
+				continue
+			if flags & 3:
 				if _segment_rect_distance_sq(from, to, _cell_rect_world(cell)) <= safe_radius_sq:
 					return true
-			if _player_poly_cells.has(cell):
+			if flags & 4:
 				for shape in _player_poly_cells[cell]:
 					if _segment_polygon_blocked(from, to, safe_radius, safe_radius_sq, shape):
 						return true
-			if _player_cyl_cells.has(cell):
+			if flags & 8:
 				for shape in _player_cyl_cells[cell]:
 					var radius_sum: float = safe_radius + float(shape["radius"])
 					if _point_segment_distance_sq(
@@ -382,26 +438,30 @@ func _segment_polygon_blocked(
 func _segment_rect_distance_sq(from: Vector2, to: Vector2, rect: Rect2) -> float:
 	if _point_in_rect_inclusive(from, rect) or _point_in_rect_inclusive(to, rect):
 		return 0.0
-	var corners: Array[Vector2] = [
-		rect.position,
-		Vector2(rect.end.x, rect.position.y),
-		rect.end,
-		Vector2(rect.position.x, rect.end.y),
-	]
-	for index in range(4):
-		if Geometry2D.segment_intersects_segment(
-			from, to, corners[index], corners[(index + 1) % 4]
-		) != null:
-			return 0.0
-	var best := INF
-	for corner in corners:
-		best = minf(best, _point_segment_distance_sq(corner, from, to))
-	for point in [from, to]:
-		var closest := Vector2(
-			clampf(point.x, rect.position.x, rect.end.x),
-			clampf(point.y, rect.position.y, rect.end.y)
-		)
-		best = minf(best, point.distance_squared_to(closest))
+	var px := rect.position.x
+	var py := rect.position.y
+	var ex := rect.end.x
+	var ey := rect.end.y
+	var c0 := Vector2(px, py)
+	var c1 := Vector2(ex, py)
+	var c2 := Vector2(ex, ey)
+	var c3 := Vector2(px, ey)
+	if Geometry2D.segment_intersects_segment(from, to, c0, c1) != null:
+		return 0.0
+	if Geometry2D.segment_intersects_segment(from, to, c1, c2) != null:
+		return 0.0
+	if Geometry2D.segment_intersects_segment(from, to, c2, c3) != null:
+		return 0.0
+	if Geometry2D.segment_intersects_segment(from, to, c3, c0) != null:
+		return 0.0
+	var best := _point_segment_distance_sq(c0, from, to)
+	best = minf(best, _point_segment_distance_sq(c1, from, to))
+	best = minf(best, _point_segment_distance_sq(c2, from, to))
+	best = minf(best, _point_segment_distance_sq(c3, from, to))
+	var closest := Vector2(clampf(from.x, px, ex), clampf(from.y, py, ey))
+	best = minf(best, from.distance_squared_to(closest))
+	closest = Vector2(clampf(to.x, px, ex), clampf(to.y, py, ey))
+	best = minf(best, to.distance_squared_to(closest))
 	return best
 
 
@@ -522,22 +582,91 @@ func _has_clear_line(from: Vector2, to: Vector2, for_ball: bool) -> bool:
 	if distance <= 0.001:
 		return true
 
-	if not find_shape_collision(from, to, for_ball).is_empty():
+	var has_shapes := _has_ball_shapes if for_ball else _has_player_shapes
+	if has_shapes and not find_shape_collision(from, to, for_ball).is_empty():
 		return false
 	if not for_ball and (not _is_point_in_outer_bounds(from) or not _is_point_in_outer_bounds(to)):
 		return false
 
 	var sample_step := cell_size * 0.25
 	var samples := maxi(1, int(ceil(distance / sample_step)))
+	var inv_samples := float(samples)
+	var origin := field_bounds.position
 	for index in range(samples + 1):
-		var point := from + delta * (float(index) / float(samples))
-		var cell := _point_to_cell(point)
+		var point := from + delta * (float(index) / inv_samples)
+		var local := point - origin
+		var cell := Vector2i(int(floor(local.x / cell_size)), int(floor(local.y / cell_size)))
 		if for_ball:
-			if is_ball_blocked_cell(cell):
+			if walls.has(cell) or bounce_walls.has(cell) or barriers.has(cell):
 				return false
 		elif walls.has(cell) or bounce_walls.has(cell):
 			return false
 	return true
+
+
+## 直线恒速步行从 start 沿 direction 以 speed 移动、每步时长 step_seconds，返回最早不可通行的步号（从 1 起）；
+## 全程可通行返回 0。判定与逐步调用 has_walkable_line(from, center) 等价，但跳过逐次性能计时与重复函数开销，
+## 供滚动出击这类恒向直线位移的逐帧推演一次算完撞墙时刻。
+func first_walk_blocked_step(
+	start: Vector2, direction: Vector2, speed: float, step_seconds: float, steps: int
+) -> int:
+	var use_shapes := _has_player_shapes
+	var sample_step := cell_size * 0.25
+	var origin := field_bounds.position
+	var from := start
+	var from_checked := false
+	# 直线位移与形状的最早交点整条线只求一次，再换算成首次被挡的步号。
+	var shape_hit_step := 0
+	if use_shapes:
+		var segment_length := speed * step_seconds
+		if segment_length > 0.001:
+			var total_end := start + direction * speed * (float(steps) * step_seconds)
+			var hit := _find_shape_collision(start, total_end, false)
+			if not hit.is_empty():
+				var hit_point: Vector2 = hit["point"]
+				var hit_distance := start.distance_to(hit_point)
+				shape_hit_step = clampi(
+					int(ceil(hit_distance / segment_length - 0.000001)), 1, steps)
+	for step_index in range(1, steps + 1):
+		var center := start + direction * speed * (float(step_index) * step_seconds)
+		var delta := center - from
+		var distance := delta.length()
+		if distance <= 0.001:
+			from = center
+			from_checked = false
+			continue
+		if step_index == shape_hit_step:
+			return step_index
+		if not from_checked and not _is_point_in_outer_bounds(from):
+			return step_index
+		if not _is_point_in_outer_bounds(center):
+			return step_index
+		var samples := maxi(1, int(ceil(distance / sample_step)))
+		if samples == 1:
+			# 单采样段只需检查起点（上一步终点已查过）与终点两个格子。
+			if not from_checked:
+				var local_from := from - origin
+				var from_cell := Vector2i(
+					int(floor(local_from.x / cell_size)), int(floor(local_from.y / cell_size)))
+				if walls.has(from_cell) or bounce_walls.has(from_cell):
+					return step_index
+			var point := from + delta
+			var local_to := point - origin
+			var to_cell := Vector2i(
+				int(floor(local_to.x / cell_size)), int(floor(local_to.y / cell_size)))
+			if walls.has(to_cell) or bounce_walls.has(to_cell):
+				return step_index
+		else:
+			var inv_samples := float(samples)
+			for index in range(samples + 1):
+				var point := from + delta * (float(index) / inv_samples)
+				var local := point - origin
+				var cell := Vector2i(int(floor(local.x / cell_size)), int(floor(local.y / cell_size)))
+				if walls.has(cell) or bounce_walls.has(cell):
+					return step_index
+		from = center
+		from_checked = true
+	return 0
 
 
 ## 球员直线可达检查（只忽略屏障）。
@@ -736,6 +865,21 @@ func _smooth_walk_route(route: Array[Vector2], radius: float) -> PackedVector2Ar
 		result.append(route[next])
 		anchor = next
 	return result
+
+
+## 预先生成指定半径的导航节点状态与主连通分量；在单位登记（比赛准备阶段）调用，
+## 避免首次被挡步行查询把整图节点状态计算放进 AI 帧造成单帧尖峰。可重复调用，已预热时直接返回。
+func prewarm_nav(radius: float) -> void:
+	var data := _get_nav_data(radius)
+	if data.size.x <= 0 or data.size.y <= 0:
+		return
+	var center_index := _nav_index(data, Vector2i(data.size.x / 2, data.size.y / 2))
+	if _ensure_nav_component(data, center_index) > 0:
+		return
+	var count := data.node_count()
+	for index in range(count):
+		if _ensure_nav_component(data, index) > 0:
+			return
 
 
 ## 按精确半径取导航数据；首次使用时只建立空的节点/边缓存，节点状态与连通分量继续按需计算。
@@ -1104,82 +1248,132 @@ func _find_shape_collision(from: Vector2, to: Vector2, for_ball: bool) -> Dictio
 
 	var polygon_shapes: Array = _ball_polygon_shapes if for_ball else _player_polygon_shapes
 	var cylinder_shapes: Array = _ball_cylinder_shapes if for_ball else _player_cylinder_shapes
-	if polygon_shapes.is_empty() and cylinder_shapes.is_empty():
+	var shape_count := _ball_shape_count if for_ball else _player_shape_count
+	if shape_count == 0:
 		return {}
 
 	var segment_min := Vector2(minf(from.x, to.x), minf(from.y, to.y))
 	var segment_max := Vector2(maxf(from.x, to.x), maxf(from.y, to.y))
-	var best_distance := INF
-	var best_point := Vector2.ZERO
-	var best_normal := Vector2.ZERO
-	var best_bounce := false
+	_collision_best_distance = INF
+	_collision_best_point = Vector2.ZERO
+	_collision_best_normal = Vector2.ZERO
+	_collision_best_bounce = false
+	# 线段跨过的格子不多时按格取候选形状；长线段跨格数多于形状总数时直接线性扫描形状。
+	var min_cell := _point_to_cell(segment_min)
+	var max_cell := _point_to_cell(segment_max)
+	var x0 := clampi(min_cell.x, 0, grid_size.x - 1)
+	var x1 := clampi(max_cell.x, 0, grid_size.x - 1)
+	var y0 := clampi(min_cell.y, 0, grid_size.y - 1)
+	var y1 := clampi(max_cell.y, 0, grid_size.y - 1)
+	var cell_count := (x1 - x0 + 1) * (y1 - y0 + 1)
+	if cell_count > shape_count:
+		for shape in polygon_shapes:
+			var cell_rect: Rect2 = shape["rect"]
+			if (
+				segment_max.x < cell_rect.position.x
+				or segment_min.x > cell_rect.end.x
+				or segment_max.y < cell_rect.position.y
+				or segment_min.y > cell_rect.end.y
+			):
+				continue
+			_consider_polygon_shape(from, to, shape)
+		for shape in cylinder_shapes:
+			var cell_rect: Rect2 = shape["rect"]
+			if (
+				segment_max.x < cell_rect.position.x
+				or segment_min.x > cell_rect.end.x
+				or segment_max.y < cell_rect.position.y
+				or segment_min.y > cell_rect.end.y
+			):
+				continue
+			_consider_cylinder_shape(from, to, shape)
+	else:
+		var poly_index := _ball_poly_cells if for_ball else _player_poly_cells
+		var cyl_index := _ball_cyl_cells if for_ball else _player_cyl_cells
+		for cy in range(y0, y1 + 1):
+			for cx in range(x0, x1 + 1):
+				var cell := Vector2i(cx, cy)
+				var cell_poly: Variant = poly_index.get(cell)
+				if cell_poly != null:
+					for shape in cell_poly:
+						_consider_polygon_shape(from, to, shape)
+				var cell_cyl: Variant = cyl_index.get(cell)
+				if cell_cyl != null:
+					for shape in cell_cyl:
+						_consider_cylinder_shape(from, to, shape)
 
-	for shape in polygon_shapes:
-		var cell_rect: Rect2 = shape["rect"]
-		if (
-			segment_max.x < cell_rect.position.x
-			or segment_min.x > cell_rect.end.x
-			or segment_max.y < cell_rect.position.y
-			or segment_min.y > cell_rect.end.y
-		):
-			continue
-
-		var points: PackedVector2Array = shape["points"]
-		var is_round: bool = shape["round"]
-		var point_inside := false
-		if is_round:
-			point_inside = MapPreset.point_in_round_wall(
-				from, cell_rect, int(shape["orientation"]))
-		else:
-			point_inside = MapPreset.point_in_slope_triangle_points(from, points)
-		if point_inside:
-			var inside_normal := from - Vector2(shape["inside_center"])
-			if inside_normal.is_zero_approx():
-				inside_normal = Vector2.RIGHT
-			if best_distance > 0.0:
-				best_distance = 0.0
-				best_point = from
-				best_normal = inside_normal.normalized()
-				best_bounce = bool(shape["bounce"])
-			continue
-
-		var polygon_hit := _segment_polygon_collision(from, to, points)
-		if polygon_hit.is_empty():
-			continue
-		var hit_point: Vector2 = polygon_hit["point"]
-		var hit_distance := from.distance_to(hit_point)
-		if hit_distance >= best_distance:
-			continue
-		best_distance = hit_distance
-		best_point = hit_point
-		best_normal = polygon_hit["normal"]
-		best_bounce = bool(shape["bounce"])
-
-	for shape in cylinder_shapes:
-		var cell_rect: Rect2 = shape["rect"]
-		if (
-			segment_max.x < cell_rect.position.x
-			or segment_min.x > cell_rect.end.x
-			or segment_max.y < cell_rect.position.y
-			or segment_min.y > cell_rect.end.y
-		):
-			continue
-		var circle_hit := _segment_circle_collision(
-			from, to, Vector2(shape["center"]), float(shape["radius"]))
-		if circle_hit.is_empty():
-			continue
-		var hit_point: Vector2 = circle_hit["point"]
-		var hit_distance := from.distance_to(hit_point)
-		if hit_distance >= best_distance:
-			continue
-		best_distance = hit_distance
-		best_point = hit_point
-		best_normal = circle_hit["normal"]
-		best_bounce = bool(shape["bounce"])
-
-	if best_distance == INF:
+	if _collision_best_distance == INF:
 		return {}
-	return {"point": best_point, "normal": best_normal, "bounce": best_bounce}
+	return {
+		"point": _collision_best_point,
+		"normal": _collision_best_normal,
+		"bounce": _collision_best_bounce,
+	}
+
+
+## 单个多边形/圆角形状与线段的求交，更新当前最优结果。
+func _consider_polygon_shape(from: Vector2, to: Vector2, shape: Dictionary) -> void:
+	var cell_rect: Rect2 = shape["rect"]
+	if (
+		maxf(from.x, to.x) < cell_rect.position.x
+		or minf(from.x, to.x) > cell_rect.end.x
+		or maxf(from.y, to.y) < cell_rect.position.y
+		or minf(from.y, to.y) > cell_rect.end.y
+	):
+		return
+	var points: PackedVector2Array = shape["points"]
+	var is_round: bool = shape["round"]
+	var point_inside := false
+	if is_round:
+		point_inside = MapPreset.point_in_round_wall(
+			from, cell_rect, int(shape["orientation"]))
+	else:
+		point_inside = MapPreset.point_in_slope_triangle_points(from, points)
+	if point_inside:
+		var inside_normal := from - Vector2(shape["inside_center"])
+		if inside_normal.is_zero_approx():
+			inside_normal = Vector2.RIGHT
+		if _collision_best_distance > 0.0:
+			_collision_best_distance = 0.0
+			_collision_best_point = from
+			_collision_best_normal = inside_normal.normalized()
+			_collision_best_bounce = bool(shape["bounce"])
+		return
+	var polygon_hit := _segment_polygon_collision(from, to, points)
+	if polygon_hit.is_empty():
+		return
+	var hit_point: Vector2 = polygon_hit["point"]
+	var hit_distance := from.distance_to(hit_point)
+	if hit_distance >= _collision_best_distance:
+		return
+	_collision_best_distance = hit_distance
+	_collision_best_point = hit_point
+	_collision_best_normal = polygon_hit["normal"]
+	_collision_best_bounce = bool(shape["bounce"])
+
+
+## 单个圆柱形状与线段的求交，更新当前最优结果。
+func _consider_cylinder_shape(from: Vector2, to: Vector2, shape: Dictionary) -> void:
+	var cell_rect: Rect2 = shape["rect"]
+	if (
+		maxf(from.x, to.x) < cell_rect.position.x
+		or minf(from.x, to.x) > cell_rect.end.x
+		or maxf(from.y, to.y) < cell_rect.position.y
+		or minf(from.y, to.y) > cell_rect.end.y
+	):
+		return
+	var circle_hit := _segment_circle_collision(
+		from, to, Vector2(shape["center"]), float(shape["radius"]))
+	if circle_hit.is_empty():
+		return
+	var hit_point: Vector2 = circle_hit["point"]
+	var hit_distance := from.distance_to(hit_point)
+	if hit_distance >= _collision_best_distance:
+		return
+	_collision_best_distance = hit_distance
+	_collision_best_point = hit_point
+	_collision_best_normal = circle_hit["normal"]
+	_collision_best_bounce = bool(shape["bounce"])
 
 
 ## 线段与多边形边的最早碰撞；用于三角斜面与圆角墙。

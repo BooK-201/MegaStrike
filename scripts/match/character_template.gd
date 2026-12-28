@@ -52,16 +52,17 @@ func get_resolved_trait_config() -> TraitConfig:
 		return TraitConfig.from_legacy_cooldown(trait_cooldown_tag, trait_cooldown_reduction)
 	return null
 
-## AI 性格：四轴取值 0..1，仅影响 AI 决策偏好与稳定性，不改变角色数值、判定或玩家操作。
-## 好斗：越倾向打伤害、打失衡、争抢与压制；表现欲：越倾向射门、范围爆发与使用技能；
-## 团队意识：越倾向保护球门、解围、接应与让队友击球；冷静：数值越高决策温度越低、越稳定。
+## AI 性格：五轴双极刻度 -5..+5、0 中性，仅影响 AI 决策偏好与稳定性，不改变角色数值、判定或玩家操作。
+## 好斗：正为打伤害、打失衡、争抢与压制，负为避战让位；表现欲：正为射门、范围爆发与使用技能，负为务实；
+## 团队意识：正为保护球门、解围、接应与让队友击球，负为独狼；冷静：正为稳定，负为上头；
+## 主动性：正为主动认领球权、前压与抢二点，负为守位等待、让队友处理。
 @export_group("AI 性格")
-@export_range(0.0, 1.0, 0.01) var ai_aggression: float = 0.5
-@export_range(0.0, 1.0, 0.01) var ai_showmanship: float = 0.5
-@export_range(0.0, 1.0, 0.01) var ai_teamwork: float = 0.5
-@export_range(0.0, 1.0, 0.01) var ai_composure: float = 0.5
-## 动态球权认领的主动性倍率；越低越不愿追球，默认 1 保持原有认领比较。
-@export_range(0.05, 1.0, 0.01) var ai_chase_priority: float = 1.0
+@export_range(-5.0, 5.0, 0.1) var ai_aggression: float = 0.0
+@export_range(-5.0, 5.0, 0.1) var ai_showmanship: float = 0.0
+@export_range(-5.0, 5.0, 0.1) var ai_teamwork: float = 0.0
+@export_range(-5.0, 5.0, 0.1) var ai_composure: float = 0.0
+## 主动性双极轴：并入原追球主动性，影响认领球权、前插/抢二点/回收倾向与路线偏好。
+@export_range(-5.0, 5.0, 0.1) var ai_initiative: float = 0.0
 
 @export_group("基础属性")
 ## 移动速度，单位：像素/秒。

@@ -331,16 +331,30 @@ func _choose_support_target(world: WorldView, self_state: WorldView.UnitSnapshot
 
 
 ## 副前锋职责判断：对手在本方半场控球时回收；进攻半场出现快速球或深球时抢二点；其余前插。
+## 性格只调整各模式切换阈值附近的倾向，保留基本阵型与自家半场安全边界。
 func _support_mode_for(world: WorldView) -> int:
 	var half_width := maxf(world.field_bounds.size.x * 0.5, 1.0)
 	var progress := world.ball_position.x * ai._attack_sign() / half_width
 	var own_distance := _nearest_team_ball_distance(world, ai.team)
 	var enemy_distance := _nearest_team_ball_distance(world, 1 - ai.team)
-	if enemy_distance < own_distance and progress < ai.SUPPORT_COVER_PROGRESS:
+	var team := ai.get_personality_unit("teamwork")
+	var calm := ai.get_personality_unit("composure")
+	var aggr := ai.get_personality_unit("aggression")
+	var show := ai.get_personality_unit("showmanship")
+	var init := ai.get_personality_unit("initiative")
+	var cover_threshold := clampf(
+		ai.SUPPORT_COVER_PROGRESS + team * 0.06 + calm * 0.03, 0.05, 0.30)
+	if enemy_distance < own_distance and progress < cover_threshold:
 		return SupportMode.COVER
 
+	var rebound_threshold := clampf(
+		ai.SUPPORT_REBOUND_PROGRESS - aggr * 0.10 - show * 0.08 - init * 0.07,
+		0.25, 0.70)
+	var rebound_deep := clampf(
+		ai.SUPPORT_REBOUND_DEEP_PROGRESS - aggr * 0.10 - show * 0.05 - init * 0.05,
+		0.45, 0.85)
 	var ball_speed := world.ball_velocity.length()
-	if progress > ai.SUPPORT_REBOUND_PROGRESS and (ball_speed >= ai.ball_speed_reference * ai.SUPPORT_REBOUND_SPEED_RATIO or progress > ai.SUPPORT_REBOUND_DEEP_PROGRESS):
+	if progress > rebound_threshold and (ball_speed >= ai.ball_speed_reference * ai.SUPPORT_REBOUND_SPEED_RATIO or progress > rebound_deep):
 		return SupportMode.REBOUND
 	return SupportMode.RUN
 
@@ -389,27 +403,49 @@ func _score_support_run_target(world: WorldView, self_state: WorldView.UnitSnaps
 	if absf(home_side) > 0.01 and signf(target.y - center.y) == home_side:
 		home_side_bonus = 0.15
 
-	return progress * 0.7 + depth * 0.5 + spacing * 0.4 + openness * 0.5 + lane * 0.4 + safety * 0.2 + home_side_bonus
+	var score := progress * 0.7 + depth * 0.5 + spacing * 0.4 + openness * 0.5 + lane * 0.4 + safety * 0.2 + home_side_bonus
+	var show := ai.get_personality_unit("showmanship")
+	var aggr := ai.get_personality_unit("aggression")
+	var team := ai.get_personality_unit("teamwork")
+	var calm := ai.get_personality_unit("composure")
+	var init := ai.get_personality_unit("initiative")
+	score += (show * 0.18 + init * 0.16 + aggr * 0.10) * depth
+	score += (team * 0.20 + calm * 0.08) * spacing
+	score += (team * 0.16 + calm * 0.08) * lane
+	score += (calm * 0.15 + team * 0.10) * safety
+	score += show * 0.10 * openness
+	return score
 
 
 ## 抢二点/抢点：站到对方球门前，横向与纵向以出生点边路为基准，并受球位死区平移。
+## 好斗/表现欲更愿意贴近门前中路抢第一点，其余性格保留边路接应基准。
 func _support_rebound_target(world: WorldView) -> Vector2:
 	var field := world.field_bounds
 	var field_width := maxf(field.size.x, 1.0)
 	var attack_goal := ai._attack_goal_position(world)
+	var aggr := ai.get_personality_unit("aggression")
+	var show := ai.get_personality_unit("showmanship")
+	var depth_fraction := clampf(
+		ai.support_rebound_depth_fraction - aggr * 0.03 - show * 0.03, 0.05, 1.0)
+	var lane_y := _support_lane_y(world)
+	var center_pull := clampf(aggr * 0.10 + show * 0.08, 0.0, 0.25)
 	var anchor := Vector2(
-		attack_goal.x - ai._attack_sign() * field_width * clampf(ai.support_rebound_depth_fraction, 0.0, 1.0),
-		_support_lane_y(world))
+		attack_goal.x - ai._attack_sign() * field_width * depth_fraction,
+		lerpf(lane_y, attack_goal.y, center_pull))
 	return world.clamp_to_field(anchor + _support_ball_shift(world, anchor), ai.EDGE_MARGIN)
 
 
 ## 回收：退到本方半场与球门之间，横向留在出生点边路，并受球位死区平移。
+## 团队意识/冷静越高，回收锚点越靠近本方球门一侧。
 func _support_cover_target(world: WorldView) -> Vector2:
 	var field := world.field_bounds
 	var center := field.position + field.size * 0.5
 	var own_goal := ai._own_goal_position(world)
+	var team := ai.get_personality_unit("teamwork")
+	var calm := ai.get_personality_unit("composure")
+	var cover_fraction := clampf(ai.support_cover_fraction + team * 0.05 + calm * 0.03, 0.1, 0.85)
 	var anchor := Vector2(
-		lerpf(center.x, own_goal.x, clampf(ai.support_cover_fraction, 0.0, 1.0)),
+		lerpf(center.x, own_goal.x, cover_fraction),
 		_support_lane_y(world))
 	return world.clamp_to_field(anchor + _support_ball_shift(world, anchor), ai.EDGE_MARGIN)
 

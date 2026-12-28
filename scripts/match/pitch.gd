@@ -2145,6 +2145,7 @@ func get_ai_observation_entries() -> Array[Dictionary]:
 				"showmanship": controller.personality_showmanship,
 				"teamwork": controller.personality_teamwork,
 				"composure": controller.personality_composure,
+				"initiative": controller.personality_initiative,
 			},
 			"attributes": {
 				"health": unit.get_health(),
@@ -2174,6 +2175,24 @@ func get_ai_observation_entries() -> Array[Dictionary]:
 	if started_us > 0:
 		_ai_perf.record_external("observation_entries", Time.get_ticks_usec() - started_us)
 	return entries
+
+
+## 作者观察用：按 get_ai_observation_entries() 的同一序号，把一名 AI 的性格五轴临时改到当前控制器。
+## 只影响本次观察场这具控制器，不写回角色模板、个体快照或正式数据；重开或应用配置后按模板重新生成。
+func set_ai_observation_personality(
+	index: int, aggression: float, showmanship: float, teamwork: float,
+	composure: float, initiative: float
+) -> bool:
+	var observation_index := 0
+	for controller in _ai_controllers:
+		if controller.unit == null or not is_instance_valid(controller.unit):
+			continue
+		if observation_index == index:
+			controller.configure_personality(
+				aggression, showmanship, teamwork, composure, initiative)
+			return true
+		observation_index += 1
+	return false
 
 
 ## 作者观察用：返回带技能栏位的 AI 当前决策文本（只读）；没有时返回提示行。
@@ -2836,6 +2855,9 @@ func _register_unit(
 	unit.team = Unit.TEAM_OWN if is_own else Unit.TEAM_ENEMY
 	unit.terrain_map = _terrain_map
 	add_child(unit)
+	# 在准备阶段预热该体型的导航网格，避免首次被挡步行查询在 AI 帧内触发整图节点状态计算。
+	if _terrain_map != null:
+		_terrain_map.prewarm_nav(unit.get_body_radius())
 	_match_stats[unit] = {
 		"damage_to_players": 0.0,
 		"ball_hits": 0,
@@ -2859,7 +2881,7 @@ func _register_unit(
 		if profile != null:
 			controller.configure_personality(
 				profile.ai_aggression, profile.ai_showmanship,
-				profile.ai_teamwork, profile.ai_composure, profile.ai_chase_priority)
+				profile.ai_teamwork, profile.ai_composure, profile.ai_initiative)
 		_ai_controllers.append(controller)
 
 

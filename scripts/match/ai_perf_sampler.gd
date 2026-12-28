@@ -9,7 +9,7 @@ const WINDOW_TICKS := 60
 const MAX_WINDOWS := 120
 const MAX_SAMPLES := WINDOW_TICKS * MAX_WINDOWS
 const TOP_SECTION_COUNT := 20
-const TOP_EVALUATOR_COUNT := 12
+const TOP_EVALUATOR_COUNT := 40
 const TOP_DETAIL_COUNT := 30
 const PANEL_WINDOW_COUNT := 6
 
@@ -298,13 +298,13 @@ func _finalize_window() -> void:
 func _accumulate(
 	target: Dictionary, key: String, elapsed_us: int, calls: int, max_us: int
 ) -> void:
-	var aggregate: Array = target.get(key, [])
-	if aggregate.is_empty():
-		aggregate = [0, 0, 0]
-		target[key] = aggregate
-	aggregate[0] = int(aggregate[0]) + elapsed_us
-	aggregate[1] = int(aggregate[1]) + calls
-	aggregate[2] = maxi(int(aggregate[2]), max_us)
+	if target.has(key):
+		var aggregate: Array = target[key]
+		aggregate[0] = int(aggregate[0]) + elapsed_us
+		aggregate[1] = int(aggregate[1]) + calls
+		aggregate[2] = maxi(int(aggregate[2]), max_us)
+	else:
+		target[key] = [elapsed_us, calls, max_us]
 
 
 func _append_sample(target: PackedInt64Array, value: int) -> void:

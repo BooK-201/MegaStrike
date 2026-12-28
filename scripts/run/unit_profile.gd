@@ -17,13 +17,13 @@ var preset_id: StringName = &""
 ## 角色职业分类（原界面称“特质”），拷贝自模板。
 var tag: StringName = &""
 
-## AI 性格四轴快照，拷贝自模板；仅影响 AI 的决策偏好与稳定性，不改变角色数值或玩家输入。
-var ai_aggression: float = 0.5
-var ai_showmanship: float = 0.5
-var ai_teamwork: float = 0.5
-var ai_composure: float = 0.5
-## 动态球权认领的主动性倍率快照。
-var ai_chase_priority: float = 1.0
+## AI 性格五轴双极快照（-5..+5，0 中性），拷贝自模板；仅影响 AI 的决策偏好与稳定性，不改变角色数值或玩家输入。
+var ai_aggression: float = 0.0
+var ai_showmanship: float = 0.0
+var ai_teamwork: float = 0.0
+var ai_composure: float = 0.0
+## 主动性快照：正为主动认领球权/前压/抢二点，负为守位等待、让队友处理。
+var ai_initiative: float = 0.0
 
 ## 特质配置的独立值快照副本；null 表示没有特质效果。
 var trait_config: TraitConfig = null
@@ -150,7 +150,7 @@ static func from_template(template: CharacterTemplate, user_owned: bool) -> Unit
 	profile.ai_showmanship = template.ai_showmanship
 	profile.ai_teamwork = template.ai_teamwork
 	profile.ai_composure = template.ai_composure
-	profile.ai_chase_priority = template.ai_chase_priority
+	profile.ai_initiative = template.ai_initiative
 	profile.trait_config = template.get_resolved_trait_config()
 	profile.base_move_speed = template.move_speed
 	profile.base_attack_power = template.attack_power

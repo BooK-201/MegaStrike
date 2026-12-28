@@ -191,7 +191,29 @@ func _score_kick_option(world: WorldView, option: Dictionary) -> float:
 			# 强突仍受线路与落点安全度惩罚；对手是否已恢复普通击打决定风险高低。
 			var enemy: WorldView.UnitSnapshot = option.get("enemy")
 			score += 0.15 + _breakthrough_risk(world, enemy)
+	score += _personality_kick_bias(world, kind)
 	return score
+
+
+## 踢球路线的性格偏好：只改变合法路线之间的倾向，不改方向合法性、射程或触球判定。
+func _personality_kick_bias(world: WorldView, kind: int) -> float:
+	var show := ai.get_personality_unit("showmanship")
+	var aggr := ai.get_personality_unit("aggression")
+	var team := ai.get_personality_unit("teamwork")
+	var calm := ai.get_personality_unit("composure")
+	var init := ai.get_personality_unit("initiative")
+	match kind:
+		KickKind.SHOT:
+			return show * 0.55 + aggr * 0.25
+		KickKind.PASS:
+			return team * 0.45 + calm * 0.15 - show * 0.15
+		KickKind.SPACE:
+			if ai.role == Role.GOALKEEPER or world.ball_position.x * ai._attack_sign() < 0.0:
+				return team * 0.45 + calm * 0.25 - show * 0.20
+			return init * 0.35 + team * 0.20 + calm * 0.15
+		KickKind.BREAKTHROUGH:
+			return aggr * 0.55 + show * 0.15 + init * 0.15
+	return 0.0
 
 
 ## 边路空当目标：前后两档、上下两侧；供没有合适传球时推进或解围。

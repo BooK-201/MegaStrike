@@ -3,7 +3,7 @@
 > 本文件是 **match 模块新增技能与配套 AI 的作业流程卡（操作清单）**，不是机制设计文档。
 > 机制以 [design_decisions.md](design_decisions.md) 的 `CONFIRMED` 决策为准，协作规矩以 [../AGENTS.md](../AGENTS.md) 与 [../project_rules.md](../project_rules.md) 为准；冲突时停止，不自行临时处理。
 > **授权前提**：本卡只说明怎么做；新增/修改任何 `.gd`、`.tscn`、`.tres` 仍需用户当轮明确说“开始实现/加技能”。
-> 最后核对时点：D-189、技能表 37 个技能；行号会漂移，**一律先 grep 锚点再读行段**，不要依赖固定行号。
+> 最后核对时点：D-229（AI 性格五轴与复合贡献向量）、2026-12-28 压测口径与 AI 热路径优化方法；技能表 37 个技能；行号会漂移，**一律先 grep 锚点再读行段**，不要依赖固定行号。
 
 ## 1. 开工输入（缺项先问，不自行补全机制）
 
@@ -15,6 +15,7 @@
 4. **行为形态**：是否需要方向瞄准、按住蓄力（前摇）、投射物/召唤物/屏障、持续状态。
 5. **装备途径**：只进技能试验场，还是要写入正式角色的 `skill_ids`。
 6. **表现范围**：默认只做逻辑与既有 2D 绘制；透视 3D 表现默认**不接**，需另行授权（D-180～D-184、`docs/match.md` 第 14 节）。
+7. **性格与成本档位**：说明技能是单一目的，还是一次出手同时产生球路、对敌、区域/团队等多类价值（决定 4.4 是否提交贡献向量）；是否属于“多方向/多目标 × 多步模拟”的重评估器（决定是否要先交成本模型并在交付前压测，见 4.4 与第 5 节）。
 
 ## 2. 原型 → 最小样板（只读这一对，不要泛读）
 
@@ -46,7 +47,7 @@ git show 797b65e -- scripts/match/butterfly_dance_skill.gd scripts/match/ai/ai_b
 | 1 | 技能逻辑类 `class_name XxxSkill extends Skill` | `scripts/match/<id>_skill.gd` | 必需 |
 | 2 | 投射物/召唤物/区域等运行时实体 | `scripts/match/skill_<id>.gd`（必要时配 `scenes/match/skill_<id>.tscn`） | 按需 |
 | 3 | 技能表数据：`ext_resource` + `[sub_resource]` + 末尾 `skills` 数组 | `scenes/match/skill_table.tres` | 必需 |
-| 4 | AI 评估器 `extends AiSkillEvaluator` | `scripts/match/ai/ai_<id>_evaluator.gd` | 配套 AI 必需 |
+| 4 | AI 评估器 `extends AiSkillEvaluator`（性格权重由控制器统一注入，复合贡献见 4.4） | `scripts/match/ai/ai_<id>_evaluator.gd` | 配套 AI 必需 |
 | 5 | 把评估器 preload 加进 `SKILL_EVALUATOR_SCRIPTS` 数组 | `scripts/match/ai_controller.gd`（grep `SKILL_EVALUATOR_SCRIPTS` 定位） | 配套 AI 必需 |
 | 6 | 专属瞄准预览绘制分支 | `scripts/match/skill_preview.gd`（grep `skill is` 定位分支链） | 可选；无分支时走 `else` 默认圆圈 |
 | 7 | AI 快照字段/计数（评估器只读 `WorldView` 快照，不直接读节点） | `scripts/match/world_view.gd`，必要时 `unit.gd` 加查询方法 | 按需（召唤物数量、持续状态等） |
@@ -167,10 +168,33 @@ func has_skill(self_state: WorldView.UnitSnapshot) -> bool:
 提交候选的固定接口（签名以 `ai_controller.gd` 实际定义为准，grep `func _offer_skill`、`func _report_skill_decision`）：
 
 - `ai._skill_block_reason(self_state, slot)`：栏位/冷却/状态等硬门槛，非空即不可用。
-- `ai._offer_skill(slot, direction, skill_name, target_text, purpose, value, debug_text)`：提交一个候选；统一择优、反应延迟、自家球门风险都在控制器里，评估器不要越权。
+- `ai._offer_skill(slot, direction, skill_name, target_text, purpose, value, debug_text, floor, ball_contact, release, actual_ball_contact, contributions)`：提交一个候选；统一择优、反应延迟、自家球门风险、性格权重都在控制器里，评估器不要越权。其余参数按需传，完整签名 grep `func _offer_skill`；复合技能的 `contributions` 见下方“性格接入”。
 - `purpose` 必须用控制器已归一化的目的键：grep `保护球门` 定位 `ai_controller.gd` 约 880–915 行的集合（如保护球门、争抢球权、压制防线、射门、解围、布置等），不要自造会进入分类/日志的新键；展示细节放 `target_text`/`debug_text`。
 - 需要蓄力逐帧瞄准或持续状态决策时才覆盖 `handle_charge()` / `update_active()`；普通技能不覆盖。
-- 成本纪律：候选锚点优先复用 `_choose_projectile_target()`、`_assess_projectile_shot()`、`_line_ball_contact()`、`_evaluate_ball_skill_route()`、`_evaluate_positional_advantage()` 等既有估算；不逐敌人重复搜索、不做高复杂度枚举（参照 `docs/match.md` 7.31、7.32 的成本说明）。
+
+**性格接入（D-229，机制详见 `docs/match.md` 7.22）**：
+
+- 评估器**不直接读五轴刻度、不按角色 id/名字或技能名分支**；性格权重、冷静温度与确定性抽样都在控制器统一完成，评估器只负责给出合法候选、归一化 `purpose` 与原始收益。
+- 单一目的技能：照常提交一个 `purpose` 即可，控制器自动套性格权重，无需额外代码。
+- 复合技能（一次出手同时产生球路价值、对敌伤害/控制、区域/团队价值）：在 `_offer_skill()` 末尾的 `contributions` 参数传贡献向量 `[{ "purpose": <归一化目的键>, "value": <该贡献的原始收益> }, ...]`（位置在 `actual_ball_contact` 之后，完整签名 grep `func _offer_skill`）；控制器按各贡献价值加权平均性格倍率并写入决策事件。样板：`ai_flying_kick_evaluator.gd`、`ai_laser_evaluator.gd`、`ai_heavy_punch_evaluator.gd` 等（`grep -n contributions scripts/match/ai/`）。
+- 评估器内部对多个方向/目标做同类比较时，用 `ai.get_personality_weighted_value(purpose, skill_name, value, contributions)` 取性格加权后的值排序，与控制器择优口径一致；**收益门槛、硬风险与资格判断仍用未加权原始收益**，性格不能把不合格候选变成合格。
+
+**成本纪律与热路径工具箱（D-171；2026-12-28 优化方法）**：
+
+- 候选锚点优先复用 `_choose_projectile_target()`、`_assess_projectile_shot()`、`_line_ball_contact()`、`_evaluate_ball_skill_route()`、`_evaluate_positional_advantage()` 等既有估算；不逐敌人重复搜索、不做高复杂度枚举（参照 `docs/match.md` 7.31、7.32 的成本说明）。
+- 动手前先列成本模型：`评估调用次数 × 候选数 × 预测步数 × 每步地形/单位检查数`；候选漏斗先走冷却/射程/球权/硬风险等廉价门控，再做距离/AABB/可达性保守预筛，只让少数候选进入完整模拟。预测只模拟会改变本次选择的内容，不默认做全方向、全时长、全目标搜索（`docs/match.md` 7.1.1）。
+- 同帧可共享的计算用 `world.evaluator_cache`（帧内只读字典，随 `WorldView` 失效）：共享球路预测、按队伍区分的触球竞速、无技能基准球路、与候选方向无关的目标预筛等；缓存键必须覆盖队伍、技能实例、预测时长、速度缩放等全部影响因素，缓存结果不得被评估器改写。先例：`ai_tofu_fortress_evaluator.gd`（基准球路、方向无关目标线预筛）、`ai_rolling_attack_evaluator.gd`（预测球路、帧模拟计数），grep `evaluator_cache` 定位。
+- 地形/几何查询：复用 `TerrainMap` 预编译静态多边形/圆柱与保守包围盒剔除；直线与恒向位移的地形可行性一次算完，不要在“候选方向 × 目标线 × 预测步”循环里重复发起相同查询。
+- 减少热路径分配与字符串拼接：步进轨迹优先用 `Packed*Array` 或复用数组/字典，避免每步 new `Dictionary`；缓存键用结构化整数或短前缀，不要每帧 `var_to_str()` 大对象；`_report_skill_decision()`、冷却文本格式化、瞄准误差三角函数等“每帧每技能都走”的公共路径优先缓存结果（`docs/history.md` 教训 43）。
+- 语义不变的优化（帧缓存、预编译、剔除、距离平方、少分配）与行为性降载（砍候选上限、降预测精度、提前接受、降频）**分开提交、分开记录**；后者会改变 AI 决策，必须先经用户确认并写入决策/文档，不能包装成等价优化。
+- 测量注意：`--ai-perf-detail` 的明细计时本身计入被测耗时；同机后台负载可使数值波动约 1.4～1.5 倍，优化前后在同一时段交叉复测，并同时记录整体 AI 决策段均值作为负载参考（`docs/history.md` 教训 44）。
+
+**耗时安全线与交付压测（压测约定，见 `docs/match.md` 7.1.1）**：
+
+- 安全线：单技能评估器次均 ≤ 0.10 ms、单次最大 ≤ 2.0 ms（6 个单位同带时帧均贡献 ≤ 0.60 ms）；次均 ≥ 0.20 ms 或最大 ≥ 4.0 ms 视为明显超线，必须先优化或书面说明原因。
+- 新增或大改评估器**交付前必做**压力测试（headless 命令见第 5 节）：单技能用 `--ai-perf-skill=<技能 id>`（双方 6 个单位同带同一技能）；多个技能分摊到双方 12 个栏位用 `--ai-perf-skill-pack=<id1,id2,...>`。
+- 交付说明与第 6 节文档同步必须给出该评估器的**次均、最大与 6 人同带帧均贡献**，并与安全线对照；压力场景整体 AI 帧峰值还混有走位策略、地形寻路与步行成本，引用时与技能评估器耗时分开，不能全部归因于新技能。
+- 豆腐要塞、滚动出击与飞弹已在 2026-12-28 按上述方法完成一轮热路径优化（见 `docs/match.md` 第 0 节“AI 评估热路径安全优化”与 7.1.1 实测记录）；改到这三个评估器时按同一口径复测，确认仍在线内。
 
 ### 4.5 注册评估器
 
@@ -212,9 +236,15 @@ func has_skill(self_state: WorldView.UnitSnapshot) -> bool:
 
 # 2) 场景 smoke：覆盖技能表、ai_controller、unit 等被引用脚本
 & '<godot-console>' --headless --path '<project>' --quit-after 120 res://scenes/match/pitch.tscn
+
+# 3) 技能 AI 压力测试（新增/大改评估器必做，按 match.md 7.1.1 安全线对照）
+#    单技能：双方 6 单位同带；多技能分摊 12 栏位：把 --ai-perf-skill=<id> 换成
+#    --ai-perf-skill-pack=<id1,id2,...>
+& '<godot-console>' --headless --path '<project>' res://scenes/tools/ai_observation.tscn -- --ai-perf-auto --ai-perf-detail --ai-perf-skill=<技能 id> --ai-perf-ticks=600
 ```
 
 - 新增/大改脚本按 `AGENTS.md` 第 3 节追加一次 `--check-only`（同类合并，不逐文件重复）。
+- 压测固定标准球场、600 个有效 AI 帧，合成角色模板只在进程内覆盖技能栏位、不写角色表；同机单次结果只用于热点排序与门槛判断，不是跨机基准，观察场不写报告文件（`docs/match.md` 7.16）。
 - 通过标准：退出码 0 且无 `ERROR` / `SCRIPT ERROR`；环境级证书/日志目录错误按 `AGENTS.local.md` 忽略。
 - headless 通过只代表加载与脚本检查通过；**不做窗口验证**（用户既定规则），不自写会写文件、模拟输入或联网的测试脚本。
 
@@ -224,7 +254,7 @@ func has_skill(self_state: WorldView.UnitSnapshot) -> bool:
 
 1. `docs/match.md`
    - **3.5.2 技能**：技能名单行长行（grep `三十七个技能` 或上一批技能名定位）追加技能名与决策号；在技能详述区（grep `### 3.5.3` 定位节末，在其前插入）加一条短 bullet，写清判定形状、冷却时机、特殊状态与 AI 边界；**长条目拆短行**。
-   - **第 7 节 AI**：在当前最后一个 `7.x` 小节之后、`## 8. 得分与重置` 之前插入新小节（编号顺延，当前最新为 7.32），写评估器文件、候选锚点、收益口径、复杂度与决策号。
+   - **第 7 节 AI**：在 `## 8. 得分与重置` 之前按 `grep -n '^### 7\.' docs/match.md` 得到的最大编号顺延追加（当前最大为 `7.35`，新技能 AI 小节用 `7.36`）；不要插进作者工具小节 `7.34`/`7.35` 中间，也不要顺手重编号既有小节（主题路由按编号引用）。内容写评估器文件、候选锚点、收益口径、性格贡献向量口径（若用）、成本模型与复用的热路径手段、压测次均/最大/帧均贡献与决策号。
    - **第 0 节 当前实现**：在最新批次摘要 bullet（grep 决策号如 `D-189` 定位）补一句。
 2. `project_index.md`
    - 第 1 节 match 摘要长行（grep `三十七个带词条标签的技能` 定位）局部追加短语与决策号，不整行重写。
