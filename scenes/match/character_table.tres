@@ -17,7 +17,7 @@ ai_teamwork = 0.5
 ai_composure = 1.5
 move_speed = 50.0
 attack_power = 70.0
-skill_ids = Array[StringName]([&"jump", &"missile"])
+skill_ids = Array[StringName]([&"star_fall", &"shock_enchant"])
 
 [sub_resource type="Resource" id="Resource_f2kfw"]
 script = ExtResource("3_trait_config")
@@ -535,6 +535,18 @@ max_health = 550.0
 body_scale = 1.5
 skill_ids = Array[StringName]([&"ignite", &"cloud_hand"])
 
+[sub_resource type="Resource" id="Resource_wpihg"]
+resource_name = "谢科"
+script = ExtResource("2_template")
+id = &"shake"
+name = "谢科"
+ai_aggression = 2.2
+ai_showmanship = -2.8
+ai_teamwork = 3.0
+ai_composure = 3.4000000000000004
+attack_power = 70.0
+skill_ids = Array[StringName]([&"laser", &"shock_enchant"])
+
 [resource]
 script = ExtResource("1_table")
-characters = Array[ExtResource("2_template")]([SubResource("Resource_alex"), SubResource("Resource_ben"), SubResource("Resource_chris"), SubResource("Resource_david"), SubResource("Resource_emma"), SubResource("Resource_frank"), SubResource("Resource_grace"), SubResource("Resource_henry"), SubResource("Resource_ivy"), SubResource("Resource_jack"), SubResource("Resource_reinhardt"), SubResource("Resource_torbjorn"), SubResource("Resource_brigitte"), SubResource("Resource_ice_mage"), SubResource("Resource_wind_mage"), SubResource("Resource_spellblade"), SubResource("Resource_slime"), SubResource("Resource_5ygnw"), SubResource("Resource_balloon_clown"), SubResource("Resource_spring_acrobat"), SubResource("Resource_juggler"), SubResource("Resource_dubu"), SubResource("Resource_juliet"), SubResource("Resource_grandma"), SubResource("Resource_wpprh"), SubResource("Resource_r3vvk"), SubResource("Resource_8vrup"), SubResource("Resource_ok5o7"), SubResource("Resource_7wjj5"), SubResource("Resource_ca17a")])
+characters = Array[ExtResource("2_template")]([SubResource("Resource_alex"), SubResource("Resource_ben"), SubResource("Resource_chris"), SubResource("Resource_david"), SubResource("Resource_emma"), SubResource("Resource_frank"), SubResource("Resource_grace"), SubResource("Resource_henry"), SubResource("Resource_ivy"), SubResource("Resource_jack"), SubResource("Resource_reinhardt"), SubResource("Resource_torbjorn"), SubResource("Resource_brigitte"), SubResource("Resource_ice_mage"), SubResource("Resource_wind_mage"), SubResource("Resource_spellblade"), SubResource("Resource_slime"), SubResource("Resource_5ygnw"), SubResource("Resource_balloon_clown"), SubResource("Resource_spring_acrobat"), SubResource("Resource_juggler"), SubResource("Resource_dubu"), SubResource("Resource_juliet"), SubResource("Resource_grandma"), SubResource("Resource_wpprh"), SubResource("Resource_r3vvk"), SubResource("Resource_8vrup"), SubResource("Resource_ok5o7"), SubResource("Resource_7wjj5"), SubResource("Resource_ca17a"), SubResource("Resource_wpihg")])

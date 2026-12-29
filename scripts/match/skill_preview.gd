@@ -223,6 +223,8 @@ func _draw() -> void:
 		_draw_light_blade(skill as LightBladeSkill, fill, outline)
 	elif skill is StarFallSkill:
 		_draw_star_fall(skill as StarFallSkill, fill, outline)
+	elif skill is ShockEnchantSkill:
+		_draw_shock_enchant(fill, outline)
 	else:
 		PitchDraw.arc(self, Vector2.ZERO, 18.0, 0.0, TAU, 32, outline, LINE_WIDTH, true)
 
@@ -389,6 +391,13 @@ func _draw_wind_bomb(bomb: WindBombSkill, fill: Color, outline: Color) -> void:
 
 ## 加速预览：玩家身边的半透明自身范围圈。
 func _draw_speed_boost(fill: Color, outline: Color) -> void:
+	var radius := owner_unit.get_body_radius() + 14.0
+	PitchDraw.circle(self, Vector2.ZERO, radius, fill)
+	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 32, outline, LINE_WIDTH, true)
+
+
+## 震荡附魔预览：自身周围与加速同款的瞬发增益圈；不表示冲击范围。
+func _draw_shock_enchant(fill: Color, outline: Color) -> void:
 	var radius := owner_unit.get_body_radius() + 14.0
 	PitchDraw.circle(self, Vector2.ZERO, radius, fill)
 	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 32, outline, LINE_WIDTH, true)

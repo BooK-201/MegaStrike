@@ -56,7 +56,7 @@ const TAG_MELEE: StringName = &"近战"
 const TAG_FISTS_FEET: StringName = &"拳脚"
 ## 词条：技能包含至少一个对角色造成伤害并击退的重攻击部分；不代表整个技能都是重攻击。
 ## 重攻击默认对角色与球同时生效。归属：重拳、超新星、爆裂飞弹、钩子、飞踢、重锤挥击、
-## 摆锤击、扫堂腿、冰锥、治疗弹、光之刃、激光、闪电冲击、星坠；飞弹、连射与云手现为轻攻击。
+## 摆锤击、扫堂腿、冰锥、治疗弹、光之刃、激光、闪电冲击、星坠、震荡附魔；飞弹、连射与云手现为轻攻击。
 const TAG_HEAVY_ATTACK: StringName = &"重攻击"
 ## 词条：技能造成伤害时可按比例回复施放者生命（蝙蝠群）；比例由蝙蝠群自己的 lifesteal_ratio 控制。
 const TAG_LIFESTEAL: StringName = &"吸血"

@@ -3,7 +3,7 @@
 > 本文件是 **match 模块新增技能与配套 AI 的作业流程卡（操作清单）**，不是机制设计文档。
 > 机制以 [design_decisions.md](design_decisions.md) 的 `CONFIRMED` 决策为准，协作规矩以 [../AGENTS.md](../AGENTS.md) 与 [../project_rules.md](../project_rules.md) 为准；冲突时停止，不自行临时处理。
 > **授权前提**：本卡只说明怎么做；新增/修改任何 `.gd`、`.tscn`、`.tres` 仍需用户当轮明确说“开始实现/加技能”。
-> 最后核对时点：D-230（星坠）、D-229（AI 性格五轴与复合贡献向量）、2026-12-28 压测口径与 AI 热路径优化方法、2026-12-29 流程复盘（请求预算、开工输入分级、接口速查、验证口径、文档锚点）；技能表 38 个技能；行号会漂移，**一律先 grep 锚点再读行段**，不要依赖固定行号。
+> 最后核对时点：D-231（震荡附魔与事件驱动球状态）、D-230（星坠）、D-229（AI 性格五轴与复合贡献向量）、2026-12-28 压测口径与 AI 热路径优化方法、2026-12-29 流程复盘（请求预算、开工输入分级、接口速查、验证口径、文档锚点）；技能表 39 个技能；行号会漂移，**一律先 grep 锚点再读行段**，不要依赖固定行号。
 > **请求预算见第 7 节**：一个新技能的目标是 10 轮请求以内；接口签名查 4.10，不要为此去读控制器与单位脚本。
 
 ## 1. 开工输入（机制与词条缺项先问，其余按默认并列入交付说明）
@@ -310,7 +310,9 @@ func has_skill(self_state: WorldView.UnitSnapshot) -> bool:
 | `unit.take_heavy_hit(damage, direction, knockback_speed, source)` / `unit.take_light_hit(...)` | 角色受击；重攻击同时造成伤害与击退，跳跃空中不生效 |
 | `get_damage(unit)` / `get_ball_kick_speed(unit)` / `get_knockback_speed(unit)`（`Skill` 基类） | 统一的伤害、球速、击退换算 |
 | `SkillTurret.take_heavy_hit(damage, direction, knockback_speed)`、`is_alive()`、`get_body_radius()`、`team` | 炮台与全部召唤物共用（史莱姆、狗狗、气球都继承 `SkillTurret`） |
-| `Ball.redirect(speed, direction, attacker = null)`、`get_radius()`、`velocity` | 击球；球被召唤物包裹控制时自动无效 |
+| `Ball.redirect(speed, direction, attacker = null, normal_strike = false)`、`get_radius()`、`velocity` | 击球；球被召唤物包裹控制时自动无效；普通击球传 `normal_strike = true` 才触发球状态，技能击球保持默认 false |
+| `Ball.add_status(status)`、`get_status(id)`、`clear_statuses()`、`get_shock_stack_count()`、`notify_owner_slot_replaced(owner_unit, slot)`、`get_last_attacker()` | 事件驱动的球状态登记：`BallStatus` 子类只在 `on_normal_struck()` / `on_wall_bounce()` / `on_owner_slot_replaced()` / `on_reset()` 被调用，不逐帧轮询（样板 `shock_status.gd`） |
+| `ShockStatus.resolve_shock(ball, radius, damage, knockback_speed, attacker_team, source, visual_duration = 0.0, visual_owner = null, visual_slot = -1)` | 以球心结算一次不作用于球自身的重攻击冲击，攻击不属于 `attacker_team` 的角色与炮台 |
 | `Unit.GROUP_NAME`、`SkillTurret.GROUP_NAME`、`Ball.GROUP_NAME` | 几何判定时遍历用的分组 |
 
 ## 5. 验证（先自查，再尽量一轮跑完；headless 只读，不弹窗、不开编辑器）

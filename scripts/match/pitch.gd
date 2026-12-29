@@ -217,6 +217,8 @@ const UNIT_SCENE: PackedScene = preload("res://scenes/match/unit.tscn")
 ## 地图预设表；直接打开球场调试时用其中一张作为默认地图。
 const MAP_TABLE: MapTable = preload("res://scenes/match/map_table.tres")
 const FALLBACK_MAP_ID: StringName = &"wide_court"
+## 默认视角数据资源；由调试面板“保存为默认视角”写入，球场启动时读取并应用。
+const VIEW_DEFAULTS_PATH := "res://scenes/match/pitch_view_defaults.tres"
 
 ## 技能表；角色模板里的技能 id 由它解析成共享技能定义。
 const SKILL_TABLE: SkillTable = preload("res://scenes/match/skill_table.tres")
@@ -381,7 +383,20 @@ var _ai_skill_events: Array[Dictionary] = []
 var _own_team_ai: TeamAI
 var _enemy_team_ai: TeamAI
 ## 比赛调试作弊面板与其开关状态；仅 debug_cheats_enabled 为 true 时显示并可用。
+## 面板放在独立的高层 CanvasLayer 中：不随球场 HUD 显隐，也不被其它界面（准备/暂停/作者工具）遮挡。
+var _cheat_layer: CanvasLayer
+var _cheat_root: Control
+var _cheat_panel: PanelContainer
 var _cheat_panel_label: Label
+var _cheat_view_status_label: Label
+## 调试面板的视角滑块与数值标签：键为 pitch / fov / margin_h / margin_v / zoom。
+var _cheat_view_sliders := {}
+var _cheat_view_value_labels := {}
+## 滑块“重置视角参数”要恢复到的默认视角：启动时读取的已保存默认值，保存成功后同步更新。
+var _cheat_view_defaults := {}
+var _cheat_view_updating := false
+## 鼠标位于调试面板上时是否临时停用了玩家输入；只恢复由调试面板停用的那一次。
+var _cheat_panel_input_suppressed := false
 var _cheat_invulnerable := false
 var _cheat_zero_cooldown := false
 var _cheat_stun_enemies := false
@@ -615,6 +630,8 @@ func _ready() -> void:
 	# AI 决策先于单位物理执行，保证本帧意图在本帧移动中生效。
 	process_physics_priority = -10
 	_setup_perspective_view()
+	_apply_saved_view_defaults()
+	_capture_cheat_view_defaults()
 	var viewport := get_viewport()
 	if viewport != null and not viewport.size_changed.is_connected(_on_viewport_size_changed):
 		viewport.size_changed.connect(_on_viewport_size_changed)
@@ -894,6 +911,7 @@ func _build_world_view(perf: AiPerfSampler = null) -> WorldView:
 	view.ball_high_speed_deceleration_rate = ball.high_speed_deceleration_rate
 	view.ball_radius = ball.get_radius()
 	view.ball_attack_protected = ball.is_attack_protected()
+	view.ball_shock_stacks = ball.get_shock_stack_count()
 	view.ball_bounce_wall_speed_bonus = ball.bounce_wall_speed_bonus
 	view.ball_path_stability = 1.0 - clampf(_ball_unstable_time_left / BALL_STABILITY_RECOVERY_TIME, 0.0, 1.0)
 	view.ball_event_id = _ball_event_id
@@ -1014,6 +1032,9 @@ func _reset_ai_state() -> void:
 	_ball_event_id = 0
 	_ball_last_kicker = null
 	_ball_last_attacker = null
+	if ball != null and is_instance_valid(ball):
+		ball.clear_statuses()
+		ball.clear_last_attacker()
 	if _own_team_ai != null:
 		_own_team_ai.reset_selection()
 	if _enemy_team_ai != null:
@@ -1196,35 +1217,398 @@ func _cycle_player_debug_skill(step: int) -> bool:
 
 ## 创建并显示/隐藏比赛调试作弊面板；不改变正式 HUD 的节点与布局。
 func _setup_cheat_panel() -> void:
-	if _cheat_panel_label == null:
+	if _cheat_panel == null:
 		if not debug_cheats_enabled:
 			return
-
-		_cheat_panel_label = Label.new()
-		_cheat_panel_label.name = "CheatPanel"
-		_cheat_panel_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_cheat_panel_label.anchor_top = 1.0
-		_cheat_panel_label.anchor_bottom = 1.0
-		_cheat_panel_label.offset_left = 16.0
-		_cheat_panel_label.offset_top = -230.0
-		_cheat_panel_label.offset_right = 900.0
-		_cheat_panel_label.offset_bottom = -16.0
-		_cheat_panel_label.add_theme_font_size_override("font_size", 12)
-		_cheat_panel_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 1.0))
-		_cheat_panel_label.add_theme_color_override("font_outline_color", Color.BLACK)
-		_cheat_panel_label.add_theme_constant_override("outline_size", 4)
-
-		var ui_layer := get_node_or_null("UILayer")
-		if ui_layer != null:
-			ui_layer.add_child(_cheat_panel_label)
-
-	_cheat_panel_label.visible = debug_cheats_enabled
+		_build_cheat_panel()
+	if _cheat_panel == null:
+		return
+	_cheat_panel.visible = debug_cheats_enabled
+	if not debug_cheats_enabled:
+		_set_cheat_panel_player_input_suppressed(false)
 	_update_cheat_panel()
+
+
+## 构建比赛调试面板：作弊快捷键文本 + 视角调试滑块 + 保存/重置按钮；仅调试模式按 O 后创建。
+## 面板放在独立的高层 CanvasLayer 中，根控件铺满视口；实际位置由 `_layout_cheat_panel()` 按可见区域显式定位。
+func _build_cheat_panel() -> void:
+	_cheat_layer = CanvasLayer.new()
+	_cheat_layer.name = "CheatOverlayLayer"
+	_cheat_layer.layer = 100
+	add_child(_cheat_layer)
+	_cheat_root = Control.new()
+	_cheat_root.name = "CheatOverlayRoot"
+	_cheat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cheat_layer.add_child(_cheat_root)
+	_cheat_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_cheat_root.resized.connect(_layout_cheat_panel)
+	var viewport := get_viewport()
+	if viewport != null:
+		viewport.size_changed.connect(_layout_cheat_panel)
+
+	_cheat_panel = PanelContainer.new()
+	_cheat_panel.name = "CheatPanel"
+	_cheat_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_cheat_panel.add_theme_stylebox_override("panel", _make_cheat_panel_style())
+	_cheat_panel.mouse_entered.connect(_on_cheat_panel_mouse_entered)
+	_cheat_panel.mouse_exited.connect(_on_cheat_panel_mouse_exited)
+	_cheat_root.add_child(_cheat_panel)
+
+	var layout := VBoxContainer.new()
+	layout.name = "Layout"
+	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layout.add_theme_constant_override("separation", 4)
+	_cheat_panel.add_child(layout)
+
+	_cheat_panel_label = Label.new()
+	_cheat_panel_label.name = "CheatText"
+	_cheat_panel_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cheat_panel_label.add_theme_font_size_override("font_size", 12)
+	_cheat_panel_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 1.0))
+	_cheat_panel_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_cheat_panel_label.add_theme_constant_override("outline_size", 4)
+	layout.add_child(_cheat_panel_label)
+
+	var separator := HSeparator.new()
+	separator.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	separator.add_theme_constant_override("separation", 8)
+	layout.add_child(separator)
+
+	var view_title := Label.new()
+	view_title.name = "CheatViewTitle"
+	view_title.text = "视角调试：拖动即时生效（只改本场表现）"
+	view_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view_title.add_theme_font_size_override("font_size", 12)
+	view_title.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0, 1.0))
+	layout.add_child(view_title)
+
+	_add_cheat_view_slider(layout, &"pitch", "俯角", 30.0, 89.0, 1.0)
+	_add_cheat_view_slider(layout, &"fov", "视野", 25.0, 80.0, 1.0)
+	_add_cheat_view_slider(layout, &"margin_h", "水平留边", 0.0, 12.0, 0.5)
+	_add_cheat_view_slider(layout, &"margin_v", "垂直留边", 0.0, 12.0, 0.5)
+	_add_cheat_view_slider(layout, &"zoom", "额外拉近", 0.7, 1.3, 0.01)
+
+	var button_row := HBoxContainer.new()
+	button_row.name = "CheatViewButtons"
+	button_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button_row.add_theme_constant_override("separation", 6)
+	layout.add_child(button_row)
+
+	var save_button := Button.new()
+	save_button.name = "CheatViewSave"
+	save_button.text = "保存为默认视角"
+	save_button.focus_mode = Control.FOCUS_NONE
+	save_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	save_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save_button.add_theme_font_size_override("font_size", 12)
+	save_button.pressed.connect(_on_cheat_save_view_pressed)
+	button_row.add_child(save_button)
+
+	var reset_button := Button.new()
+	reset_button.name = "CheatViewReset"
+	reset_button.text = "重置视角参数"
+	reset_button.focus_mode = Control.FOCUS_NONE
+	reset_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	reset_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reset_button.add_theme_font_size_override("font_size", 12)
+	reset_button.pressed.connect(_reset_cheat_view_settings)
+	button_row.add_child(reset_button)
+
+	_cheat_view_status_label = Label.new()
+	_cheat_view_status_label.name = "CheatViewStatus"
+	_cheat_view_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cheat_view_status_label.text = "调好后点“保存为默认视角”，之后每场和训练场都按它取景"
+	_cheat_view_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_cheat_view_status_label.custom_minimum_size = Vector2(320.0, 0.0)
+	_cheat_view_status_label.add_theme_font_size_override("font_size", 11)
+	_cheat_view_status_label.add_theme_color_override("font_color", Color(0.66, 0.76, 0.9, 1.0))
+	layout.add_child(_cheat_view_status_label)
+
+	_set_cheat_view_sliders_from(_cheat_view_defaults)
+	_update_cheat_view_value_texts()
+	_layout_cheat_panel()
+
+
+## 把调试面板显式贴到视口左下角：按视口可见区域与面板最小尺寸重新定位。
+## 不依赖 CanvasLayer 直接子控件的锚点刷新，窗口放大/缩小或宽高比变化后同样命中正确位置。
+func _layout_cheat_panel() -> void:
+	if _cheat_panel == null or not is_instance_valid(_cheat_panel):
+		return
+	if not is_inside_tree():
+		return
+	var viewport := get_viewport()
+	if viewport == null:
+		return
+	var visible_size := viewport.get_visible_rect().size
+	if visible_size.x <= 0.0 or visible_size.y <= 0.0:
+		return
+	var panel_size := _cheat_panel.get_combined_minimum_size()
+	if panel_size.x <= 0.0 or panel_size.y <= 0.0:
+		return
+	if _cheat_panel.size != panel_size:
+		_cheat_panel.size = panel_size
+	var target_position := Vector2(
+		12.0,
+		maxf(visible_size.y - panel_size.y - 12.0, 12.0))
+	if _cheat_panel.position != target_position:
+		_cheat_panel.position = target_position
+
+
+## 面板可见时每帧校对一次左下角位置：容器子项排完版后最小尺寸才稳定，避免首帧用未稳定尺寸定位后错位。
+func _process(_delta: float) -> void:
+	if _cheat_panel != null and is_instance_valid(_cheat_panel) and _cheat_panel.visible:
+		_layout_cheat_panel()
+
+
+## 调试面板底板样式；只用于调试菜单，不影响正式 HUD 主题。
+func _make_cheat_panel_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.035, 0.045, 0.07, 0.9)
+	style.border_color = Color(0.32, 0.42, 0.58, 0.9)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	style.content_margin_left = 8.0
+	style.content_margin_top = 8.0
+	style.content_margin_right = 8.0
+	style.content_margin_bottom = 8.0
+	return style
+
+
+## 往调试面板追加一行“名称 + 滑块 + 当前值”；滑块拖动即时回调，不写入导出默认值。
+func _add_cheat_view_slider(
+	parent: Control,
+	key: StringName,
+	label_text: String,
+	min_value: float,
+	max_value: float,
+	step: float
+) -> void:
+	var row := HBoxContainer.new()
+	row.name = "Row_%s" % String(key)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 6)
+	var name_label := Label.new()
+	name_label.text = label_text
+	name_label.custom_minimum_size = Vector2(84.0, 0.0)
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_label.add_theme_font_size_override("font_size", 12)
+	row.add_child(name_label)
+	var slider := HSlider.new()
+	slider.name = "Slider"
+	slider.min_value = min_value
+	slider.max_value = max_value
+	slider.step = step
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.custom_minimum_size = Vector2(140.0, 0.0)
+	slider.focus_mode = Control.FOCUS_NONE
+	slider.value_changed.connect(_on_cheat_view_slider_changed.bind(key))
+	row.add_child(slider)
+	var value_label := Label.new()
+	value_label.name = "Value"
+	value_label.custom_minimum_size = Vector2(56.0, 0.0)
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	value_label.add_theme_font_size_override("font_size", 12)
+	row.add_child(value_label)
+	parent.add_child(row)
+	_cheat_view_sliders[key] = slider
+	_cheat_view_value_labels[key] = value_label
+
+
+## 滑块值变化：应用当前全部滑块并刷新数值文本；初始化滑块期间由 _cheat_view_updating 拦截。
+func _on_cheat_view_slider_changed(_value: float, _key: StringName) -> void:
+	if _cheat_view_updating:
+		return
+	_apply_cheat_view_sliders()
+	_update_cheat_view_value_texts()
+	_set_cheat_view_status("已修改（未保存为默认视角）", false)
+
+
+## 把视角滑块的值写入 `Pitch` 与 `PitchView` 并立即重算自动取景；只改本场表现，不改玩法与导出默认值。
+func _apply_cheat_view_sliders() -> void:
+	if _cheat_view_sliders.is_empty():
+		return
+	var pitch_value := _cheat_view_slider_value(&"pitch")
+	var fov_value := _cheat_view_slider_value(&"fov")
+	# 同步 Pitch 的导出持有值，使之后切换取景区域（暂停/继续/开赛）沿用调试后的俯角与视野。
+	pitch_angle = pitch_value
+	field_of_view = fov_value
+	if _perspective_view != null and is_instance_valid(_perspective_view):
+		_perspective_view.set_debug_view_angles(pitch_value, fov_value)
+		_perspective_view.set_debug_fit_settings(
+			_cheat_view_slider_value(&"margin_h") / 100.0,
+			_cheat_view_slider_value(&"margin_v") / 100.0,
+			_cheat_view_slider_value(&"zoom"))
+
+
+func _cheat_view_slider_value(key: StringName) -> float:
+	var slider := _cheat_view_sliders.get(key) as HSlider
+	if slider == null:
+		return 0.0
+	return slider.value
+
+
+## 刷新每行右侧的当前值文本。
+func _update_cheat_view_value_texts() -> void:
+	for key in _cheat_view_sliders.keys():
+		var slider := _cheat_view_sliders[key] as HSlider
+		var value_label := _cheat_view_value_labels.get(key) as Label
+		if slider == null or value_label == null:
+			continue
+		value_label.text = _format_cheat_view_value(key, slider.value)
+
+
+func _format_cheat_view_value(key: StringName, value: float) -> String:
+	match key:
+		&"pitch", &"fov":
+			return "%d°" % roundi(value)
+		&"margin_h", &"margin_v":
+			return "%.1f%%" % value
+		&"zoom":
+			return "×%.2f" % value
+	return "%.2f" % value
+
+
+## 把滑块恢复到给定设置（不触发应用；由调用方决定是否 _apply）。
+func _set_cheat_view_sliders_from(settings: Dictionary) -> void:
+	_cheat_view_updating = true
+	for key in _cheat_view_sliders.keys():
+		var slider := _cheat_view_sliders[key] as HSlider
+		if slider == null or not settings.has(key):
+			continue
+		slider.value = float(settings[key])
+	_cheat_view_updating = false
+
+
+## 重置视角滑块回到默认视角（启动时读取的已保存默认值，保存成功后同步更新）并立即重算自动取景。
+func _reset_cheat_view_settings() -> void:
+	_set_cheat_view_sliders_from(_cheat_view_defaults)
+	_apply_cheat_view_sliders()
+	_update_cheat_view_value_texts()
+	_set_cheat_view_status("已重置为默认视角", false)
+
+
+## 记录视角滑块可重置到的默认视角：启动时已应用保存的默认值（若有），否则为 `Pitch` 与 `PitchView` 的导出/脚本默认。
+func _capture_cheat_view_defaults() -> void:
+	_cheat_view_defaults = {
+		&"pitch": pitch_angle,
+		&"fov": field_of_view,
+		&"margin_h": PitchView.DEFAULT_VIEW_FIT_HORIZONTAL_MARGIN_RATIO * 100.0,
+		&"margin_v": PitchView.DEFAULT_VIEW_FIT_VERTICAL_MARGIN_RATIO * 100.0,
+		&"zoom": 1.0,
+	}
+	if _perspective_view != null and is_instance_valid(_perspective_view):
+		var settings := _perspective_view.get_debug_view_settings()
+		_cheat_view_defaults[&"margin_h"] = float(settings.get(
+			"horizontal_margin_ratio", PitchView.DEFAULT_VIEW_FIT_HORIZONTAL_MARGIN_RATIO)) * 100.0
+		_cheat_view_defaults[&"margin_v"] = float(settings.get(
+			"vertical_margin_ratio", PitchView.DEFAULT_VIEW_FIT_VERTICAL_MARGIN_RATIO)) * 100.0
+		_cheat_view_defaults[&"zoom"] = float(settings.get("zoom_factor", 1.0))
+
+
+## 启动时读取项目内保存的默认视角并应用到 `Pitch` / `PitchView`；文件缺失或字段非法时保留导出默认值。
+func _apply_saved_view_defaults() -> void:
+	if _perspective_view == null or not is_instance_valid(_perspective_view):
+		return
+	if not ResourceLoader.exists(VIEW_DEFAULTS_PATH):
+		return
+	var loaded := ResourceLoader.load(VIEW_DEFAULTS_PATH, "", ResourceLoader.CACHE_MODE_REPLACE)
+	var defaults := loaded as PitchViewDefaults
+	if defaults == null:
+		return
+	if is_finite(defaults.pitch_angle):
+		pitch_angle = clampf(defaults.pitch_angle, 0.0, 90.0)
+	if is_finite(defaults.field_of_view):
+		field_of_view = clampf(defaults.field_of_view, 1.0, 179.0)
+	var horizontal := _perspective_view.view_fit_horizontal_margin_ratio
+	var vertical := _perspective_view.view_fit_vertical_margin_ratio
+	var zoom := _perspective_view.debug_view_zoom
+	if is_finite(defaults.view_fit_horizontal_margin_ratio):
+		horizontal = clampf(defaults.view_fit_horizontal_margin_ratio, 0.0, 0.45)
+	if is_finite(defaults.view_fit_vertical_margin_ratio):
+		vertical = clampf(defaults.view_fit_vertical_margin_ratio, 0.0, 0.45)
+	if is_finite(defaults.debug_view_zoom):
+		zoom = clampf(defaults.debug_view_zoom, 0.0001, 10.0)
+	_perspective_view.set_debug_view_angles(pitch_angle, field_of_view)
+	_perspective_view.set_debug_fit_settings(horizontal, vertical, zoom)
+	# 俯角/视野/留边变化后按既有取景目标重同步基线，使本场从默认视角开始。
+	_apply_perspective_view_mode()
+
+
+## 把当前调试滑块的视角写入项目默认视角资源（`VIEW_DEFAULTS_PATH`）；成功返回 OK 并更新“重置”基准。
+## 只写表现层取景参数，不写回任何玩法、物理或 AI 数据。
+func save_current_view_as_default() -> Error:
+	if _perspective_view == null or not is_instance_valid(_perspective_view):
+		return ERR_UNCONFIGURED
+	var settings := _perspective_view.get_debug_view_settings()
+	var defaults := PitchViewDefaults.new()
+	defaults.pitch_angle = clampf(float(settings.get("pitch_angle", pitch_angle)), 0.0, 90.0)
+	defaults.field_of_view = clampf(float(settings.get("field_of_view", field_of_view)), 1.0, 179.0)
+	defaults.view_fit_horizontal_margin_ratio = clampf(float(settings.get(
+		"horizontal_margin_ratio", PitchView.DEFAULT_VIEW_FIT_HORIZONTAL_MARGIN_RATIO)), 0.0, 0.45)
+	defaults.view_fit_vertical_margin_ratio = clampf(float(settings.get(
+		"vertical_margin_ratio", PitchView.DEFAULT_VIEW_FIT_VERTICAL_MARGIN_RATIO)), 0.0, 0.45)
+	defaults.debug_view_zoom = clampf(float(settings.get("zoom_factor", 1.0)), 0.0001, 10.0)
+	var error := ResourceSaver.save(defaults, VIEW_DEFAULTS_PATH)
+	if error != OK:
+		return error
+	_cheat_view_defaults = {
+		&"pitch": defaults.pitch_angle,
+		&"fov": defaults.field_of_view,
+		&"margin_h": defaults.view_fit_horizontal_margin_ratio * 100.0,
+		&"margin_v": defaults.view_fit_vertical_margin_ratio * 100.0,
+		&"zoom": defaults.debug_view_zoom,
+	}
+	return OK
+
+
+## 调试面板“保存为默认视角”按钮：写入默认视角资源并显示结果。
+func _on_cheat_save_view_pressed() -> void:
+	var error := save_current_view_as_default()
+	if error == OK:
+		_set_cheat_view_status("已保存为默认视角：之后每场和训练场都按它取景", false)
+	else:
+		_set_cheat_view_status("保存失败（错误码 %d）" % error, true)
+	_layout_cheat_panel()
+
+
+## 调试面板底部的保存结果提示；失败时用醒目颜色。
+func _set_cheat_view_status(text: String, is_error: bool) -> void:
+	if _cheat_view_status_label == null or not is_instance_valid(_cheat_view_status_label):
+		return
+	_cheat_view_status_label.text = text
+	_cheat_view_status_label.add_theme_color_override(
+		"font_color", Color(1.0, 0.55, 0.5, 1.0) if is_error else Color(0.66, 0.76, 0.9, 1.0))
+	_layout_cheat_panel()
+
+
+func _on_cheat_panel_mouse_entered() -> void:
+	_set_cheat_panel_player_input_suppressed(true)
+
+
+func _on_cheat_panel_mouse_exited() -> void:
+	_set_cheat_panel_player_input_suppressed(false)
+
+
+## 鼠标位于调试面板上时临时停用玩家输入，避免拖动滑块或点击重置时同时触发击打/技能；离开面板或隐藏面板即恢复。
+func _set_cheat_panel_player_input_suppressed(suppressed: bool) -> void:
+	if player == null or not is_instance_valid(player):
+		_cheat_panel_input_suppressed = false
+		return
+	if suppressed:
+		if not _cheat_panel_input_suppressed and player.input_enabled:
+			_cheat_panel_input_suppressed = true
+			player.input_enabled = false
+		return
+	if _cheat_panel_input_suppressed:
+		_cheat_panel_input_suppressed = false
+		player.input_enabled = true
 
 
 ## 刷新作弊面板文本：列出数字快捷键、功能与开关状态。
 func _update_cheat_panel() -> void:
-	if _cheat_panel_label == null or not _cheat_panel_label.visible:
+	if _cheat_panel_label == null or _cheat_panel == null or not _cheat_panel.visible:
 		return
 
 	var lines := PackedStringArray([
@@ -1238,6 +1622,7 @@ func _update_cheat_panel() -> void:
 		"Alt+滚轮：切换右键技能",
 	])
 	_cheat_panel_label.text = "\n".join(lines)
+	_layout_cheat_panel()
 
 
 ## 调试显示使用的技能名；空栏位显示“空”，缺少名称时退回技能 id。
@@ -1693,15 +2078,13 @@ func _spawn_display_unit(spawn: Marker2D, is_own: bool, slot: int) -> Unit:
 	return null
 
 
-## 重生点角色名字锚点相对地面的视觉高度（逻辑视觉单位）：位于单位胶囊体与头顶血条上沿之上。
+## 重生点角色名字锚点相对地面的视觉高度（逻辑视觉单位）：位于单位视觉本体与头顶血条上沿之上。
 func _spawn_name_anchor_height(unit: Unit) -> float:
-	var capsule_height := 50.0
-	if _perspective_view != null and is_instance_valid(_perspective_view):
-		capsule_height = _perspective_view.unit_visual_height
 	var radius_world := maxf(unit.get_body_radius(), 0.0) * logic_to_world_scale
 	var vertical_scale := maxf(vertical_offset_scale, 0.0001)
-	if radius_world > 0.0:
-		capsule_height = maxf(capsule_height, radius_world * 2.0 / vertical_scale)
+	var capsule_height := maxf(50.0, radius_world * 2.0 / vertical_scale)
+	if _perspective_view != null and is_instance_valid(_perspective_view):
+		capsule_height = _perspective_view.get_unit_visual_logical_height_for_radius(radius_world)
 	# 血条高度按逻辑像素绘制，换算成同一视觉高度单位后再叠到胶囊体上方。
 	var bar_height_visual := maxf(unit.health_bar_size.y, 0.0) * logic_to_world_scale / vertical_scale
 	return (
@@ -1762,7 +2145,7 @@ func sync_preview_lineup() -> bool:
 	return true
 
 
-## 当前预览取景下，给定体型角色站在某逻辑位置时的屏幕高度（UI 像素，按 3D 胶囊体计算）。
+## 当前预览取景下，给定体型角色站在某逻辑位置时的屏幕高度（UI 像素；按史莱姆模型或胶囊回退的视觉本体计算）。
 ## 供准备拖动预览按球场角色同比例缩放；非透视或投影不可用时返回 0（D-213）。
 func get_preview_unit_screen_height(plane_position: Vector2, body_scale: float = 1.0) -> float:
 	if _projection == null or _perspective_view == null or not _projection.is_perspective_active():
@@ -1773,11 +2156,7 @@ func get_preview_unit_screen_height(plane_position: Vector2, body_scale: float =
 			base_radius = unit.get_body_radius() / maxf(unit.body_scale, 0.01)
 			break
 	var radius_world := base_radius * maxf(body_scale, 0.01) * logic_to_world_scale
-	var capsule_visual_height := _perspective_view.unit_visual_height
-	if radius_world > 0.0:
-		capsule_visual_height = maxf(
-			capsule_visual_height,
-			radius_world * 2.0 / maxf(vertical_offset_scale, 0.0001))
+	var capsule_visual_height := _perspective_view.get_unit_visual_logical_height_for_radius(radius_world)
 	var ground_screen := _projection.plane_to_screen(plane_position)
 	var top_screen := _projection.plane_and_height_to_screen(plane_position, capsule_visual_height)
 	return maxf(ground_screen.y - top_screen.y, 0.0)
@@ -2410,6 +2789,8 @@ func reset_skill_lab() -> void:
 		ball.global_position = _skill_lab_ball_home
 		ball.velocity = Vector2.ZERO
 		ball.clear_trail()
+		ball.clear_statuses()
+		ball.clear_last_attacker()
 	_ball_last_attacker = null
 	_ball_last_kicker = null
 	_ball_event_id = 0

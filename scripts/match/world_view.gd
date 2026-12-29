@@ -102,6 +102,8 @@ var ball_high_speed_deceleration_rate := 0.0
 var ball_radius := 0.0
 ## 球当前是否被召唤物包裹控制；此时任何技能都停不住、也撞不到它。
 var ball_attack_protected := false
+## 球当前叠加的震荡层数；0 表示球上没有震荡状态。
+var ball_shock_stacks := 0
 ## 球撞弹力墙后的固定加速量；由 Pitch 从 Ball 同步，仅用于 AI 球路预测。
 var ball_bounce_wall_speed_bonus := 0.0
 var field_bounds := Rect2()

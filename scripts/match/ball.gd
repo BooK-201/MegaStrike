@@ -75,6 +75,10 @@ var _attack_protected := false
 var _controller: Node = null
 ## 进入控制前的球碰撞层，解除控制时原样恢复。
 var _saved_collision_layer := 2
+## 当前球上生效的状态：键为状态 id，值为该状态的唯一实例；只在球事件发生时调用，不逐帧轮询。
+var _statuses: Dictionary = {}
+## 最后一次以攻击方式重定向球的单位；供撞墙触发的震荡归属最后一次击球队伍。
+var _last_attacker: Unit = null
 
 @onready var body_shape: CollisionShape2D = $CollisionShape2D
 @onready var body_visual: Polygon2D = $Visual
@@ -162,11 +166,14 @@ func _move_and_bounce(delta: float) -> void:
 				motion = velocity * remaining_time
 				continue
 
+		var is_wall_bounce := _is_wall_collider(collider)
 		var normal := collision.get_normal()
 		velocity = velocity.bounce(normal)
 		motion = collision.get_remainder().bounce(normal)
 		if _is_bounce_wall(collider):
 			_apply_bounce_wall_bonus()
+		if is_wall_bounce:
+			_notify_wall_bounce()
 
 
 ## 运动屏障推挤球：球比屏障的推动速度慢时（含静止与低速来球），速度直接取屏障的推动速度，
@@ -184,6 +191,14 @@ func receive_barrier_push(push_velocity: Vector2) -> bool:
 ## 碰撞体是否属于弹力墙；由 MapTerrain 在弹力墙碰撞体上标记。
 func _is_bounce_wall(collider: Object) -> bool:
 	return collider != null and collider.has_meta("bounce_wall") and bool(collider.get_meta("bounce_wall"))
+
+
+## 碰撞体是否属于会触发撞墙反弹的墙体：地形墙与弹力墙位于碰撞层 1；球门与技能/地图屏障不算。
+func _is_wall_collider(collider: Object) -> bool:
+	if collider == null or collider is Goal:
+		return false
+	var body := collider as CollisionObject2D
+	return body != null and (body.collision_layer & 1) != 0
 
 
 ## 反射后按固定值增加球速，方向保持反射后的方向。
@@ -229,6 +244,7 @@ func clear_trail() -> void:
 
 ## 在球本体图案下方绘制分段渐细、渐淡的拖尾；逐段取方向，碰墙折返时不会扭结。
 func _draw() -> void:
+	_draw_shock_indicator()
 	if not trail_enabled or trail_duration <= 0.0 or trail_color.a <= 0.0:
 		return
 	var count := _trail_positions.size()
@@ -268,11 +284,29 @@ func _draw() -> void:
 		)
 
 
+## 球带震荡层时在球体外画一圈震荡环与按层数排列的小点；仅表现，不参与判定。
+func _draw_shock_indicator() -> void:
+	var stacks := get_shock_stack_count()
+	if stacks <= 0:
+		return
+	var color := ShockStatus.SHOCK_COLOR
+	var ring_radius := get_radius() + 5.0
+	PitchDraw.arc(self, Vector2.ZERO, ring_radius, 0.0, TAU, 24, Color(color, 0.85), 1.8, true)
+	var pip_count := mini(stacks, 12)
+	for index in range(pip_count):
+		var angle := -PI * 0.5 + TAU * float(index) / float(pip_count)
+		var point := Vector2(cos(angle), sin(angle)) * (ring_radius + 2.2)
+		PitchDraw.circle(self, point, 1.7, color)
+
+
 ## 重定向球：速度设为 speed，方向设为 direction。
 ## speed <= 0 或 direction 为零向量时停球。
-## 传入 attacker 时发出 attacked 信号，供球场结算攻击命中球的经验（D-070）。
+## 传入 attacker 时发出 attacked 信号，供球场结算攻击命中球的经验（D-070），并记为最后一次击球球的单位。
+## normal_strike 为真表示这是单位的普通击球，会触发球上的震荡等状态；技能击球保持默认 false。
 ## 球被召唤物包裹控制期间忽略任何攻击重定向；只有控制者调用 release_hold_and_kick() 才能踢出。
-func redirect(speed: float, direction: Vector2, attacker: Node = null) -> void:
+func redirect(
+	speed: float, direction: Vector2, attacker: Node = null, normal_strike: bool = false
+) -> void:
 	if _attack_protected:
 		return
 	if speed <= 0.0 or direction.is_zero_approx():
@@ -284,7 +318,12 @@ func redirect(speed: float, direction: Vector2, attacker: Node = null) -> void:
 		velocity = direction.normalized() * speed
 
 	if attacker != null and is_instance_valid(attacker):
+		var attacker_unit := attacker as Unit
+		if attacker_unit != null:
+			_last_attacker = attacker_unit
 		attacked.emit(attacker)
+	if normal_strike and attacker != null and attacker is Unit:
+		_notify_normal_struck(attacker as Unit)
 
 
 ## 由球场在进入/退出加时赛时调用：active 为真时球本体与拖尾变红，并启用攻击初速倍率。
@@ -375,15 +414,111 @@ func get_body_color() -> Color:
 	return _base_body_color
 
 
+## 最后一次以攻击重定向球的单位；已被释放或未记录时返回 null。
+func get_last_attacker() -> Unit:
+	if _last_attacker != null and is_instance_valid(_last_attacker):
+		return _last_attacker
+	return null
+
+
+## 清除最后一次击球球的单位记录。
+func clear_last_attacker() -> void:
+	_last_attacker = null
+
+
+## 按状态 id 取当前生效的状态实例；没有时返回 null。
+func get_status(status_id: StringName) -> BallStatus:
+	return _statuses.get(status_id) as BallStatus
+
+
+## 登记一个状态；同一 status_id 只保留一个实例，层数等内容由状态自己维护。
+func add_status(status: BallStatus) -> void:
+	if status == null:
+		return
+	var status_id := status.get_status_id()
+	if status_id == &"":
+		return
+	_statuses[status_id] = status
+	notify_status_changed()
+
+
+## 球当前的震荡层数；没有震荡状态时为 0。
+func get_shock_stack_count() -> int:
+	var status := get_status(ShockStatus.STATUS_ID)
+	return status.get_stack_count() if status != null else 0
+
+
+## 清除全部球状态；重新开球、开球重置或球场重置时调用。
+func clear_statuses() -> void:
+	if _statuses.is_empty():
+		return
+	for status in _statuses.values():
+		if status != null:
+			(status as BallStatus).on_reset(self)
+	_statuses.clear()
+	queue_redraw()
+
+
+## 施加指定状态的技能栏位被替换时，通知状态移除该来源的内容。
+func notify_owner_slot_replaced(owner_unit: Unit, slot: int) -> void:
+	if _statuses.is_empty():
+		return
+	for status in _statuses.values():
+		if status != null:
+			(status as BallStatus).on_owner_slot_replaced(self, owner_unit, slot)
+	_remove_empty_statuses()
+	queue_redraw()
+
+
+## 状态层数变化后刷新球体上的状态绘制。
+func notify_status_changed() -> void:
+	queue_redraw()
+
+
+## 普通击球命中球：把事件交给当前已登记的状态，不逐帧轮询。
+func _notify_normal_struck(striker: Unit) -> void:
+	if _statuses.is_empty():
+		return
+	for status in _statuses.values():
+		if status != null:
+			(status as BallStatus).on_normal_struck(self, striker)
+	_remove_empty_statuses()
+	queue_redraw()
+
+
+## 球撞墙反弹：把事件交给当前已登记的状态，不逐帧轮询。
+func _notify_wall_bounce() -> void:
+	if _statuses.is_empty():
+		return
+	for status in _statuses.values():
+		if status != null:
+			(status as BallStatus).on_wall_bounce(self)
+	_remove_empty_statuses()
+	queue_redraw()
+
+
+## 移除内容已空的状态实例。
+func _remove_empty_statuses() -> void:
+	var empty_ids: Array = []
+	for status_id in _statuses.keys():
+		var status := _statuses[status_id] as BallStatus
+		if status == null or status.is_empty():
+			empty_ids.append(status_id)
+	for status_id in empty_ids:
+		_statuses.erase(status_id)
+
+
 ## 由球重生点绑定重生位置。
 func set_spawn_point(point: Node2D) -> void:
 	spawn_point = point
 
 
-## 回到重生点并清空速度；未配置重生点时只清空速度。
+## 回到重生点并清空速度；未配置重生点时只清空速度。同时清除球状态与最后击球记录。
 func respawn() -> void:
 	cancel_hold()
 	velocity = Vector2.ZERO
 	clear_trail()
+	clear_statuses()
+	clear_last_attacker()
 	if is_instance_valid(spawn_point):
 		global_position = spawn_point.global_position

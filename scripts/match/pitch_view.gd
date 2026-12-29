@@ -23,7 +23,8 @@ const PIXEL_OUTPUT_LAYER := 0
 ## 低分辨率渲染视口的最小像素边长。
 const PIXEL_RENDER_MIN_SIZE := 1
 ## 当前标准低分辨率输出高度；UI 像素贴图共用这一网格基准，场景导出仍可单独覆盖。
-const DEFAULT_PIXEL_RENDER_HEIGHT := 256
+## 按用户确认的 1:2 像素颗粒口径调整（基准逻辑高度 / 该高度 = 2）。
+const DEFAULT_PIXEL_RENDER_HEIGHT := 320
 ## 读取项目基准视口尺寸失败时的兜底值；像素网格与居中的基准视场都按基准逻辑视口计算。
 const BASE_UI_SIZE_FALLBACK := Vector2(960, 640)
 
@@ -92,8 +93,15 @@ signal camera_pose_changed
 @export var jump_visual_height: float = 40.0
 ## 地面阴影的不透明度比例。
 @export var shadow_opacity: float = 0.28
-## 自动取景时在目标区域四周保留的内缩比例，使取景略大于刚好完整装下球场。
+## 流程/观察/准备指定取景区域时，在目标区域四周保留的内缩比例。
 @export var view_fit_margin_ratio: float = 0.05
+## 全视口自动取景的默认横向/纵向留边比例；调试面板的“重置视角参数”也回到这两个默认值。
+const DEFAULT_VIEW_FIT_HORIZONTAL_MARGIN_RATIO := 0.01
+const DEFAULT_VIEW_FIT_VERTICAL_MARGIN_RATIO := 0.05
+## 全视口自动取景的横向留边比例（相对目标区域短边）；比纵向留边更小，使球场在完整入镜的前提下横向填得更满。
+@export var view_fit_horizontal_margin_ratio: float = DEFAULT_VIEW_FIT_HORIZONTAL_MARGIN_RATIO
+## 全视口自动取景的纵向留边比例（相对目标区域短边）。
+@export var view_fit_vertical_margin_ratio: float = DEFAULT_VIEW_FIT_VERTICAL_MARGIN_RATIO
 ## 是否启用透视 3D 统一像素化输出（低分辨率 SubViewport + 最近邻放大铺满 UI）；关闭时直接渲染到根视口。
 @export var pixel_output_enabled: bool = true
 ## 低分辨率渲染视口的竖直像素数；宽度按当前根视口 UI 可见区域宽高比自动换算。
@@ -188,6 +196,8 @@ var _director_focus_offset := Vector2.ZERO
 var _director_zoom_factor := 1.0
 ## 导演状态：屏幕像素震动偏移（+X 向右、+Y 向下）。
 var _director_shake_px := Vector2.ZERO
+## 调试用额外取景拉近倍率；1 为自动取景基线，大于 1 时更近并可能裁切球场；只由调试面板写入。
+var debug_view_zoom: float = 1.0
 ## 最近一次写入相机的变换；用于只在姿态或映射实际变化时发出通知。
 var _last_applied_transform := Transform3D()
 var _has_last_applied_transform := false
@@ -523,6 +533,37 @@ func reset_director_state() -> void:
 	_apply_camera_pose()
 
 
+## 调试：设置俯角与视野角并立即重算自动取景；只改本场表现，不写回任何导出默认值。
+func set_debug_view_angles(pitch_angle_deg: float, fov_deg: float) -> void:
+	pitch_angle = clampf(pitch_angle_deg, 0.0, 90.0)
+	_camera_pitch_angle = pitch_angle
+	field_of_view = clampf(fov_deg, 1.0, 179.0)
+	refresh_camera()
+
+
+## 调试：设置全视口取景的横/纵留边比例与额外拉近倍率并立即重算；大于 1 的拉近倍率可能裁切球场。
+func set_debug_fit_settings(
+	horizontal_margin_ratio: float,
+	vertical_margin_ratio: float,
+	zoom_factor: float
+) -> void:
+	view_fit_horizontal_margin_ratio = clampf(horizontal_margin_ratio, 0.0, 0.45)
+	view_fit_vertical_margin_ratio = clampf(vertical_margin_ratio, 0.0, 0.45)
+	debug_view_zoom = clampf(zoom_factor, DIRECTOR_MIN_ZOOM_FACTOR, 10.0)
+	refresh_camera()
+
+
+## 当前视角参数快照；供调试面板初始化滑块与重置。
+func get_debug_view_settings() -> Dictionary:
+	return {
+		"pitch_angle": pitch_angle,
+		"field_of_view": field_of_view,
+		"horizontal_margin_ratio": view_fit_horizontal_margin_ratio,
+		"vertical_margin_ratio": view_fit_vertical_margin_ratio,
+		"zoom_factor": debug_view_zoom,
+	}
+
+
 ## 当前导演状态快照，供 Pitch 作为补间起点。
 func get_director_state() -> Dictionary:
 	return {
@@ -621,15 +662,16 @@ func _set_fit_target_pitch_angle(value: float) -> bool:
 
 
 func _resolve_fit_pose() -> Dictionary:
+	var zoom := maxf(debug_view_zoom, DIRECTOR_MIN_ZOOM_FACTOR)
 	if _fit_valid:
 		return {
 			"focus_plane": _fit_focus_plane,
-			"distance": _fit_camera_distance,
+			"distance": _fit_camera_distance / zoom,
 			"fit_valid": true,
 		}
 	return {
 		"focus_plane": Vector2.ZERO,
-		"distance": maxf(view_distance, near_clip_distance + 0.01),
+		"distance": maxf(view_distance, near_clip_distance + 0.01) / zoom,
 		"fit_valid": false,
 	}
 
@@ -899,6 +941,7 @@ func _reference_view_rect_local(viewport_size: Vector2) -> Rect2:
 
 
 ## 目标取景矩形：全窗口时取居中的基准比例视场，流程层指定子区域时取该区域，再按比例内缩留边。
+## 全窗口取景分别使用横向与纵向留边比例（横向更紧，仍完整装下球场）；指定子区域继续沿用统一的 view_fit_margin_ratio。
 func _fit_target_rect_local(viewport_size: Vector2) -> Rect2:
 	var full := Rect2(Vector2.ZERO, viewport_size)
 	var area := full
@@ -914,8 +957,14 @@ func _fit_target_rect_local(viewport_size: Vector2) -> Rect2:
 		var reference := _reference_view_rect_local(viewport_size)
 		if reference.size.x > 1.0 and reference.size.y > 1.0:
 			area = reference
-	var margin := clampf(view_fit_margin_ratio, 0.0, 0.45) * minf(area.size.x, area.size.y)
-	var inner := area.grow(-margin)
+	var short_side := minf(area.size.x, area.size.y)
+	var horizontal_margin := clampf(view_fit_margin_ratio, 0.0, 0.45) * short_side
+	var vertical_margin := horizontal_margin
+	if not _has_fit_view_area:
+		horizontal_margin = clampf(view_fit_horizontal_margin_ratio, 0.0, 0.45) * short_side
+		vertical_margin = clampf(view_fit_vertical_margin_ratio, 0.0, 0.45) * short_side
+	var inner := area.grow_individual(
+		-horizontal_margin, -vertical_margin, -horizontal_margin, -vertical_margin)
 	if inner.size.x <= 1.0 or inner.size.y <= 1.0:
 		return area
 	return inner
@@ -1648,13 +1697,26 @@ func _create_unit_visual(unit: Unit) -> Dictionary:
 	root.name = "UnitVisual"
 	_dynamic_root.add_child(root)
 
-	var body_material := _make_material(unit.get_visual_color())
-	var body_mesh := CapsuleMesh.new()
-	body_mesh.radial_segments = 12
-	body_mesh.rings = 4
-	var body := _make_mesh_instance(body_mesh, body_material)
-	body.name = "Body"
-	root.add_child(body)
+	var entry: Dictionary = {}
+	var slime_model := SlimeUnitVisual.new()
+	slime_model.name = "SlimeModel"
+	root.add_child(slime_model)
+	if slime_model.setup(unit):
+		entry["slime_model"] = slime_model
+	else:
+		# 模型或导入资源缺失时保留原胶囊占位，不影响比赛启动。
+		root.remove_child(slime_model)
+		slime_model.queue_free()
+		var body_material := _make_material(unit.get_visual_color())
+		var body_mesh := CapsuleMesh.new()
+		body_mesh.radial_segments = 12
+		body_mesh.rings = 4
+		var body := _make_mesh_instance(body_mesh, body_material)
+		body.name = "Body"
+		root.add_child(body)
+		entry["body"] = body
+		entry["body_mesh"] = body_mesh
+		entry["body_material"] = body_material
 
 	var shadow := _make_mesh_instance(_unit_disc_mesh, _shadow_material)
 	shadow.name = "Shadow"
@@ -1666,37 +1728,19 @@ func _create_unit_visual(unit: Unit) -> Dictionary:
 	bar_root.name = "StatusBarAnchor"
 	root.add_child(bar_root)
 
-	return {
-		"root": root,
-		"body": body,
-		"body_mesh": body_mesh,
-		"body_material": body_material,
-		"shadow": shadow,
-		"bar_root": bar_root,
-	}
+	entry["root"] = root
+	entry["shadow"] = shadow
+	entry["bar_root"] = bar_root
+	return entry
 
 
 func _update_unit_visual(unit: Unit, entry: Dictionary) -> void:
 	var root := entry["root"] as Node3D
 	var ground := plane_to_ground(unit.global_position)
 	root.position = ground
-	# 3D 角色默认朝向与逻辑单位一致：准备阶段朝右（facing = RIGHT 时为 0），比赛跟随移动/攻击朝向。
-	if not unit.facing.is_zero_approx():
-		root.rotation.y = -unit.facing.angle()
+	var slime_model := entry.get("slime_model") as SlimeUnitVisual
 
 	var radius_world: float = maxf(unit.get_body_radius(), 0.0) * logic_to_world_scale
-	var mesh_radius: float = maxf(radius_world, 0.001)
-	var capsule_height: float = maxf(
-		visual_height_to_vertical(unit_visual_height),
-		mesh_radius * 2.0 + 0.001)
-	var body_mesh := entry["body_mesh"] as CapsuleMesh
-	if not is_equal_approx(body_mesh.radius, mesh_radius):
-		body_mesh.radius = mesh_radius
-	if not is_equal_approx(body_mesh.height, capsule_height):
-		body_mesh.height = capsule_height
-	_set_material_color(
-		entry["body_material"] as StandardMaterial3D, unit.get_visual_color())
-
 	var jumping: bool = unit.is_jump_active()
 	var jump_start: Vector2 = unit.get_jump_start_position()
 	var jump_target: Vector2 = unit.get_jump_target_position()
@@ -1710,16 +1754,48 @@ func _update_unit_visual(unit: Unit, entry: Dictionary) -> void:
 		jump_lift = maxf(visual_height_to_vertical(jump_visual_height), 0.0) * sin(progress * PI)
 	# 透视模式会隐藏球场的 2D 根节点；只能检查单位自身是否被预览临时隐藏。
 	var unit_visible := radius_world > 0.0 and unit.visible
-	var body := entry["body"] as MeshInstance3D
-	body.position = Vector3(0.0, capsule_height * 0.5 + jump_lift, 0.0)
-	body.visible = unit_visible
+	var visual_height := 0.0
+	if slime_model != null:
+		slime_model.set_body_radius_world(radius_world)
+		slime_model.position = Vector3(0.0, jump_lift, 0.0)
+		slime_model.sync(unit)
+		slime_model.visible = unit_visible
+		visual_height = slime_model.get_visual_height()
+	else:
+		var mesh_radius: float = maxf(radius_world, 0.001)
+		var capsule_height: float = maxf(
+			visual_height_to_vertical(unit_visual_height),
+			mesh_radius * 2.0 + 0.001)
+		var body_mesh := entry["body_mesh"] as CapsuleMesh
+		if not is_equal_approx(body_mesh.radius, mesh_radius):
+			body_mesh.radius = mesh_radius
+		if not is_equal_approx(body_mesh.height, capsule_height):
+			body_mesh.height = capsule_height
+		_set_material_color(
+			entry["body_material"] as StandardMaterial3D, unit.get_visual_color())
+		var body := entry["body"] as MeshInstance3D
+		body.position = Vector3(0.0, capsule_height * 0.5 + jump_lift, 0.0)
+		body.visible = unit_visible
+		visual_height = capsule_height
+
+	# 史莱姆跟随动作瞄准/蓄力/击退朝向；回退胶囊仍按逻辑 facing 旋转。
+	var facing_direction := unit.facing
+	if slime_model != null:
+		var slime_facing := slime_model.get_facing_direction()
+		if not slime_facing.is_zero_approx():
+			facing_direction = slime_facing
+	if not facing_direction.is_zero_approx():
+		root.rotation.y = -facing_direction.angle()
 
 	var shadow := entry["shadow"] as MeshInstance3D
 	shadow.visible = unit_visible
-	var shadow_scale: float = radius_world * SHADOW_DISC_RADIUS_SCALE
+	var shadow_radius := radius_world
+	if slime_model != null:
+		shadow_radius = SlimeUnitVisual.get_visual_footprint_radius_world(radius_world)
+	var shadow_scale: float = shadow_radius * SHADOW_DISC_RADIUS_SCALE
 	shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
 
-	_update_unit_status_anchor(unit, entry, capsule_height, jump_lift)
+	_update_unit_status_anchor(unit, entry, visual_height, jump_lift)
 
 
 ## 返回单位头顶状态条的 3D 锚点；没有对应表现节点时返回 null。
@@ -1736,7 +1812,7 @@ func get_unit_bar_anchor_world(unit: Unit) -> Variant:
 func _update_unit_status_anchor(
 	unit: Unit,
 	entry: Dictionary,
-	capsule_height: float,
+	visual_height: float,
 	jump_lift: float
 ) -> void:
 	var bar_root := entry["bar_root"] as Node3D
@@ -1744,8 +1820,19 @@ func _update_unit_status_anchor(
 	var gap: float = maxf(visual_height_to_vertical(HEALTH_BAR_VERTICAL_GAP), 0.0)
 	bar_root.position = Vector3(
 		unit.health_bar_offset.x * logic_to_world_scale,
-		capsule_height + jump_lift + bar_height * 0.5 + gap,
+		visual_height + jump_lift + bar_height * 0.5 + gap,
 		0.0)
+
+
+## 当前单位的视觉顶部高度（逻辑视觉单位）：有史莱姆模型时按实际模型等比换算，
+## 无模型时沿用胶囊视觉高度。供头顶名字、拖拽预览等共享取景使用。
+func get_unit_visual_logical_height_for_radius(radius_world: float) -> float:
+	var vertical_scale := maxf(vertical_offset_scale, 0.0001)
+	if SlimeUnitVisual.is_model_available():
+		var slime_height := SlimeUnitVisual.get_visual_height_for_radius_world(radius_world)
+		if slime_height > 0.0:
+			return slime_height / vertical_scale
+	return maxf(unit_visual_height, radius_world * 2.0 / vertical_scale)
 
 
 func _sync_balls() -> void:

@@ -341,6 +341,7 @@ const SKILL_EVALUATOR_SCRIPTS := [
 	preload("res://scripts/match/ai/ai_bat_swarm_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_wind_bomb_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_star_fall_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_shock_enchant_evaluator.gd"),
 ]
 
 ## 球被踢出后的个人反应计时。

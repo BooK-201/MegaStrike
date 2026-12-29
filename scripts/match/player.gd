@@ -117,6 +117,7 @@ func _update_skill_aim() -> void:
 		return
 
 	var aim_direction := _current_aim_direction()
+	set_visual_aim_direction(aim_direction)
 	var action := _skill_action_name(_aim_slot)
 	if Input.is_action_just_released(action):
 		var slot := _aim_slot
@@ -159,6 +160,7 @@ func _begin_skill_aim(slot: int) -> void:
 ## 结束瞄准并清除预览。
 func _clear_skill_aim() -> void:
 	_aim_slot = -1
+	clear_visual_aim_direction()
 	if _skill_preview != null and is_instance_valid(_skill_preview):
 		_skill_preview.clear_preview()
 
@@ -218,3 +220,8 @@ func reset_state() -> void:
 ## 玩家击打方向为自身指向鼠标，而不是指向球。
 func _get_kick_direction(_ball: Ball) -> Vector2:
 	return get_mouse_plane_position() - global_position
+
+
+## 没有显式方向的击球/技能表现沿用玩家当前鼠标瞄准方向；AI 接管时不读取鼠标。
+func _get_visual_default_aim_direction() -> Vector2:
+	return _current_aim_direction() if input_enabled else facing

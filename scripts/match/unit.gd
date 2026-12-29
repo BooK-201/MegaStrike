@@ -14,6 +14,9 @@ signal struck(striker: Unit, hit_ball: bool)
 ## 实际扣除生命值时发出；source 为造成这次伤害的单位，可能为空（无来源扣血）。
 signal damaged(amount: float, source: Unit)
 
+## 技能成功释放时发出；只读表现层用来播放通用施放动作，不参与技能结算。
+signal skill_released(slot: int, skill: Skill)
+
 ## 火箭冲撞撞到墙体时发出；carried_target 表示是否顶着敌方目标撞墙。供球场播放镜头震动。
 signal rocket_charge_wall_hit(striker: Unit, carried_target: bool)
 
@@ -176,6 +179,10 @@ var move_direction := Vector2.ZERO
 
 ## 最近一次非零移动方向；球与自身中心重合时用作击球方向。
 var facing := Vector2.RIGHT
+## 只读表现朝向辅助：最近一次主动攻击/技能期望面对的朝向；不参与玩法判定与 AI。
+var _visual_action_direction := Vector2.ZERO
+## 只读表现朝向辅助：玩家按住技能键瞄准期间的实时方向；不参与玩法判定与 AI。
+var _visual_aim_direction := Vector2.ZERO
 
 ## 当前等级与当前等级内的经验；正式流程由 Run 的 UnitProfile 同步，用于 HUD 显示（D-070）。
 var level: int = 1
@@ -186,6 +193,15 @@ var _strike_cooldown_left := 0.0
 
 ## 加速效果的专属运行时；有时限加速与热量维持的过载加速都在其中。
 var _speed_boost: SpeedBoostRuntime
+
+## 下一次普通击球强化的待发标记与参数；由震荡附魔写入，命中球后消耗。
+var _strike_enchant_active := false
+var _strike_enchant_slot := -1
+var _strike_enchant_kick_speed_multiplier := 1.0
+var _strike_enchant_shock_radius := 0.0
+var _strike_enchant_shock_damage := 0.0
+var _strike_enchant_shock_knockback_speed := 0.0
+var _strike_enchant_shock_visual_duration := 0.0
 
 ## 当前击退速度；按指数衰减，降到停止速度及以下时清零并由普通移动接管。
 var _knockback_velocity := Vector2.ZERO
@@ -300,6 +316,7 @@ func _draw() -> void:
 func _draw_ground_feedback() -> void:
 	_draw_attack_range()
 	_draw_speed_boost_indicator()
+	_draw_strike_enchant_indicator()
 	_draw_status_feedback()
 	_draw_jump_feedback()
 	_draw_fly_kick_feedback()
@@ -380,6 +397,18 @@ func _draw_speed_boost_indicator() -> void:
 	if not _speed_boost.is_active():
 		return
 	PitchDraw.arc(self, Vector2.ZERO, get_body_radius() + 5.0, 0.0, TAU, 32, SPEED_BOOST_RING_COLOR, 2.0, true)
+
+## 震荡附魔待发期间在体型外画一圈震荡环与三枚小点；仅表现，不参与判定。
+func _draw_strike_enchant_indicator() -> void:
+	if not _strike_enchant_active:
+		return
+	var ring_radius := get_body_radius() + 6.5
+	var color := ShockStatus.SHOCK_COLOR
+	PitchDraw.arc(self, Vector2.ZERO, ring_radius, 0.0, TAU, 32, color, 2.0, true)
+	for index in range(3):
+		var angle := -PI * 0.5 + TAU * float(index) / 3.0
+		var point := Vector2(cos(angle), sin(angle)) * (ring_radius + 2.5)
+		PitchDraw.circle(self, point, 1.6, color)
 
 ## 在体型外绘制当前冰冻状态或灼伤剩余时间；只作状态提示，不参与判定。
 func _draw_status_feedback() -> void:
@@ -790,11 +819,24 @@ func _is_enemy_turret(body: Object) -> bool:
 
 ## 开始按住蓄力：具体行动锁、冷却门槛与技能回调由动作运行时负责。
 func begin_skill_hold(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
-	return _skill_action.begin_hold(slot, direction)
+	var previous_action_direction := _visual_action_direction
+	_record_visual_action_direction(direction)
+	var accepted := _skill_action.begin_hold(slot, direction)
+	if not accepted:
+		_visual_action_direction = previous_action_direction
+	return accepted
 
 ## 松开蓄力技能：按已蓄力时间交给技能结算，并结束本次行动锁。
 func release_skill_hold(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
-	return _skill_action.release_hold(slot, direction)
+	var feedback_direction := direction
+	if feedback_direction.is_zero_approx():
+		feedback_direction = get_skill_charge_direction(slot)
+	var previous_action_direction := _visual_action_direction
+	_record_visual_action_direction(feedback_direction)
+	var released := _skill_action.release_hold(slot, direction)
+	if not released:
+		_visual_action_direction = previous_action_direction
+	return released
 
 
 ## 取消当前按住蓄力的技能与对应预览；不释放技能、不开始冷却，也不改动生命、冷却或其他状态。
@@ -814,6 +856,8 @@ func get_skill_charge_elapsed(slot: int) -> float:
 ## 设置 AI 蓄力期间的瞄准目标：由运行时按技能角速度逐步转向，不直接改写当前方向。
 func set_skill_charge_aim(direction: Vector2) -> void:
 	_skill_action.set_charge_aim(direction)
+	if not direction.is_zero_approx():
+		_visual_action_direction = direction.normalized()
 
 
 ## 指定蓄力栏位当前实际瞄准方向；未蓄力时返回零向量。
@@ -1219,8 +1263,9 @@ func query_barrier_duration(base_duration: float, skill: Skill = null) -> float:
 
 
 ## 技能成功释放后通知特质（皇帝仅对位移词条触发或刷新临时减伤）。
-func _on_skill_release_succeeded(_slot: int, skill: Skill) -> void:
+func _on_skill_release_succeeded(slot: int, skill: Skill) -> void:
 	_trait.notify_skill_released(skill)
+	skill_released.emit(slot, skill)
 
 
 ## 本单位确认轻/重攻击命中目标后，由目标回调通知特质（打火机附加灼伤）。
@@ -1261,9 +1306,12 @@ func try_use_skill(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
 		direction = facing
 	if skill.uses_hold():
 		return begin_skill_hold(slot, direction)
+	var previous_action_direction := _visual_action_direction
+	_record_visual_action_direction(direction)
 	if skill.activate(self, slot, direction):
 		_on_skill_release_succeeded(slot, skill)
 		return true
+	_visual_action_direction = previous_action_direction
 	return false
 
 
@@ -1327,6 +1375,52 @@ func consume_skill_heat(slot: int, amount: float) -> bool:
 	return _skill_loadout.consume_heat(slot, amount)
 
 
+## 开始“下一次普通击球强化”：记录球速倍率与击球时的震荡冲击参数，并标记该技能栏位生效中。
+## 已有强化或栏位无效时返回 false；冷却由技能自身在施放时启动。
+func start_strike_enchant(
+	slot: int,
+	kick_speed_multiplier: float,
+	shock_radius: float,
+	shock_damage: float,
+	shock_knockback_speed: float,
+	shock_visual_duration: float
+) -> bool:
+	if slot < 0 or slot >= get_skill_slot_count() or _strike_enchant_active or is_skill_active(slot):
+		return false
+	_strike_enchant_active = true
+	_strike_enchant_slot = slot
+	_strike_enchant_kick_speed_multiplier = maxf(kick_speed_multiplier, 0.0)
+	_strike_enchant_shock_radius = maxf(shock_radius, 0.0)
+	_strike_enchant_shock_damage = maxf(shock_damage, 0.0)
+	_strike_enchant_shock_knockback_speed = maxf(shock_knockback_speed, 0.0)
+	_strike_enchant_shock_visual_duration = maxf(shock_visual_duration, 0.0)
+	set_skill_active(slot, true)
+	queue_redraw()
+	return true
+
+
+## 是否仍有待消耗的下一次普通击球强化。
+func has_strike_enchant() -> bool:
+	return _strike_enchant_active
+
+
+## 清除尚未消耗的强化并解除栏位生效标记；不开始冷却（冷却在施放时已开始）。
+func _finish_strike_enchant() -> void:
+	if not _strike_enchant_active:
+		return
+	var slot := _strike_enchant_slot
+	_strike_enchant_active = false
+	_strike_enchant_slot = -1
+	_strike_enchant_kick_speed_multiplier = 1.0
+	_strike_enchant_shock_radius = 0.0
+	_strike_enchant_shock_damage = 0.0
+	_strike_enchant_shock_knockback_speed = 0.0
+	_strike_enchant_shock_visual_duration = 0.0
+	if slot >= 0:
+		set_skill_active(slot, false)
+	queue_redraw()
+
+
 ## 开始一项加速效果；结束时由运行时清除生效标记并开始该栏位冷却。
 func start_speed_boost(multiplier: float, duration: float, slot: int, cooldown_after: float) -> bool:
 	return _speed_boost.start_timed(multiplier, duration, slot, cooldown_after)
@@ -1372,6 +1466,8 @@ func replace_skill_slot(slot: int, skill: Skill) -> void:
 	_dash.finish_for_slot(slot)
 
 	_remove_speed_boosts_for_slot(slot)
+	if _strike_enchant_active and _strike_enchant_slot == slot:
+		_finish_strike_enchant()
 	_skill_loadout.replace_slot(slot, skill)
 	_dismiss_skill_effects_from_slot(slot)
 
@@ -1379,7 +1475,7 @@ func replace_skill_slot(slot: int, skill: Skill) -> void:
 func _remove_speed_boosts_for_slot(slot: int) -> void:
 	_speed_boost.remove_for_slot(slot)
 
-## 清理由指定栏位放出的飞弹与屏障；只处理属于本单位的临时技能效果。
+## 清理由指定栏位放出的飞弹、屏障与球状态；只处理属于本单位的临时技能效果。
 func _dismiss_skill_effects_from_slot(slot: int) -> void:
 	if not is_inside_tree():
 		return
@@ -1390,6 +1486,10 @@ func _dismiss_skill_effects_from_slot(slot: int) -> void:
 			continue
 		if effect.has_method("dismiss"):
 			effect.call("dismiss")
+	for node in get_tree().get_nodes_in_group(Ball.GROUP_NAME):
+		var ball := node as Ball
+		if ball != null:
+			ball.notify_owner_slot_replaced(self, slot)
 
 ## 尝试击打：冷却中或前摇/击退/飞踢中返回 false；否则进入冷却，并击打攻击范围内所有球。
 ## 跳跃空中仍可击打，且不会打断跳跃位移。
@@ -1409,21 +1509,61 @@ func try_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> 
 	if _strike_cooldown_left > 0.0 or is_strike_locked():
 		return false
 
+	_record_visual_action_direction(direction)
 	_strike_cooldown_left = 0.0 if debug_zero_cooldown else strike_cooldown
 	_play_strike_flash()
 
 	var hit_ball := false
+	var enchanted := _strike_enchant_active
+	var kick_speed_multiplier := (
+		maxf(_strike_enchant_kick_speed_multiplier, 0.0) if enchanted else 1.0)
+	var struck_balls: Array[Ball] = []
 	for body in attack_range.get_overlapping_bodies():
 		var ball := body as Ball
 		if ball == null or ball.is_attack_protected():
 			continue
-		_kick(ball, direction, power_scale)
+		_kick(ball, direction, power_scale, kick_speed_multiplier)
+		struck_balls.append(ball)
 		hit_ball = true
 	if hit_ball:
 		_gain_heat_from_ball_hit()
+		if enchanted:
+			_apply_strike_enchant_to_balls(struck_balls)
 	_damage_enemy_turrets_in_range()
 	struck.emit(self, hit_ball)
 	return hit_ball
+
+
+## 强化击球命中球后：先按施放者队伍结算一次球心重攻击冲击（不算球的震荡冲击），再给球叠一层震荡状态。
+func _apply_strike_enchant_to_balls(struck_balls: Array[Ball]) -> void:
+	if not _strike_enchant_active:
+		return
+	var slot := _strike_enchant_slot
+	var radius := _strike_enchant_shock_radius
+	var damage := _strike_enchant_shock_damage
+	var knockback_speed := _strike_enchant_shock_knockback_speed
+	var visual_duration := _strike_enchant_shock_visual_duration
+	_finish_strike_enchant()
+	for ball in struck_balls:
+		if ball == null or not is_instance_valid(ball):
+			continue
+		ShockStatus.resolve_shock(
+			ball, radius, damage, knockback_speed, team, self,
+			visual_duration, self, slot)
+		var status := ball.get_status(ShockStatus.STATUS_ID) as ShockStatus
+		if status == null:
+			status = ShockStatus.new()
+			ball.add_status(status)
+		status.add_stack({
+			"damage": damage,
+			"knockback_speed": knockback_speed,
+			"radius": radius,
+			"visual_duration": visual_duration,
+			"owner_ref": weakref(self),
+			"source_slot": slot,
+			"source_team": team,
+		})
+		ball.notify_status_changed()
 
 
 ## 普通击打命中球时为已装备且未生效的过载类技能积攒热量。
@@ -1516,6 +1656,69 @@ func get_visual_color() -> Color:
 	if visual != null:
 		return visual.color
 	return _body_color
+
+
+## 由表现层读取的当前朝向：击退时背对击退方向，优先使用玩家实时瞄准，再使用蓄力方向与实际朝向。
+## 该结果只供 3D 转身使用，不写回 `facing`，不参与判定、AI 或技能结算。
+func get_visual_facing_direction() -> Vector2:
+	if is_knocked_back() and _knockback_velocity.length_squared() > 0.000001:
+		return -_knockback_velocity.normalized()
+	var live_aim := get_visual_live_aim_direction()
+	if not live_aim.is_zero_approx():
+		return live_aim
+	if (
+		_skill_action != null
+		and _skill_action.has_action_lock()
+		and not _visual_action_direction.is_zero_approx()
+	):
+		return _visual_action_direction
+	return facing.normalized() if not facing.is_zero_approx() else Vector2.RIGHT
+
+
+## 玩家实时瞄准或正在蓄力的方向；没有这样的方向时返回零向量。
+func get_visual_live_aim_direction() -> Vector2:
+	if not _visual_aim_direction.is_zero_approx():
+		return _visual_aim_direction
+	if _skill_loadout != null:
+		for slot in get_skill_slot_count():
+			if is_skill_charging(slot):
+				var charge_direction := get_skill_charge_direction(slot)
+				if not charge_direction.is_zero_approx():
+					return charge_direction.normalized()
+	return Vector2.ZERO
+
+
+## 最近一次主动攻击或技能结算时记录的期望朝向；供一次性动作在播放期间保持面向。
+func get_visual_action_direction() -> Vector2:
+	return _visual_action_direction
+
+
+## 玩家瞄准预览期间实时写入表现朝向；仅影响 3D 外观，不改变逻辑 facing。
+func set_visual_aim_direction(direction: Vector2) -> void:
+	_visual_aim_direction = direction.normalized() if not direction.is_zero_approx() else Vector2.ZERO
+
+
+func clear_visual_aim_direction() -> void:
+	_visual_aim_direction = Vector2.ZERO
+
+
+## 零方向动作沿用单位默认瞄准；玩家可在子类中给出鼠标方向，AI/普通单位使用逻辑 facing。
+func _get_visual_default_aim_direction() -> Vector2:
+	return facing
+
+
+func _resolve_visual_action_direction(direction: Vector2) -> Vector2:
+	var resolved := direction
+	if resolved.is_zero_approx():
+		resolved = _get_visual_default_aim_direction()
+	if resolved.is_zero_approx():
+		resolved = facing
+	return resolved.normalized() if not resolved.is_zero_approx() else Vector2.RIGHT
+
+
+func _record_visual_action_direction(direction: Vector2) -> void:
+	_visual_action_direction = _resolve_visual_action_direction(direction)
+
 
 ## 当前是否处于跳跃滞空；只读供 3D 表现层计算模型抬升。
 func is_jump_active() -> bool:
@@ -1690,6 +1893,8 @@ func set_debug_imbalanced(enabled: bool) -> void:
 func reset_state() -> void:
 	move_direction = Vector2.ZERO
 	velocity = Vector2.ZERO
+	_visual_aim_direction = Vector2.ZERO
+	_visual_action_direction = Vector2.ZERO
 	_strike_cooldown_left = 0.0
 	_cancel_skill_action()
 	_clear_knockback_state()
@@ -1702,6 +1907,7 @@ func reset_state() -> void:
 	_finish_rocket_charge()
 	_rocket_charge.clear_carrier()
 	_finish_all_speed_boosts()
+	_finish_strike_enchant()
 	_skill_loadout.clear_turrets()
 	_skill_loadout.clear_active()
 	_trait.reset()
@@ -1735,13 +1941,18 @@ func _sync_attack_range() -> void:
 	attack_shape.shape = scaled
 
 ## 把球沿击球方向踢出；初速由攻击力、触球力量倍率与绝对球速下限共同决定。显式传入的方向优先于模板默认方向。
-func _kick(ball: Ball, direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> void:
+## speed_multiplier 供强化击球放大换算后的初速；普通击球保持 1。
+func _kick(
+	ball: Ball, direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0,
+	speed_multiplier: float = 1.0
+) -> void:
 	var kick_direction := direction
 	if kick_direction.is_zero_approx():
 		kick_direction = _get_kick_direction(ball)
 	if kick_direction.is_zero_approx():
 		kick_direction = facing
-	ball.redirect(get_kick_speed(power_scale), kick_direction, self)
+	var kick_speed := get_kick_speed(power_scale) * maxf(speed_multiplier, 0.0)
+	ball.redirect(kick_speed, kick_direction, self, true)
 
 ## 把指定攻击力按当前攻击力—球速规则换算为击球初速；普通击打与技能对球共用。
 ## 攻击力相对 base_attack_power 的比例先按 attack_power_speed_influence 向 1 收缩，

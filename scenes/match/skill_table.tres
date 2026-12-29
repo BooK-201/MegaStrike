@@ -1,47 +1,48 @@
-[gd_resource type="Resource" script_class="SkillTable" format=3 uid="uid://cryky54s1lijx"]
+[gd_resource type="Resource" script_class="SkillTable" format=3]
 
-[ext_resource type="Script" uid="uid://bsf1tl8k3m2ku" path="res://scripts/match/skill_table.gd" id="1_table"]
-[ext_resource type="Script" uid="uid://ch70yemd5q2do" path="res://scripts/match/skill.gd" id="2_skill"]
-[ext_resource type="Script" uid="uid://dm0q1tgxi2ogi" path="res://scripts/match/missile_skill.gd" id="3_missile"]
-[ext_resource type="Script" uid="uid://cf5uceux7q1i2" path="res://scripts/match/heavy_punch_skill.gd" id="4_heavy_punch"]
-[ext_resource type="Script" uid="uid://drdm2orh5tjx5" path="res://scripts/match/speed_boost_skill.gd" id="5_speed_boost"]
-[ext_resource type="Script" uid="uid://c4mymh1gw66sg" path="res://scripts/match/jump_skill.gd" id="6_jump"]
-[ext_resource type="Script" uid="uid://rcukbdk2oh22" path="res://scripts/match/barrier_skill.gd" id="7_barrier"]
-[ext_resource type="Script" uid="uid://dwv8gvx0arg8q" path="res://scripts/match/supernova_skill.gd" id="8_supernova"]
-[ext_resource type="Script" uid="uid://bd80vud0f1lcq" path="res://scripts/match/burst_missile_skill.gd" id="9_burst_missile"]
-[ext_resource type="Script" uid="uid://cva436h6n3o4s" path="res://scripts/match/hook_skill.gd" id="10_hook"]
-[ext_resource type="Script" uid="uid://do3fkh58vfjfi" path="res://scripts/match/volley_skill.gd" id="11_volley"]
-[ext_resource type="Script" uid="uid://bbxtqt3ulrhn1" path="res://scripts/match/flying_kick_skill.gd" id="12_flying_kick"]
-[ext_resource type="Script" uid="uid://c7osrqpnqjs0v" path="res://scripts/match/rocket_charge_skill.gd" id="13_rocket_charge"]
-[ext_resource type="Script" uid="uid://bm8ip1inw6kde" path="res://scripts/match/hammer_swing_skill.gd" id="14_hammer_swing"]
-[ext_resource type="Script" uid="uid://dg0mws8yocmkm" path="res://scripts/match/overdrive_skill.gd" id="15_overdrive"]
-[ext_resource type="Script" uid="uid://dpuahb3eyv0bp" path="res://scripts/match/deploy_turret_skill.gd" id="16_deploy_turret"]
-[ext_resource type="Script" uid="uid://bi8m4jxuuydrb" path="res://scripts/match/flail_smash_skill.gd" id="17_flail_smash"]
-[ext_resource type="Script" uid="uid://nw56g6rpn5pc" path="res://scripts/match/shield_bash_skill.gd" id="18_shield_bash"]
-[ext_resource type="Script" uid="uid://bc0sr18jala8x" path="res://scripts/match/ice_spike_skill.gd" id="19_ice_spike"]
-[ext_resource type="Script" uid="uid://dq7r40nvka37" path="res://scripts/match/ice_ring_skill.gd" id="20_ice_ring"]
-[ext_resource type="Script" uid="uid://b7281i8u3s6gg" path="res://scripts/match/wind_blade_skill.gd" id="21_wind_blade"]
-[ext_resource type="Script" uid="uid://bh074nl4pkfvp" path="res://scripts/match/heal_bomb_skill.gd" id="22_heal_bomb"]
-[ext_resource type="Script" uid="uid://bawxjo3hj6geb" path="res://scripts/match/ignite_skill.gd" id="23_ignite"]
-[ext_resource type="Script" uid="uid://cs0amlseil1jr" path="res://scripts/match/light_blade_skill.gd" id="24_light_blade"]
-[ext_resource type="Script" uid="uid://ns1f4pbwuomi" path="res://scripts/match/slime_launch_skill.gd" id="25_slime_launch"]
-[ext_resource type="Script" uid="uid://cthfcm8skqmu8" path="res://scripts/match/slime_bounce_skill.gd" id="26_slime_bounce"]
-[ext_resource type="Script" uid="uid://dlyg0psn1qwn6" path="res://scripts/match/slime_summon_profile.gd" id="27_slime_summon_profile"]
-[ext_resource type="Script" uid="uid://8vbqp58gbtsv" path="res://scripts/match/balloon_skill.gd" id="28_balloon"]
-[ext_resource type="Script" uid="uid://brd2g6f14dstd" path="res://scripts/match/spring_jump_skill.gd" id="29_spring_jump"]
-[ext_resource type="Script" uid="uid://bnyxj45hwf35x" path="res://scripts/match/boomerang_ring_skill.gd" id="30_boomerang_ring"]
-[ext_resource type="Script" uid="uid://cbhwoiwbplow" path="res://scripts/match/rolling_attack_skill.gd" id="31_rolling_attack"]
-[ext_resource type="Script" uid="uid://ny16fhir5kaw" path="res://scripts/match/tofu_fortress_skill.gd" id="32_tofu_fortress"]
-[ext_resource type="Script" uid="uid://dkemhv0lg65ar" path="res://scripts/match/cloud_hand_skill.gd" id="33_cloud_hand"]
-[ext_resource type="Script" uid="uid://b05eah3rrj54k" path="res://scripts/match/sweep_leg_skill.gd" id="34_sweep_leg"]
-[ext_resource type="Script" uid="uid://3flwvisq88kt" path="res://scripts/match/butterfly_dance_skill.gd" id="35_butterfly_dance"]
-[ext_resource type="Script" uid="uid://bcf3awyhyn01k" path="res://scripts/match/laser_skill.gd" id="36_laser"]
-[ext_resource type="Script" uid="uid://cqsiasovuqjvr" path="res://scripts/match/lightning_strike_skill.gd" id="37_lightning_strike"]
-[ext_resource type="Script" uid="uid://6v5rxu1k8ydl" path="res://scripts/match/summon_dog_skill.gd" id="38_summon_dog"]
-[ext_resource type="Script" uid="uid://dpgmnapk4xky0" path="res://scripts/match/bat_swarm_skill.gd" id="39_bat_swarm"]
-[ext_resource type="Script" uid="uid://cbhudyo8q0kjk" path="res://scripts/match/wind_bomb_skill.gd" id="40_wind_bomb"]
-[ext_resource type="Texture2D" uid="uid://b47y6cgkq5u0x" path="res://assets/ui/skills/festival_balloon.png" id="41_festival_balloon_icon"]
-[ext_resource type="Script" uid="uid://jcikshu4o3yg" path="res://scripts/match/star_fall_skill.gd" id="42_star_fall"]
+[ext_resource type="Script" path="res://scripts/match/skill_table.gd" id="1_table"]
+[ext_resource type="Script" path="res://scripts/match/skill.gd" id="2_skill"]
+[ext_resource type="Script" path="res://scripts/match/missile_skill.gd" id="3_missile"]
+[ext_resource type="Script" path="res://scripts/match/heavy_punch_skill.gd" id="4_heavy_punch"]
+[ext_resource type="Script" path="res://scripts/match/speed_boost_skill.gd" id="5_speed_boost"]
+[ext_resource type="Script" path="res://scripts/match/jump_skill.gd" id="6_jump"]
+[ext_resource type="Script" path="res://scripts/match/barrier_skill.gd" id="7_barrier"]
+[ext_resource type="Script" path="res://scripts/match/supernova_skill.gd" id="8_supernova"]
+[ext_resource type="Script" path="res://scripts/match/burst_missile_skill.gd" id="9_burst_missile"]
+[ext_resource type="Script" path="res://scripts/match/hook_skill.gd" id="10_hook"]
+[ext_resource type="Script" path="res://scripts/match/volley_skill.gd" id="11_volley"]
+[ext_resource type="Script" path="res://scripts/match/flying_kick_skill.gd" id="12_flying_kick"]
+[ext_resource type="Script" path="res://scripts/match/rocket_charge_skill.gd" id="13_rocket_charge"]
+[ext_resource type="Script" path="res://scripts/match/hammer_swing_skill.gd" id="14_hammer_swing"]
+[ext_resource type="Script" path="res://scripts/match/overdrive_skill.gd" id="15_overdrive"]
+[ext_resource type="Script" path="res://scripts/match/deploy_turret_skill.gd" id="16_deploy_turret"]
+[ext_resource type="Script" path="res://scripts/match/flail_smash_skill.gd" id="17_flail_smash"]
+[ext_resource type="Script" path="res://scripts/match/shield_bash_skill.gd" id="18_shield_bash"]
+[ext_resource type="Script" path="res://scripts/match/ice_spike_skill.gd" id="19_ice_spike"]
+[ext_resource type="Script" path="res://scripts/match/ice_ring_skill.gd" id="20_ice_ring"]
+[ext_resource type="Script" path="res://scripts/match/wind_blade_skill.gd" id="21_wind_blade"]
+[ext_resource type="Script" path="res://scripts/match/heal_bomb_skill.gd" id="22_heal_bomb"]
+[ext_resource type="Script" path="res://scripts/match/ignite_skill.gd" id="23_ignite"]
+[ext_resource type="Script" path="res://scripts/match/light_blade_skill.gd" id="24_light_blade"]
+[ext_resource type="Script" path="res://scripts/match/slime_launch_skill.gd" id="25_slime_launch"]
+[ext_resource type="Script" path="res://scripts/match/slime_bounce_skill.gd" id="26_slime_bounce"]
+[ext_resource type="Script" path="res://scripts/match/slime_summon_profile.gd" id="27_slime_summon_profile"]
+[ext_resource type="Script" path="res://scripts/match/balloon_skill.gd" id="28_balloon"]
+[ext_resource type="Script" path="res://scripts/match/spring_jump_skill.gd" id="29_spring_jump"]
+[ext_resource type="Script" path="res://scripts/match/boomerang_ring_skill.gd" id="30_boomerang_ring"]
+[ext_resource type="Script" path="res://scripts/match/rolling_attack_skill.gd" id="31_rolling_attack"]
+[ext_resource type="Script" path="res://scripts/match/tofu_fortress_skill.gd" id="32_tofu_fortress"]
+[ext_resource type="Script" path="res://scripts/match/cloud_hand_skill.gd" id="33_cloud_hand"]
+[ext_resource type="Script" path="res://scripts/match/sweep_leg_skill.gd" id="34_sweep_leg"]
+[ext_resource type="Script" path="res://scripts/match/butterfly_dance_skill.gd" id="35_butterfly_dance"]
+[ext_resource type="Script" path="res://scripts/match/laser_skill.gd" id="36_laser"]
+[ext_resource type="Script" path="res://scripts/match/lightning_strike_skill.gd" id="37_lightning_strike"]
+[ext_resource type="Script" path="res://scripts/match/summon_dog_skill.gd" id="38_summon_dog"]
+[ext_resource type="Script" path="res://scripts/match/bat_swarm_skill.gd" id="39_bat_swarm"]
+[ext_resource type="Script" path="res://scripts/match/wind_bomb_skill.gd" id="40_wind_bomb"]
+[ext_resource type="Texture2D" path="res://assets/ui/skills/festival_balloon.png" id="41_festival_balloon_icon"]
+[ext_resource type="Script" path="res://scripts/match/star_fall_skill.gd" id="42_star_fall"]
+[ext_resource type="Script" path="res://scripts/match/shock_enchant_skill.gd" id="43_shock_enchant"]
 
 [sub_resource type="Resource" id="Resource_missile"]
 resource_name = "飞弹"
@@ -590,9 +591,14 @@ knockback_multiplier = 1.43
 [sub_resource type="Resource" id="Resource_star_fall"]
 resource_name = "星坠"
 script = ExtResource("42_star_fall")
+arc_angle_deg = 12.5
+arc_thickness = 14.0
+launch_speed = 900.0
+max_distance = 200.0
+release_speed_ratio = 0.1
 id = &"star_fall"
 name = "星坠"
-cooldown = 10.0
+cooldown = 9.0
 icon_color = Color(0.98, 0.86, 0.45, 1)
 tags = Array[StringName]([&"穿透", &"重攻击"])
 description = "站定向前推出一道弧形冲击，穿透墙壁和屏障，重击沿途敌人并击飞球，越远越宽、越慢"
@@ -600,6 +606,21 @@ base_damage = 40.0
 damage_multiplier = 0.5
 knockback_multiplier = 2.0
 
+[sub_resource type="Resource" id="Resource_shock_enchant"]
+resource_name = "震荡附魔"
+script = ExtResource("43_shock_enchant")
+kick_speed_multiplier = 2.0
+shock_radius = 40.0
+id = &"shock_enchant"
+name = "震荡附魔"
+cooldown = 10.0
+icon_color = Color(0.58, 0.42, 0.9, 1)
+tags = Array[StringName]([&"增益", &"重攻击"])
+description = "下次击球获得强化，产生重攻击冲击波并且给球附魔一层震荡"
+base_damage = 18.0
+damage_multiplier = 0.35
+knockback_multiplier = 3.0
+
 [resource]
 script = ExtResource("1_table")
-skills = Array[ExtResource("2_skill")]([SubResource("Resource_missile"), SubResource("Resource_heavy_punch"), SubResource("Resource_speed_boost"), SubResource("Resource_jump"), SubResource("Resource_barrier"), SubResource("Resource_supernova"), SubResource("Resource_burst_missile"), SubResource("Resource_hook"), SubResource("Resource_volley"), SubResource("Resource_flying_kick"), SubResource("Resource_rocket_charge"), SubResource("Resource_hammer_swing"), SubResource("Resource_overdrive"), SubResource("Resource_deploy_turret"), SubResource("Resource_flail_smash"), SubResource("Resource_shield_bash"), SubResource("Resource_ice_spike"), SubResource("Resource_ice_ring"), SubResource("Resource_wind_blade"), SubResource("Resource_heal_bomb"), SubResource("Resource_ignite"), SubResource("Resource_light_blade"), SubResource("Resource_slime_bounce"), SubResource("Resource_slime_launch"), SubResource("Resource_festival_balloon"), SubResource("Resource_spring_jump"), SubResource("Resource_boomerang_ring"), SubResource("Resource_rolling_attack"), SubResource("Resource_tofu_fortress"), SubResource("Resource_cloud_hand"), SubResource("Resource_sweep_leg"), SubResource("Resource_butterfly_dance"), SubResource("Resource_laser"), SubResource("Resource_lightning_strike"), SubResource("Resource_summon_dog"), SubResource("Resource_bat_swarm"), SubResource("Resource_wind_bomb"), SubResource("Resource_star_fall")])
+skills = Array[ExtResource("2_skill")]([SubResource("Resource_missile"), SubResource("Resource_heavy_punch"), SubResource("Resource_speed_boost"), SubResource("Resource_jump"), SubResource("Resource_barrier"), SubResource("Resource_supernova"), SubResource("Resource_burst_missile"), SubResource("Resource_hook"), SubResource("Resource_volley"), SubResource("Resource_flying_kick"), SubResource("Resource_rocket_charge"), SubResource("Resource_hammer_swing"), SubResource("Resource_overdrive"), SubResource("Resource_deploy_turret"), SubResource("Resource_flail_smash"), SubResource("Resource_shield_bash"), SubResource("Resource_ice_spike"), SubResource("Resource_ice_ring"), SubResource("Resource_wind_blade"), SubResource("Resource_heal_bomb"), SubResource("Resource_ignite"), SubResource("Resource_light_blade"), SubResource("Resource_slime_bounce"), SubResource("Resource_slime_launch"), SubResource("Resource_festival_balloon"), SubResource("Resource_spring_jump"), SubResource("Resource_boomerang_ring"), SubResource("Resource_rolling_attack"), SubResource("Resource_tofu_fortress"), SubResource("Resource_cloud_hand"), SubResource("Resource_sweep_leg"), SubResource("Resource_butterfly_dance"), SubResource("Resource_laser"), SubResource("Resource_lightning_strike"), SubResource("Resource_summon_dog"), SubResource("Resource_bat_swarm"), SubResource("Resource_wind_bomb"), SubResource("Resource_star_fall"), SubResource("Resource_shock_enchant")])
