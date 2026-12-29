@@ -221,6 +221,8 @@ func _draw() -> void:
 		_draw_ignite(skill as IgniteSkill, fill, outline)
 	elif skill is LightBladeSkill:
 		_draw_light_blade(skill as LightBladeSkill, fill, outline)
+	elif skill is StarFallSkill:
+		_draw_star_fall(skill as StarFallSkill, fill, outline)
 	else:
 		PitchDraw.arc(self, Vector2.ZERO, 18.0, 0.0, TAU, 32, outline, LINE_WIDTH, true)
 
@@ -335,6 +337,39 @@ func _draw_bat_swarm(bat: BatSwarmSkill, fill: Color, outline: Color) -> void:
 	PitchDraw.set_transform(self, end, direction.angle(), Vector2.ONE)
 	PitchDraw.rect(self, rect, fill)
 	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
+	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 星坠预览：固定张角、不被墙体与屏障截断的弧带飞行走廊；
+## 远端为消失时的弧带轮廓，近处一道细弧标出施放者恢复行动时的位置。
+func _draw_star_fall(skill: StarFallSkill, fill: Color, outline: Color) -> void:
+	if owner_unit == null:
+		return
+	var half_angle := skill.get_arc_half_angle()
+	var thickness := skill.get_arc_thickness()
+	var travel := skill.get_max_travel_distance()
+	if half_angle <= 0.0 or travel <= 0.0:
+		return
+	var start_radius := maxf(owner_unit.get_body_radius(), 0.0)
+	PitchDraw.set_transform(self, Vector2.ZERO, direction.angle(), Vector2.ONE)
+	# 走廊两条边线：从施放者体型边缘到弧带外缘的最远位置。
+	var outermost := start_radius + thickness + travel
+	for side in [-1.0, 1.0]:
+		var edge := Vector2.RIGHT.rotated(half_angle * side)
+		PitchDraw.dashed_line(
+			self, edge * start_radius, edge * outermost, outline, LINE_WIDTH, DASH_LENGTH, true)
+	# 消失时的弧带轮廓。
+	var far_inner := start_radius + travel
+	var outline_points := SkillStarFall.build_arc_polygon(half_angle, far_inner, far_inner + thickness)
+	outline_points.append(outline_points[0])
+	PitchDraw.polyline(self, outline_points, outline, LINE_WIDTH, true)
+	PitchDraw.colored_polygon(
+		self, SkillStarFall.build_arc_polygon(half_angle, far_inner, far_inner + thickness), fill)
+	# 施放者恢复行动时弧带外缘所在的位置。
+	var release_outer := start_radius + skill.get_release_distance() + thickness
+	PitchDraw.arc(
+		self, Vector2.ZERO, release_outer, -half_angle, half_angle, SkillStarFall.ARC_SEGMENTS,
+		outline, LINE_WIDTH, true)
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 
 
