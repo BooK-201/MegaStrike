@@ -1,0 +1,34 @@
+[gd_resource type="Resource" script_class="PitchTheme" load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://scripts/match/pitch_theme.gd" id="1_script"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/grass_default/ground_grass.png" id="2_ground"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/grass_default/wall_top.png" id="3_wall_top"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/grass_default/wall_side.png" id="4_wall_side"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/bounce_top.png" id="5_bounce_top"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/bounce_side.png" id="6_bounce_side"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/barrier_outline.png" id="7_barrier"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/grass_default/goal_top.png" id="8_goal_top"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/grass_default/goal_side.png" id="9_goal_side"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/grass_default/backdrop_grass.png" id="10_backdrop"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/grass_default/apron_grass.png" id="11_apron"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"grass_default"
+display_name = "草地球场"
+ground_texture = ExtResource("2_ground")
+ground_color = Color(0.43, 0.66, 0.29, 1)
+ground_tile_cells = 2.0
+wall_top_texture = ExtResource("3_wall_top")
+wall_side_texture = ExtResource("4_wall_side")
+bounce_top_texture = ExtResource("5_bounce_top")
+bounce_side_texture = ExtResource("6_bounce_side")
+barrier_outline_texture = ExtResource("7_barrier")
+goal_top_texture = ExtResource("8_goal_top")
+goal_side_texture = ExtResource("9_goal_side")
+background_texture = ExtResource("10_backdrop")
+background_color = Color(0.09, 0.15, 0.1, 1)
+background_tile_cells = 4.0
+apron_texture = ExtResource("11_apron")
+apron_tint = Color(1, 1, 1, 1)
+apron_width_cells = 1.5

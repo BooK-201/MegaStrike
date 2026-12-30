@@ -70,6 +70,23 @@ const BACKGROUND_GROUND_DROP := 0.1
 ## 背景地面棋盘格尺寸（世界单位）与浅色格子的提亮比例；占位背景纹理，与界面底色同色系。
 const BACKGROUND_GROUND_CELL_SIZE := 2.5
 const BACKGROUND_CHECKER_LIGHTEN := 0.06
+## 球场外观主题表默认路径；未在节点上指定 theme_table 时按此加载，缺失则回退纯色外观。
+const PITCH_THEME_TABLE_PATH := "res://scenes/match/pitch_theme_table.tres"
+## 球场外观层卡通渲染与后处理描边着色器（只用于 3D 表现层）。
+const PITCH_TOON_SHADER: Shader = preload("res://scripts/match/shaders/pitch_toon.gdshader")
+const PITCH_POST_OUTLINE_SHADER: Shader = preload("res://scripts/match/shaders/pitch_post_outline.gdshader")
+## 后处理描边全屏四边形节点名（挂在透视相机下）与渲染优先级（透明阶段最先，先于屏障/阴影/技能特效）。
+const OUTLINE_POST_NODE_NAME := &"OutlinePostProcess"
+const POST_OUTLINE_COLOR := Color(0.16, 0.1, 0.07, 1.0)
+const POST_OUTLINE_RENDER_PRIORITY := -100
+## 场地外围围边的世界偏移（略低于地面顶面）。
+const APRON_GROUND_OFFSET := -0.02
+## 围边贴图一次平铺覆盖的格数。
+const APRON_TILE_CELLS := 2.0
+## 圆柱格 3D 表现的环绕分段数，与默认圆柱网格一致。
+const CYLINDER_VISUAL_SEGMENTS := 16
+## 屏障轮廓无贴图时的程序渐隐带数。
+const BARRIER_FALLBACK_GRADIENT_STEPS := 16
 ## 自动取景求解的数值容差与迭代上限。
 const FIT_EPSILON := 0.00001
 const FIT_CENTER_TOLERANCE := 0.002
@@ -108,6 +125,10 @@ const DEFAULT_VIEW_FIT_VERTICAL_MARGIN_RATIO := 0.05
 @export var pixel_render_height: int = DEFAULT_PIXEL_RENDER_HEIGHT
 ## 调试一键对比循环的各档低分辨率高度（竖直像素数，宽度按 UI 宽高比换算）；0 或非正值忽略。
 @export var pixel_debug_height_presets: PackedInt32Array = PackedInt32Array([320, 256, 213, 160])
+## 球场外观主题表；为空时按 PITCH_THEME_TABLE_PATH 加载，解析到主题才启用贴图外观，否则保留纯色回退。
+@export var theme_table: PitchThemeTable
+## 静态屏障外轮廓的可见高度相对墙高的比例；轮廓从地面起向上渐隐。
+@export_range(0.05, 1.5, 0.05) var barrier_outline_height_ratio: float = 1.0
 
 ## 逻辑平面单位到 3D 世界单位的换算比例。
 var logic_to_world_scale: float = 1.0
@@ -162,7 +183,20 @@ var _wall_material: StandardMaterial3D
 var _barrier_material: StandardMaterial3D
 var _bounce_material: StandardMaterial3D
 var _goal_material: StandardMaterial3D
+var _wall_top_material: ShaderMaterial
+var _wall_side_material: ShaderMaterial
+var _bounce_top_material: ShaderMaterial
+var _bounce_side_material: ShaderMaterial
+var _goal_top_material: ShaderMaterial
+var _goal_side_material: ShaderMaterial
+var _apron_material: StandardMaterial3D
+var _post_outline_material: ShaderMaterial
+var _post_outline_quad: MeshInstance3D
+var _white_texture: Texture2D
 var _shadow_material: StandardMaterial3D
+var _active_theme: PitchTheme
+var _theme_table_loaded: PitchThemeTable
+var _theme_table_load_attempted := false
 ## 按颜色/渲染优先级/深度测试缓存共享的无光照材质；动态变色实体保留自有材质。
 var _shared_materials := {}
 ## 动态视觉条目池：按产物种类复用根节点与子网格，减少高频生成/销毁的节点分配。
@@ -383,6 +417,7 @@ func _update_pixel_render_size() -> void:
 		return
 	_pixel_render_size = target
 	_pixel_viewport.size = target
+	_update_post_outline_params()
 
 
 ## 基准逻辑视口尺寸（项目视口尺寸）；窗口扩宽/扩高时逻辑可见区域变大，但基准视场与像素网格逻辑尺寸保持不变。
@@ -429,6 +464,7 @@ func _update_pixel_output_state() -> void:
 		_pixel_output_rect.visible = _active
 	_pixel_viewport.render_target_update_mode = (
 		SubViewport.UPDATE_ALWAYS if _active else SubViewport.UPDATE_DISABLED)
+	_update_post_outline_params()
 
 
 ## 绑定由 MapPreset 与碰撞共用的 MapTerrain；布局只从这里读取，不复制地图数据。
@@ -803,6 +839,7 @@ func _get_camera_basis(forward: Vector3) -> Basis:
 
 func _on_viewport_size_changed() -> void:
 	refresh_view_mapping()
+	_update_post_outline_params()
 
 
 ## 重算自动取景：在既定俯角、偏航与视野角下，求使适配包围盒完整落入目标区域且居中的最小相机距离与焦点。
@@ -1122,6 +1159,7 @@ func _ensure_camera() -> void:
 		if _perspective_camera.get_parent() != camera_parent:
 			_perspective_camera.reparent(camera_parent, false)
 		_ensure_background_environment()
+		_ensure_post_outline_quad()
 		return
 	_perspective_camera = get_node_or_null(String(CAMERA_NODE_NAME)) as Camera3D
 	if _perspective_camera == null and _pixel_viewport != null and is_instance_valid(_pixel_viewport):
@@ -1137,6 +1175,7 @@ func _ensure_camera() -> void:
 	# 激活与停用由 Pitch 决定，这里不修改 current。
 	_perspective_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	_ensure_background_environment()
+	_ensure_post_outline_quad()
 
 
 ## 背景环境底色：让视场外天空/地平线方向也显示同一背景色，而不是视口默认清屏色。
@@ -1195,12 +1234,22 @@ func _ensure_visual_resources() -> void:
 	_background_ground_mesh.size = Vector2(BACKGROUND_GROUND_EXTENT, BACKGROUND_GROUND_EXTENT)
 
 	_ground_material = _make_material(field_ground_color)
+	_ground_material.roughness = 0.0
 	_background_material = _make_material(Color.WHITE)
+	_background_material.roughness = 0.0
 	_apply_background_texture()
 	_wall_material = _make_material(MapTerrain.WALL_COLOR)
 	_barrier_material = _make_material(MapTerrain.BARRIER_FILL_COLOR)
 	_bounce_material = _make_material(MapTerrain.BOUNCE_WALL_COLOR)
 	_goal_material = _make_material(Goal.GOAL_COLOR)
+	_wall_top_material = _make_toon_material()
+	_wall_side_material = _make_toon_material()
+	_bounce_top_material = _make_toon_material()
+	_bounce_side_material = _make_toon_material()
+	_goal_top_material = _make_toon_material()
+	_goal_side_material = _make_toon_material()
+	_apron_material = _make_material(Color.WHITE)
+	_apron_material.roughness = 0.0
 	_shadow_material = _make_material(
 		Color(0.0, 0.0, 0.0, clampf(shadow_opacity, 0.0, 1.0)),
 		SHADOW_RENDER_PRIORITY)
@@ -1417,6 +1466,8 @@ func _rebuild_terrain() -> void:
 	_has_fit_bounds = false
 	_fit_plane_bounds = Rect2()
 	_fit_top_height = 0.0
+	_active_theme = _resolve_theme()
+	_apply_theme_materials()
 	_build_background_ground()
 	if _map_terrain == null:
 		_update_fit_view()
@@ -1426,18 +1477,32 @@ func _rebuild_terrain() -> void:
 	var bounds: Rect2 = layout["field_bounds"]
 	var cell_width: float = layout["cell_width"]
 	var wall_height: float = maxf(visual_height_to_vertical(wall_visual_height), 0.001)
+	if _active_theme != null:
+		_apply_theme_ground_material(bounds, cell_width)
 	_build_ground(bounds)
 	for category_name in ["wall", "barrier", "bounce"]:
 		if not layout.has(category_name):
 			continue
 		var category: Dictionary = layout[category_name]
-		_build_terrain_category(
-			category,
-			_terrain_material(String(category_name)),
-			String(category_name),
-			bounds,
-			cell_width,
-			wall_height)
+		if _active_theme == null:
+			_build_terrain_category(
+				category,
+				_terrain_material(String(category_name)),
+				String(category_name),
+				bounds,
+				cell_width,
+				wall_height)
+		elif String(category_name) == "barrier":
+			_build_barrier_outline(category, bounds, cell_width, wall_height)
+		else:
+			_build_textured_terrain_category(
+				category,
+				String(category_name),
+				bounds,
+				cell_width,
+				wall_height)
+	if _active_theme != null:
+		_build_apron(bounds, cell_width)
 	var fit_bounds := bounds
 	for goal_rect in _build_goals(wall_height):
 		fit_bounds = fit_bounds.merge(goal_rect)
@@ -1475,12 +1540,27 @@ func _build_background_ground() -> void:
 func _apply_background_texture() -> void:
 	if _background_material == null:
 		return
+	var base_color := _resolve_background_color()
+	if _active_theme != null and _active_theme.background_texture != null:
+		var tile_world := (
+			maxf(_active_theme.background_tile_cells, 0.01)
+			* MapPreset.CELL_SIZE
+			* maxf(logic_to_world_scale, 0.0001))
+		var theme_repeat := maxf(BACKGROUND_GROUND_EXTENT / tile_world, 1.0)
+		_background_material.albedo_texture = _active_theme.background_texture
+		_background_material.uv1_scale = Vector3(theme_repeat, theme_repeat, 1.0)
+		_background_material.albedo_color = Color.WHITE
+		_background_material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+		_background_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		_background_texture_color = base_color
+		_has_background_texture = true
+		return
 	var image := Image.create(2, 2, false, Image.FORMAT_RGBA8)
-	var light := background_color.lightened(BACKGROUND_CHECKER_LIGHTEN)
+	var light := base_color.lightened(BACKGROUND_CHECKER_LIGHTEN)
 	image.set_pixel(0, 0, light)
 	image.set_pixel(1, 1, light)
-	image.set_pixel(1, 0, background_color)
-	image.set_pixel(0, 1, background_color)
+	image.set_pixel(1, 0, base_color)
+	image.set_pixel(0, 1, base_color)
 	_background_material.albedo_texture = ImageTexture.create_from_image(image)
 	var repeat := maxf(
 		BACKGROUND_GROUND_EXTENT / maxf(BACKGROUND_GROUND_CELL_SIZE * 2.0, 0.001), 1.0)
@@ -1488,8 +1568,200 @@ func _apply_background_texture() -> void:
 	_background_material.albedo_color = Color.WHITE
 	_background_material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	_background_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	_background_texture_color = background_color
+	_background_texture_color = base_color
 	_has_background_texture = true
+
+
+## 解析当前地图的外观主题：主题表未在节点上指定时按默认路径加载；缺失时返回 null 走纯色回退。
+func _resolve_theme() -> PitchTheme:
+	var table: PitchThemeTable = theme_table
+	if table == null:
+		if not _theme_table_load_attempted:
+			_theme_table_load_attempted = true
+			if ResourceLoader.exists(PITCH_THEME_TABLE_PATH):
+				_theme_table_loaded = load(PITCH_THEME_TABLE_PATH) as PitchThemeTable
+		table = _theme_table_loaded
+	if table == null:
+		return null
+	var map_id: StringName = &""
+	if _map_terrain != null and _map_terrain.map_preset != null:
+		map_id = _map_terrain.map_preset.id
+	return table.resolve_theme(map_id)
+
+
+func _resolve_background_color() -> Color:
+	if _active_theme != null:
+		return _active_theme.background_color
+	return background_color
+
+
+## 配置主题材质：有贴图时按贴图原色（或指定色调）显示，无贴图时回退纯色；主题为空时全部回到原纯色外观。
+func _apply_theme_materials() -> void:
+	if _background_environment != null:
+		_background_environment.background_color = _resolve_background_color()
+	_apply_background_texture()
+	var theme := _active_theme
+	if theme == null:
+		_configure_theme_material(_ground_material, null, field_ground_color)
+		_configure_theme_material(_wall_top_material, null, MapTerrain.WALL_COLOR)
+		_configure_theme_material(_wall_side_material, null, MapTerrain.WALL_COLOR)
+		_configure_theme_material(_bounce_top_material, null, MapTerrain.BOUNCE_WALL_COLOR)
+		_configure_theme_material(_bounce_side_material, null, MapTerrain.BOUNCE_WALL_COLOR)
+		_configure_theme_material(_goal_top_material, null, Goal.GOAL_COLOR)
+		_configure_theme_material(_goal_side_material, null, Goal.GOAL_COLOR)
+		_configure_theme_material(_apron_material, null, Color.WHITE)
+		_configure_theme_material(_barrier_material, null, MapTerrain.BARRIER_FILL_COLOR)
+		_update_post_outline_params()
+		return
+	_configure_theme_material(_ground_material, theme.ground_texture, theme.ground_color)
+	_configure_theme_material(
+		_wall_top_material, theme.wall_top_texture, theme.wall_color, Color.WHITE, true)
+	_configure_theme_material(
+		_wall_side_material, theme.wall_side_texture, theme.wall_color, Color.WHITE, true)
+	_configure_theme_material(
+		_bounce_top_material, theme.bounce_top_texture, theme.bounce_color, Color.WHITE, true)
+	_configure_theme_material(
+		_bounce_side_material, theme.bounce_side_texture, theme.bounce_color, Color.WHITE, true)
+	_configure_theme_material(
+		_goal_top_material, theme.goal_top_texture, theme.goal_color, Color.WHITE, true)
+	_configure_theme_material(
+		_goal_side_material, theme.goal_side_texture, theme.goal_color, Color.WHITE, true)
+	var apron_texture: Texture2D = theme.apron_texture
+	if apron_texture == null:
+		apron_texture = theme.background_texture
+	_configure_theme_material(_apron_material, apron_texture, theme.apron_tint, theme.apron_tint)
+	_configure_barrier_outline_material(theme)
+	_update_post_outline_params()
+
+
+## 创建卡通渲染材质（只做着色分档；地形轮廓描边走整体边线带，不用硬边网格的反向外壳）。
+func _make_toon_material() -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = PITCH_TOON_SHADER
+	return material
+
+
+func _get_white_texture() -> Texture2D:
+	if _white_texture == null:
+		var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+		image.set_pixel(0, 0, Color.WHITE)
+		_white_texture = ImageTexture.create_from_image(image)
+	return _white_texture
+
+
+## 后处理描边材质参数：低分辨率渲染视口像素尺寸决定 1 个渲染像素（=1 个显示颗粒）的足迹；主题缺失时关闭描边强度。
+func _update_post_outline_params() -> void:
+	if _post_outline_material == null:
+		return
+	var pixel_size := _pixel_render_size
+	if not pixel_output_enabled or pixel_size.x <= 0 or pixel_size.y <= 0:
+		var ui_size := _get_ui_viewport_size()
+		pixel_size = Vector2i(
+			maxi(roundi(ui_size.x), 1),
+			maxi(roundi(ui_size.y), 1))
+	_post_outline_material.set_shader_parameter("viewport_pixel_size", Vector2(pixel_size))
+	_post_outline_material.set_shader_parameter(
+		"outline_strength", 1.0 if _active_theme != null else 0.0)
+
+
+## 在透视相机下挂全屏后处理四边形；着色器直接输出裁剪空间坐标铺满整个低分辨率渲染视口。
+func _ensure_post_outline_quad() -> void:
+	if _perspective_camera == null:
+		return
+	if _post_outline_material == null:
+		_post_outline_material = ShaderMaterial.new()
+		_post_outline_material.shader = PITCH_POST_OUTLINE_SHADER
+		_post_outline_material.render_priority = POST_OUTLINE_RENDER_PRIORITY
+		_post_outline_material.set_shader_parameter("outline_color", POST_OUTLINE_COLOR)
+	var existing := _perspective_camera.get_node_or_null(
+		NodePath(String(OUTLINE_POST_NODE_NAME))) as MeshInstance3D
+	if existing != null and is_instance_valid(existing):
+		_post_outline_quad = existing
+		if existing.material_override != _post_outline_material:
+			existing.material_override = _post_outline_material
+		_update_post_outline_params()
+		return
+	var quad_mesh := QuadMesh.new()
+	quad_mesh.size = Vector2(2.0, 2.0)
+	var quad := MeshInstance3D.new()
+	quad.name = OUTLINE_POST_NODE_NAME
+	quad.mesh = quad_mesh
+	quad.material_override = _post_outline_material
+	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	quad.extra_cull_margin = 16384.0
+	quad.position = Vector3(0.0, 0.0, -maxf(near_clip_distance * 0.5, 0.001))
+	_perspective_camera.add_child(quad)
+	_post_outline_quad = quad
+	_update_post_outline_params()
+
+
+func _configure_theme_material(
+	material: Material,
+	texture: Texture2D,
+	fallback_color: Color,
+	tint: Color = Color.WHITE,
+	toon_enabled: bool = false
+) -> void:
+	if material == null:
+		return
+	if material is ShaderMaterial:
+		var shader_material := material as ShaderMaterial
+		shader_material.set_shader_parameter(
+			"albedo_tex", texture if texture != null else _get_white_texture())
+		shader_material.set_shader_parameter(
+			"tint", tint if texture != null else fallback_color)
+		shader_material.set_shader_parameter("toon_strength", 1.0 if toon_enabled else 0.0)
+		return
+	var standard := material as StandardMaterial3D
+	if standard == null:
+		return
+	standard.albedo_texture = texture
+	standard.albedo_color = tint if texture != null else fallback_color
+	standard.transparency = (
+		BaseMaterial3D.TRANSPARENCY_ALPHA
+		if texture == null and fallback_color.a < 0.999
+		else BaseMaterial3D.TRANSPARENCY_DISABLED)
+	standard.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	standard.cull_mode = BaseMaterial3D.CULL_DISABLED
+	standard.no_depth_test = false
+	standard.uv1_scale = Vector3.ONE
+
+
+## 静态屏障外轮廓材质：竖直渐变贴图（顶部透明、底部最亮），贴图缺失时按主题色程序生成同向渐变。
+func _configure_barrier_outline_material(theme: PitchTheme) -> void:
+	var texture: Texture2D = theme.barrier_outline_texture
+	if texture == null:
+		texture = _make_barrier_fallback_gradient(theme.barrier_color)
+	_barrier_material.albedo_texture = texture
+	_barrier_material.albedo_color = Color.WHITE
+	_barrier_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_barrier_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_barrier_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_barrier_material.no_depth_test = false
+	_barrier_material.uv1_scale = Vector3.ONE
+
+
+func _make_barrier_fallback_gradient(color: Color) -> Texture2D:
+	var steps := BARRIER_FALLBACK_GRADIENT_STEPS
+	var image := Image.create(1, steps, false, Image.FORMAT_RGBA8)
+	for index in range(steps):
+		var ratio := float(index) / float(maxi(steps - 1, 1))
+		image.set_pixel(0, index, Color(color.r, color.g, color.b, color.a * ratio))
+	return ImageTexture.create_from_image(image)
+
+
+## 地面贴图按场地格数与主题的平铺格数换算重复次数；未配置贴图时重置缩放退回纯色。
+func _apply_theme_ground_material(bounds: Rect2, cell_width: float) -> void:
+	if _ground_material == null or _active_theme == null:
+		return
+	if _active_theme.ground_texture == null:
+		_ground_material.uv1_scale = Vector3.ONE
+		return
+	var tile_span := maxf(_active_theme.ground_tile_cells, 0.01) * maxf(cell_width, 0.001)
+	_ground_material.uv1_scale = Vector3(
+		bounds.size.x / tile_span,
+		bounds.size.y / tile_span,
+		1.0)
 
 
 func _build_ground(bounds: Rect2) -> void:
@@ -1568,12 +1840,421 @@ func _build_terrain_category(
 			_terrain_root.add_child(prism)
 
 
+func _append_uv_quad(
+	tool: SurfaceTool,
+	normal: Vector3,
+	corner_a: Vector3,
+	corner_b: Vector3,
+	corner_c: Vector3,
+	corner_d: Vector3,
+	uv_a: Vector2,
+	uv_b: Vector2,
+	uv_c: Vector2,
+	uv_d: Vector2
+) -> void:
+	tool.set_normal(normal)
+	tool.set_uv(uv_a)
+	tool.add_vertex(corner_a)
+	tool.set_normal(normal)
+	tool.set_uv(uv_b)
+	tool.add_vertex(corner_b)
+	tool.set_normal(normal)
+	tool.set_uv(uv_c)
+	tool.add_vertex(corner_c)
+	tool.set_normal(normal)
+	tool.set_uv(uv_a)
+	tool.add_vertex(corner_a)
+	tool.set_normal(normal)
+	tool.set_uv(uv_c)
+	tool.add_vertex(corner_c)
+	tool.set_normal(normal)
+	tool.set_uv(uv_d)
+	tool.add_vertex(corner_d)
+
+
+## 竖直墙面四边形：上沿 v=0 对应贴图顶部、下沿 v=1 对应贴图底部，u 沿逻辑边长展开；normal 指向墙体外侧。
+func _append_vertical_wall(
+	tool: SurfaceTool,
+	a: Vector2,
+	b: Vector2,
+	height: float,
+	u_len: float,
+	normal: Vector3
+) -> void:
+	var base_a := plane_to_ground(a)
+	var base_b := plane_to_ground(b)
+	var lift := Vector3(0.0, height, 0.0)
+	_append_uv_quad(
+		tool,
+		normal,
+		base_a + lift,
+		base_b + lift,
+		base_b,
+		base_a,
+		Vector2(0.0, 0.0),
+		Vector2(u_len, 0.0),
+		Vector2(u_len, 1.0),
+		Vector2(0.0, 1.0))
+
+
+## 主题贴图外观的盒体：顶面按 top_uv_scale 平铺顶面贴图，四个侧面按边长平铺侧面贴图；
+## skip_sides 位掩码跳过与同类整格相邻的内侧面（1 顶边、2 右边、4 底边、8 左边），避免隐藏面参与描边。
+func _append_textured_box(
+	top_tool: SurfaceTool,
+	side_tool: SurfaceTool,
+	rect: Rect2,
+	height: float,
+	top_uv_scale: Vector2,
+	side_u_unit: float,
+	skip_sides: int = 0
+) -> void:
+	var x0 := rect.position.x
+	var y0 := rect.position.y
+	var x1 := rect.end.x
+	var y1 := rect.end.y
+	var p00 := Vector2(x0, y0)
+	var p10 := Vector2(x1, y0)
+	var p11 := Vector2(x1, y1)
+	var p01 := Vector2(x0, y1)
+	var lift := Vector3(0.0, height, 0.0)
+	_append_uv_quad(
+		top_tool,
+		Vector3.UP,
+		plane_to_ground(p00) + lift,
+		plane_to_ground(p10) + lift,
+		plane_to_ground(p11) + lift,
+		plane_to_ground(p01) + lift,
+		Vector2(0.0, 0.0),
+		Vector2(top_uv_scale.x, 0.0),
+		Vector2(top_uv_scale.x, top_uv_scale.y),
+		Vector2(0.0, top_uv_scale.y))
+	var edges := [
+		[p00, p10, Vector2(0.0, -1.0), 1],
+		[p10, p11, Vector2(1.0, 0.0), 2],
+		[p11, p01, Vector2(0.0, 1.0), 4],
+		[p01, p00, Vector2(-1.0, 0.0), 8],
+	]
+	var side_unit := maxf(side_u_unit, 0.001)
+	for edge in edges:
+		if (skip_sides & int(edge[3])) != 0:
+			continue
+		var a: Vector2 = edge[0]
+		var b: Vector2 = edge[1]
+		var normal_2d: Vector2 = edge[2]
+		var normal := Vector3(normal_2d.x, 0.0, normal_2d.y)
+		_append_vertical_wall(side_tool, a, b, height, a.distance_to(b) / side_unit, normal)
+
+
+## 主题贴图外观的圆柱格：顶面用顶面贴图平铺，侧面沿圆周平铺侧面贴图。
+func _append_textured_cylinder(
+	top_tool: SurfaceTool,
+	side_tool: SurfaceTool,
+	cell_origin: Vector2,
+	cell_width: float,
+	height: float
+) -> void:
+	var center := cell_origin + Vector2(cell_width, cell_width) * 0.5
+	var radius := cell_width * 0.5
+	var segments := CYLINDER_VISUAL_SEGMENTS
+	var lift := Vector3(0.0, height, 0.0)
+	var center_top := plane_to_ground(center) + lift
+	var boundary := PackedVector2Array()
+	for index in range(segments):
+		var angle := TAU * float(index) / float(segments)
+		boundary.append(center + Vector2(cos(angle), sin(angle)) * radius)
+	var safe_cell := maxf(cell_width, 0.001)
+	for index in range(segments):
+		var next := (index + 1) % segments
+		var p0 := boundary[index]
+		var p1 := boundary[next]
+		top_tool.set_normal(Vector3.UP)
+		top_tool.set_uv(Vector2(0.5, 0.5))
+		top_tool.add_vertex(center_top)
+		top_tool.set_normal(Vector3.UP)
+		top_tool.set_uv((p0 - cell_origin) / safe_cell)
+		top_tool.add_vertex(plane_to_ground(p0) + lift)
+		top_tool.set_normal(Vector3.UP)
+		top_tool.set_uv((p1 - cell_origin) / safe_cell)
+		top_tool.add_vertex(plane_to_ground(p1) + lift)
+		var mid_angle := TAU * (float(index) + 0.5) / float(segments)
+		_append_vertical_wall(
+			side_tool, p0, p1, height, 4.0 / float(segments),
+			Vector3(cos(mid_angle), 0.0, sin(mid_angle)))
+
+
+## 主题贴图外观的斜面/圆角棱柱：顶面平面投影平铺顶面贴图，周边立面平铺侧面贴图。
+func _append_textured_prism(
+	top_tool: SurfaceTool,
+	side_tool: SurfaceTool,
+	cell_origin: Vector2,
+	local_points: PackedVector2Array,
+	cell_width: float,
+	height: float
+) -> void:
+	var lift := Vector3(0.0, height, 0.0)
+	var count := local_points.size()
+	var safe_cell := maxf(cell_width, 0.001)
+	var world_points := PackedVector2Array()
+	world_points.resize(count)
+	for index in range(count):
+		world_points[index] = cell_origin + local_points[index]
+	var top_indices := Geometry2D.triangulate_polygon(local_points)
+	for index in top_indices:
+		top_tool.set_normal(Vector3.UP)
+		top_tool.set_uv(local_points[index] / safe_cell)
+		top_tool.add_vertex(plane_to_ground(world_points[index]) + lift)
+	var area := 0.0
+	for index in range(count):
+		var next_index := (index + 1) % count
+		area += (
+			world_points[index].x * world_points[next_index].y
+			- world_points[next_index].x * world_points[index].y)
+	var winding_sign := 1.0 if area > 0.0 else -1.0
+	var cumulative := 0.0
+	for index in range(count):
+		var next := (index + 1) % count
+		var a := world_points[index]
+		var b := world_points[next]
+		var u0 := cumulative / safe_cell
+		cumulative += a.distance_to(b)
+		var u1 := cumulative / safe_cell
+		var base_a := plane_to_ground(a)
+		var base_b := plane_to_ground(b)
+		var edge_dir := b - a
+		var normal_2d := Vector2(edge_dir.y, -edge_dir.x) * winding_sign
+		var normal := Vector3(normal_2d.x, 0.0, normal_2d.y).normalized()
+		_append_uv_quad(
+			side_tool,
+			normal,
+			base_a + lift,
+			base_b + lift,
+			base_b,
+			base_a,
+			Vector2(u0, 0.0),
+			Vector2(u1, 0.0),
+			Vector2(u1, 1.0),
+			Vector2(u0, 1.0))
+
+
+## 按主题贴图构建墙/弹力墙类地形（盒体、圆柱、斜面/圆角棱柱），顶面与侧面分开合批。
+func _build_textured_terrain_category(
+	category: Dictionary,
+	category_name: String,
+	bounds: Rect2,
+	cell_width: float,
+	wall_height: float
+) -> void:
+	var is_bounce := category_name == "bounce"
+	var top_material: Material = _bounce_top_material if is_bounce else _wall_top_material
+	var side_material: Material = _bounce_side_material if is_bounce else _wall_side_material
+	var top_tool := SurfaceTool.new()
+	top_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var side_tool := SurfaceTool.new()
+	side_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var has_shapes := false
+	var occupied: Dictionary = {}
+	for cell_item in category["cells"]:
+		occupied[Vector2i(cell_item)] = true
+	for cell_item in category["cells"]:
+		var cell: Vector2i = cell_item
+		var origin := bounds.position + Vector2(cell) * cell_width
+		var skip_sides := 0
+		if occupied.has(cell + Vector2i(0, -1)):
+			skip_sides |= 1
+		if occupied.has(cell + Vector2i(1, 0)):
+			skip_sides |= 2
+		if occupied.has(cell + Vector2i(0, 1)):
+			skip_sides |= 4
+		if occupied.has(cell + Vector2i(-1, 0)):
+			skip_sides |= 8
+		_append_textured_box(
+			top_tool, side_tool, Rect2(origin, Vector2(cell_width, cell_width)),
+			wall_height, Vector2.ONE, cell_width, skip_sides)
+		has_shapes = true
+	for cell_item in category["cylinders"]:
+		var cell: Vector2i = cell_item
+		var origin := bounds.position + Vector2(cell) * cell_width
+		_append_textured_cylinder(top_tool, side_tool, origin, cell_width, wall_height)
+		has_shapes = true
+	for item in category["polygons"]:
+		var data: Dictionary = item
+		var cell: Vector2i = data["cell"]
+		var local_points: PackedVector2Array = data["local_points"]
+		if local_points.size() < 3:
+			continue
+		var origin := bounds.position + Vector2(cell) * cell_width
+		_append_textured_prism(
+			top_tool, side_tool, origin, local_points, cell_width, wall_height)
+		has_shapes = true
+	if not has_shapes:
+		return
+	var top_mesh := top_tool.commit()
+	if top_mesh != null:
+		var top_instance := _make_mesh_instance(top_mesh, top_material)
+		top_instance.name = "Terrain_%s_top" % category_name
+		_terrain_root.add_child(top_instance)
+	var side_mesh := side_tool.commit()
+	if side_mesh != null:
+		var side_instance := _make_mesh_instance(side_mesh, side_material)
+		side_instance.name = "Terrain_%s_sides" % category_name
+		_terrain_root.add_child(side_instance)
+
+
+## 抵消共享边界段：同一线段出现两次（相邻形状贴合）即从边集合移除；量化键容忍浮点误差。
+func _toggle_boundary_segment(pending: Dictionary, a: Vector2, b: Vector2) -> void:
+	if a.distance_squared_to(b) <= 0.000001:
+		return
+	var quant_a := Vector2i(roundi(a.x * 1000.0), roundi(a.y * 1000.0))
+	var quant_b := Vector2i(roundi(b.x * 1000.0), roundi(b.y * 1000.0))
+	if quant_b.x < quant_a.x or (quant_b.x == quant_a.x and quant_b.y < quant_a.y):
+		var carried := quant_a
+		quant_a = quant_b
+		quant_b = carried
+	var key := "%d,%d|%d,%d" % [quant_a.x, quant_a.y, quant_b.x, quant_b.y]
+	if pending.has(key):
+		pending.erase(key)
+	else:
+		pending[key] = [a, b]
+
+
+## 汇总形状分类的连通外边界段（方块、斜面/圆角、圆柱）：相邻形状贴合的公共边被抵消，只保留连通外轮廓。
+func _collect_boundary_segments(category: Dictionary, bounds: Rect2, cell_width: float) -> Array:
+	var pending: Dictionary = {}
+	for cell_item in category["cells"]:
+		var cell: Vector2i = cell_item
+		var origin := bounds.position + Vector2(cell) * cell_width
+		var p00 := origin
+		var p10 := origin + Vector2(cell_width, 0.0)
+		var p11 := origin + Vector2(cell_width, cell_width)
+		var p01 := origin + Vector2(0.0, cell_width)
+		_toggle_boundary_segment(pending, p00, p10)
+		_toggle_boundary_segment(pending, p10, p11)
+		_toggle_boundary_segment(pending, p11, p01)
+		_toggle_boundary_segment(pending, p01, p00)
+	for item in category["polygons"]:
+		var data: Dictionary = item
+		var cell: Vector2i = data["cell"]
+		var local_points: PackedVector2Array = data["local_points"]
+		if local_points.size() < 3:
+			continue
+		var origin := bounds.position + Vector2(cell) * cell_width
+		for index in range(local_points.size()):
+			var a := origin + local_points[index]
+			var b := origin + local_points[(index + 1) % local_points.size()]
+			_toggle_boundary_segment(pending, a, b)
+	for cell_item in category["cylinders"]:
+		var cell: Vector2i = cell_item
+		var center := bounds.position + (Vector2(cell) + Vector2(0.5, 0.5)) * cell_width
+		var radius := cell_width * 0.5
+		var segments := CYLINDER_VISUAL_SEGMENTS
+		for index in range(segments):
+			var angle_a := TAU * float(index) / float(segments)
+			var angle_b := TAU * float(index + 1) / float(segments)
+			var a := center + Vector2(cos(angle_a), sin(angle_a)) * radius
+			var b := center + Vector2(cos(angle_b), sin(angle_b)) * radius
+			_toggle_boundary_segment(pending, a, b)
+	var result: Array = []
+	for key in pending.keys():
+		result.append(pending[key])
+	return result
+
+
+## 静态地图屏障的外观：只沿屏障连通区域的外轮廓生成半透明竖直面，不画顶面与相邻格之间的内部贴合面；
+## 贴图自下而上阶梯渐隐。仅用于地图预设里的静态屏障，技能生成的临时屏障保持原盒体外观。
+func _build_barrier_outline(
+	category: Dictionary,
+	bounds: Rect2,
+	cell_width: float,
+	wall_height: float
+) -> void:
+	var ratio := clampf(barrier_outline_height_ratio, 0.0, 2.0)
+	if ratio <= 0.0:
+		return
+	var fade_height := maxf(wall_height * ratio, 0.001)
+	var segments := _collect_boundary_segments(category, bounds, cell_width)
+	if segments.is_empty():
+		return
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lift := Vector3(0.0, fade_height, 0.0)
+	var safe_cell := maxf(cell_width, 0.001)
+	for segment in segments:
+		var a: Vector2 = segment[0]
+		var b: Vector2 = segment[1]
+		var base_a := plane_to_ground(a)
+		var base_b := plane_to_ground(b)
+		var u_len := a.distance_to(b) / safe_cell
+		_append_uv_quad(
+			tool,
+			Vector3.UP,
+			base_a + lift,
+			base_b + lift,
+			base_b,
+			base_a,
+			Vector2(0.0, 0.0),
+			Vector2(u_len, 0.0),
+			Vector2(u_len, 1.0),
+			Vector2(0.0, 1.0))
+	var mesh := tool.commit()
+	if mesh == null:
+		return
+	var instance := _make_mesh_instance(mesh, _barrier_material)
+	instance.name = "Terrain_barrier_outline"
+	_terrain_root.add_child(instance)
+
+
+## 场地外围围边：沿场地四边向外铺一圈贴图围边，只做外观过渡，不参与碰撞与取景范围。
+func _build_apron(bounds: Rect2, cell_width: float) -> void:
+	if _active_theme == null or _apron_material == null:
+		return
+	var has_texture := (
+		_active_theme.apron_texture != null or _active_theme.background_texture != null)
+	if not has_texture or _active_theme.apron_width_cells <= 0.0:
+		return
+	var width := _active_theme.apron_width_cells * cell_width
+	var outer := bounds.grow(width)
+	var lift := Vector3(0.0, APRON_GROUND_OFFSET, 0.0)
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var strips: Array[Rect2] = [
+		Rect2(outer.position.x, outer.position.y, outer.size.x, width),
+		Rect2(outer.position.x, bounds.end.y, outer.size.x, width),
+		Rect2(outer.position.x, bounds.position.y, width, bounds.size.y),
+		Rect2(bounds.end.x, bounds.position.y, width, bounds.size.y),
+	]
+	var uv_unit := maxf(cell_width * APRON_TILE_CELLS, 0.001)
+	for rect in strips:
+		var p00 := rect.position
+		var p10 := Vector2(rect.end.x, rect.position.y)
+		var p11 := rect.end
+		var p01 := Vector2(rect.position.x, rect.end.y)
+		_append_uv_quad(
+			tool,
+			Vector3.UP,
+			plane_to_ground(p00) + lift,
+			plane_to_ground(p10) + lift,
+			plane_to_ground(p11) + lift,
+			plane_to_ground(p01) + lift,
+			(p00 - outer.position) / uv_unit,
+			(p10 - outer.position) / uv_unit,
+			(p11 - outer.position) / uv_unit,
+			(p01 - outer.position) / uv_unit)
+	var mesh := tool.commit()
+	if mesh == null:
+		return
+	var instance := _make_mesh_instance(mesh, _apron_material)
+	instance.name = "Apron"
+	_terrain_root.add_child(instance)
+
+
 ## 创建球门 3D 盒体（合并为一个网格），并返回各球门在逻辑平面上的占地矩形（供自动取景）。
 func _build_goals(wall_height: float) -> Array[Rect2]:
 	var goal_rects: Array[Rect2] = []
 	if not is_inside_tree():
 		return goal_rects
 	var goals := get_tree().get_nodes_in_group(Goal.GROUP_NAME)
+	if _active_theme != null:
+		return _build_textured_goals(goals, wall_height)
 	var goal_tool := SurfaceTool.new()
 	goal_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var has_goals := false
@@ -1603,17 +2284,61 @@ func _build_goals(wall_height: float) -> Array[Rect2]:
 	return goal_rects
 
 
+## 主题贴图外观的球门：顶面与侧面分开合批，侧面沿长度按格平铺贴图。
+func _build_textured_goals(goals: Array, wall_height: float) -> Array[Rect2]:
+	var goal_rects: Array[Rect2] = []
+	var top_tool := SurfaceTool.new()
+	top_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var side_tool := SurfaceTool.new()
+	side_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var has_goals := false
+	for item in goals:
+		var goal := item as Goal
+		if goal == null:
+			continue
+		var half_length: float = maxf(goal.get_half_length(), 0.0)
+		var pos := goal.global_position
+		var half_thickness: float = MapPreset.CELL_SIZE * 0.5
+		var rect := Rect2(
+			pos - Vector2(half_thickness, half_length),
+			Vector2(half_thickness * 2.0, half_length * 2.0))
+		goal_rects.append(rect)
+		if rect.size.x <= 0.0 or rect.size.y <= 0.0:
+			continue
+		_append_textured_box(
+			top_tool,
+			side_tool,
+			rect,
+			wall_height,
+			Vector2(1.0, rect.size.y / MapPreset.CELL_SIZE),
+			MapPreset.CELL_SIZE)
+		has_goals = true
+	if has_goals:
+		var top_mesh := top_tool.commit()
+		if top_mesh != null:
+			var top_instance := _make_mesh_instance(top_mesh, _goal_top_material)
+			top_instance.name = "Goals_top"
+			_terrain_root.add_child(top_instance)
+		var side_mesh := side_tool.commit()
+		if side_mesh != null:
+			var side_instance := _make_mesh_instance(side_mesh, _goal_side_material)
+			side_instance.name = "Goals_sides"
+			_terrain_root.add_child(side_instance)
+	return goal_rects
+
+
 func _sync_all() -> void:
 	_ensure_visual_roots()
 	_ensure_visual_resources()
-	_set_material_color(_ground_material, field_ground_color)
-	if (
-		_background_material != null
-		and (not _has_background_texture or not _background_texture_color.is_equal_approx(background_color))
-	):
-		_apply_background_texture()
+	if _active_theme == null:
+		_set_material_color(_ground_material, field_ground_color)
+		if (
+			_background_material != null
+			and (not _has_background_texture or not _background_texture_color.is_equal_approx(background_color))
+		):
+			_apply_background_texture()
 	if _background_environment != null:
-		_background_environment.background_color = background_color
+		_background_environment.background_color = _resolve_background_color()
 	_set_material_color(
 		_shadow_material,
 		Color(0.0, 0.0, 0.0, clampf(shadow_opacity, 0.0, 1.0)))

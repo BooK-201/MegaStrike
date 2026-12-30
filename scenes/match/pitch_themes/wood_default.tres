@@ -1,0 +1,36 @@
+[gd_resource type="Resource" script_class="PitchTheme" load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://scripts/match/pitch_theme.gd" id="1_script"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/ground_wood.png" id="2_ground"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/wall_top.png" id="4_wall_top"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/wall_side.png" id="5_wall_side"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/bounce_top.png" id="6_bounce_top"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/bounce_side.png" id="7_bounce_side"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/barrier_outline.png" id="8_barrier"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/goal_top.png" id="9_goal_top"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/goal_side.png" id="10_goal_side"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/backdrop_wood.png" id="11_backdrop"]
+[ext_resource type="Texture2D" path="res://assets/match/pitch/wood_default/apron_wood.png" id="12_apron"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"wood_default"
+display_name = "木板球场"
+ground_texture = ExtResource("2_ground")
+ground_color = Color(0.62, 0.42, 0.26, 1)
+ground_tile_cells = 2.0
+wall_top_texture = ExtResource("4_wall_top")
+wall_side_texture = ExtResource("5_wall_side")
+bounce_top_texture = ExtResource("6_bounce_top")
+bounce_side_texture = ExtResource("7_bounce_side")
+barrier_outline_texture = ExtResource("8_barrier")
+barrier_color = Color(0.6, 0.85, 1, 1)
+goal_top_texture = ExtResource("9_goal_top")
+goal_side_texture = ExtResource("10_goal_side")
+goal_color = Color(0.6, 0.6, 0.6, 1)
+background_texture = ExtResource("11_backdrop")
+background_color = Color(0.09, 0.06, 0.05, 1)
+background_tile_cells = 4.0
+apron_texture = ExtResource("12_apron")
+apron_tint = Color(1, 1, 1, 1)
+apron_width_cells = 1.5

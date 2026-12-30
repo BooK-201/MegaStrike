@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="PitchThemeTable" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/match/pitch_theme_table.gd" id="1_table"]
+[ext_resource type="Resource" path="res://scenes/match/pitch_themes/wood_default.tres" id="2_default"]
+[ext_resource type="Resource" path="res://scenes/match/pitch_themes/grass_default.tres" id="3_grass"]
+[ext_resource type="Resource" path="res://scenes/match/pitch_themes/ice_default.tres" id="4_ice"]
+
+[resource]
+script = ExtResource("1_table")
+default_theme = ExtResource("2_default")
+map_themes = {
+&"central_walls": ExtResource("3_grass"),
+&"compact_court": ExtResource("3_grass"),
+&"barrier_lanes": ExtResource("4_ice"),
+&"wide_court": ExtResource("4_ice")
+}
