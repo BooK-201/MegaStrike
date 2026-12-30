@@ -469,6 +469,7 @@ func _simulate_ball(
 	var decel_base := maxf(world.ball_deceleration, 0.0)
 	var decel_threshold := maxf(world.ball_high_speed_threshold, 0.0)
 	var decel_rate := maxf(world.ball_high_speed_deceleration_rate, 0.0)
+	var decel_scale := world.ball_high_speed_deceleration_scale
 	var usable_half_height := world.goal_half_height - world.ball_radius
 	var goal_center_y := world.goal_center_y
 	var left_plane_x := world.field_bounds.position.x + world.ball_radius
@@ -701,7 +702,11 @@ func _simulate_ball(
 		if length > 0.0:
 			var decel := decel_base
 			if speed > decel_threshold:
-				decel += (speed - decel_threshold) * decel_rate
+				if decel_scale > 0.0:
+					decel += decel_rate * decel_scale * (
+						exp((speed - decel_threshold) / decel_scale) - 1.0)
+				else:
+					decel += (speed - decel_threshold) * decel_rate
 			speed = maxf(speed - decel * SIM_STEP, 0.0)
 		var next_velocity := Vector2.ZERO
 		if speed > 0.0:
@@ -729,7 +734,11 @@ func _simulate_ball(
 		if speed > 0.0:
 			var decel2 := decel_base
 			if speed2 > decel_threshold:
-				decel2 += (speed2 - decel_threshold) * decel_rate
+				if decel_scale > 0.0:
+					decel2 += decel_rate * decel_scale * (
+						exp((speed2 - decel_threshold) / decel_scale) - 1.0)
+				else:
+					decel2 += (speed2 - decel_threshold) * decel_rate
 			speed2 = maxf(speed2 - decel2 * SIM_STEP, 0.0)
 		if speed2 <= 0.0:
 			velocity = Vector2.ZERO
@@ -927,6 +936,7 @@ func _simulate_ball_baseline(
 	var decel_base := maxf(world.ball_deceleration, 0.0)
 	var decel_threshold := maxf(world.ball_high_speed_threshold, 0.0)
 	var decel_rate := maxf(world.ball_high_speed_deceleration_rate, 0.0)
+	var decel_scale := world.ball_high_speed_deceleration_scale
 	var usable_half_height := world.goal_half_height - world.ball_radius
 	var goal_center_y := world.goal_center_y
 	var left_plane_x := world.field_bounds.position.x + world.ball_radius
@@ -940,7 +950,11 @@ func _simulate_ball_baseline(
 		if length > 0.0:
 			var decel := decel_base
 			if speed > decel_threshold:
-				decel += (speed - decel_threshold) * decel_rate
+				if decel_scale > 0.0:
+					decel += decel_rate * decel_scale * (
+						exp((speed - decel_threshold) / decel_scale) - 1.0)
+				else:
+					decel += (speed - decel_threshold) * decel_rate
 			speed = maxf(speed - decel * SIM_STEP, 0.0)
 		var next_velocity := Vector2.ZERO
 		if speed > 0.0:
@@ -962,7 +976,11 @@ func _simulate_ball_baseline(
 		if speed > 0.0:
 			var decel2 := decel_base
 			if speed2 > decel_threshold:
-				decel2 += (speed2 - decel_threshold) * decel_rate
+				if decel_scale > 0.0:
+					decel2 += decel_rate * decel_scale * (
+						exp((speed2 - decel_threshold) / decel_scale) - 1.0)
+				else:
+					decel2 += (speed2 - decel_threshold) * decel_rate
 			speed2 = maxf(speed2 - decel2 * SIM_STEP, 0.0)
 		if speed2 <= 0.0:
 			velocity = Vector2.ZERO

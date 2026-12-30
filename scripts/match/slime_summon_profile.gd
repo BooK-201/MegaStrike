@@ -4,6 +4,17 @@ extends Resource
 ## 史莱姆召唤物的共享定义：史莱姆弹跳与史莱姆弹射在技能表中引用同一个实例，
 ## 因此生命、衰减、踢球间隔、包裹时长与出球速度始终相同；生成召唤物时复制一份作为快照。
 
+## 技能试验场“数值”页的参数中文显示名；与 @export 变量一一对应，只影响界面显示。
+const PARAM_LABELS := {
+	"max_health": "生命上限",
+	"health_decay_per_second": "每秒生命衰减",
+	"kick_cooldown": "踢球间隔",
+	"hold_duration": "包裹时长",
+	"shot_speed": "射门球速",
+	"pass_speed": "传球球速",
+	"clear_speed": "解围球速",
+}
+
 ## 召唤物生命上限。
 @export var max_health: float = 50.0
 ## 召唤物每秒自然失去的生命值。

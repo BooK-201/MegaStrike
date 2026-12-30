@@ -756,6 +756,27 @@ func get_next_learnable_skill(profile_id: StringName, skill_table: SkillTable) -
 	return &""
 
 
+## 当前固定学习顺序中，下一个可学技能之后最多 count 个尚未学会的技能（不含下一个本身）；纯展示用，不消耗随机流。
+func get_upcoming_learnable_skills(
+	profile_id: StringName, skill_table: SkillTable, count: int = 2
+) -> Array[StringName]:
+	var result: Array[StringName] = []
+	var profile := get_profile_by_id(profile_id)
+	if profile == null or skill_table == null or count <= 0:
+		return result
+	var skipped_next := false
+	for skill_id in _get_seeded_skill_order(profile, skill_table):
+		if profile.learned_skill_ids.has(skill_id):
+			continue
+		if not skipped_next:
+			skipped_next = true
+			continue
+		result.append(skill_id)
+		if result.size() >= count:
+			break
+	return result
+
+
 func _get_seeded_skill_order(profile: UnitProfile, skill_table: SkillTable) -> Array[StringName]:
 	var ordered: Array[StringName] = []
 	var sort_keys: Dictionary = {}

@@ -11,6 +11,9 @@ const EMPTY_COLOR := Color(0.14, 0.17, 0.22, 0.95)
 
 var current_skill: Skill
 var skill_id: StringName = &""
+## 悬浮详情计算数值时使用的查看角色与技能等级；由页面在构建技能行时填入，不参与逻辑。
+var profile: UnitProfile = null
+var enhancement_level: int = 0
 
 var icon_rect: ColorRect
 var name_label: Label

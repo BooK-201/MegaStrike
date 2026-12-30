@@ -747,13 +747,15 @@ func _update_skill_rows(profile: UnitProfile) -> void:
 	for slot in range(_skill_rows.size()):
 		var skill_id := &""
 		var display_level := 0
+		var enhancement_level := 0
 		if profile != null and slot < profile.skill_ids.size():
 			skill_id = profile.skill_ids[slot]
 		if profile != null and skill_id != &"":
-			var enhancement_level := 0
 			if slot < profile.skill_enhancement_levels.size():
 				enhancement_level = profile.skill_enhancement_levels[slot]
 			display_level = UnitProfile.get_skill_display_level(enhancement_level)
+		_skill_rows[slot].profile = profile
+		_skill_rows[slot].enhancement_level = enhancement_level
 		_skill_rows[slot].set_skill(_profile_skill(profile, slot), skill_id)
 		_skill_rows[slot].set_skill_level(display_level)
 
@@ -765,7 +767,9 @@ func _profile_skill(profile: UnitProfile, slot: int) -> Skill:
 
 
 func _on_skill_hover_started(row: SkillRow) -> void:
-	_skill_tooltip.show_skill(row.current_skill, row.skill_id, row.display_name())
+	_skill_tooltip.show_skill(
+		row.current_skill, row.skill_id, row.display_name(), row.profile, row.enhancement_level
+	)
 
 
 func _on_skill_hover_exited(_row: SkillRow) -> void:

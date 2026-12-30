@@ -11,6 +11,13 @@ extends Unit
 ## 是否读取键鼠输入；作者观察场把玩家单位也交给 AI 时关闭，避免两套控制互相覆盖。
 @export var input_enabled: bool = true
 
+## 玩家普攻实际查球半径相对显示攻击圈向外扩大的距离（逻辑像素）；只放大本机玩家的击球判定，不改变显示圈，也不作用于 AI 队友与敌人。
+## 外扩仅对正在移动的球生效，静止球仍严格按显示攻击圈判定，避免静止时实际范围与显示圈不一致被看出。
+@export_range(0.0, 12.0, 0.5) var strike_hit_radius_bonus: float = 3.0
+
+## 普攻按下当帧没碰到球时的宽容补判时长（秒，约为 60 物理帧/秒下的前几帧）；窗口内进入实际判定圈的球仍算本次击球，命中一次后窗口立即结束。
+@export_range(0.0, 0.3, 0.01) var strike_grace_duration: float = 0.07
+
 ## 攻击范围外的方向箭头尺寸；仅用于地面表现，不参与判定。
 const AIM_ARROW_GAP := 4.0
 const AIM_ARROW_LENGTH := 9.0
@@ -41,7 +48,7 @@ func _physics_process(delta: float) -> void:
 		move_in_direction(direction)
 
 		if Input.is_action_just_pressed("player_strike"):
-			try_strike()
+			try_player_strike()
 
 		_update_skill_aim()
 	else:
@@ -216,6 +223,14 @@ func reset_state() -> void:
 	_clear_skill_aim()
 	super.reset_state()
 
+
+## 玩家普攻实际判定圈比显示攻击范围外扩 strike_hit_radius_bonus；AI 路径不读此覆盖。
+func _get_player_strike_radius_bonus() -> float:
+	return strike_hit_radius_bonus
+
+## 玩家普攻空挥后保留前几帧的宽容补判窗口；AI 路径不读此覆盖。
+func _get_player_strike_grace_duration() -> float:
+	return strike_grace_duration
 
 ## 玩家击打方向为自身指向鼠标，而不是指向球。
 func _get_kick_direction(_ball: Ball) -> Vector2:

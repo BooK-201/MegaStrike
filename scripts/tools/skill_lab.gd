@@ -83,6 +83,7 @@ const BALL_TUNE_FIELDS := [
 	{"property": "deceleration", "label": "固定减速度", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 5000.0, "step": 1.0},
 	{"property": "high_speed_threshold", "label": "高速阈值", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 5000.0, "step": 5.0},
 	{"property": "high_speed_deceleration_rate", "label": "高速减速系数", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 50.0, "step": 0.1},
+	{"property": "high_speed_deceleration_scale", "label": "高速减速增长尺度", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 2000.0, "step": 5.0},
 	{"property": "bounce_wall_speed_bonus", "label": "弹力墙加速", "group": "球速", "type": TYPE_FLOAT, "min": 0.0, "max": 2000.0, "step": 5.0},
 	{"property": "trail_enabled", "label": "运动拖尾", "group": "拖尾与外观", "type": TYPE_BOOL},
 	{"property": "trail_duration", "label": "拖尾时长", "group": "拖尾与外观", "type": TYPE_FLOAT, "min": 0.0, "max": 5.0, "step": 0.1},
@@ -266,12 +267,18 @@ var _tuning_dirty := false
 var _ball_values := {}
 ## 是否有尚未写回球场景的球参数修改。
 var _ball_dirty := false
-## 试验场战斗参数：攻击力球速影响、基础击退参数、击退衰减时间与击退停止速度；即时应用到本场全部试验单位，不写入场景。
+## 试验场战斗参数：攻击力基准、基准击球球速、攻击力球速影响、最低球速、基础击退参数、击退衰减时间与击退停止速度；即时应用到本场全部试验单位，不写入场景。
+var _base_attack_power := 0.0
+var _base_kick_speed := 0.0
 var _attack_power_speed_influence := 0.0
+var _min_kick_speed := 0.0
 var _base_knockback_strength := 0.0
 var _knockback_decay_time := 0.0
 var _knockback_stop_speed := 0.0
+var _base_attack_power_field: LabNumberField
+var _base_kick_speed_field: LabNumberField
 var _attack_influence_field: LabNumberField
+var _min_kick_speed_field: LabNumberField
 var _base_knockback_field: LabNumberField
 var _knockback_decay_time_field: LabNumberField
 var _knockback_stop_speed_field: LabNumberField
@@ -698,10 +705,19 @@ func _build_control_panel(column: VBoxContainer) -> void:
 
 	# 全局参数：收到一个可展开/收起的栏位里，即时作用于本场全部试验单位。
 	var global_params := _make_collapsible_section(box, "全局参数", false)
+	_base_attack_power_field = _add_combat_param_row(
+		global_params, "攻击力基准", 0.0, 1000.0, 0.1, _base_attack_power,
+		_on_base_attack_power_changed)
+	_base_kick_speed_field = _add_combat_param_row(
+		global_params, "基准击球球速", 0.0, 5000.0, 1.0, _base_kick_speed,
+		_on_base_kick_speed_changed)
 	_attack_influence_field = _add_combat_param_row(
 		global_params, "攻击力球速影响", 0.0, 1.0, 0.1, _attack_power_speed_influence,
 		_on_attack_influence_changed)
 	_attack_influence_field.allow_greater = false
+	_min_kick_speed_field = _add_combat_param_row(
+		global_params, "最低球速", 0.0, 5000.0, 1.0, _min_kick_speed,
+		_on_min_kick_speed_changed)
 	_base_knockback_field = _add_combat_param_row(
 		global_params, "基础击退参数", 0.0, 1000.0, 0.1, _base_knockback_strength,
 		_on_base_knockback_changed)
@@ -1496,7 +1512,10 @@ func _load_combat_values() -> void:
 	var probe := Unit.new()
 	if probe == null:
 		return
+	_base_attack_power = probe.base_attack_power
+	_base_kick_speed = probe.base_kick_speed
 	_attack_power_speed_influence = probe.attack_power_speed_influence
+	_min_kick_speed = probe.min_kick_speed
 	_base_knockback_strength = probe.base_knockback_strength
 	_knockback_decay_time = probe.knockback_decay_time
 	_knockback_stop_speed = probe.knockback_stop_speed
@@ -1510,10 +1529,40 @@ func _apply_combat_values() -> void:
 	for unit in _pitch.get_skill_lab_units():
 		if unit == null or not is_instance_valid(unit):
 			continue
+		unit.base_attack_power = _base_attack_power
+		unit.base_kick_speed = _base_kick_speed
 		unit.attack_power_speed_influence = _attack_power_speed_influence
+		unit.min_kick_speed = _min_kick_speed
 		unit.base_knockback_strength = _base_knockback_strength
 		unit.knockback_decay_time = _knockback_decay_time
 		unit.knockback_stop_speed = _knockback_stop_speed
+
+
+func _on_base_attack_power_changed(value: float) -> void:
+	if _syncing_ui:
+		return
+	_base_attack_power = value
+	_apply_combat_values()
+	_tune_notice = "已应用：攻击力基准 = %s（仅本次技能试验场）" % _format_seconds(value)
+	_refresh_tuning_status()
+
+
+func _on_base_kick_speed_changed(value: float) -> void:
+	if _syncing_ui:
+		return
+	_base_kick_speed = value
+	_apply_combat_values()
+	_tune_notice = "已应用：基准击球球速 = %s（仅本次技能试验场）" % _format_seconds(value)
+	_refresh_tuning_status()
+
+
+func _on_min_kick_speed_changed(value: float) -> void:
+	if _syncing_ui:
+		return
+	_min_kick_speed = value
+	_apply_combat_values()
+	_tune_notice = "已应用：最低球速 = %s（仅本次技能试验场）" % _format_seconds(value)
+	_refresh_tuning_status()
 
 
 func _on_attack_influence_changed(value: float) -> void:
@@ -1724,9 +1773,17 @@ func _get_tune_skill() -> Skill:
 	return _selected_skills[_tune_slot]
 
 
-## 可调参数的界面显示名：只取中文名（不附说明）；嵌套字段“资源.字段”按最后一段查。
-func _tune_param_label(prop_name: String) -> String:
+## 可调参数的界面显示名：只取中文名（不附说明）；优先读取技能/嵌套资源脚本里的 PARAM_LABELS，
+## 再回退到全局显示名表，最后回退英文原名；嵌套字段“资源.字段”按最后一段查。
+func _tune_param_label(prop_name: String, source: Object = null) -> String:
 	var field_name := prop_name.get_slice(".", prop_name.get_slice_count(".") - 1)
+	var source_label := ""
+	if source is Skill:
+		source_label = (source as Skill).get_param_label(field_name)
+	else:
+		source_label = Skill.get_resource_param_label(source, field_name)
+	if not source_label.is_empty():
+		return source_label
 	return String(TUNE_PARAM_LABELS.get(field_name, field_name))
 
 
@@ -1749,11 +1806,11 @@ func _editable_properties(skill: Skill) -> Array[Dictionary]:
 					or prop_name == "damage_multiplier" or prop_name == "knockback_multiplier":
 				base_defs.append({
 					"name": prop_name, "type": prop_type,
-					"label": _tune_param_label(prop_name), "common": true})
+					"label": _tune_param_label(prop_name, skill), "common": true})
 			else:
 				subclass_defs.append({
 					"name": prop_name, "type": prop_type,
-					"label": _tune_param_label(prop_name), "common": false})
+					"label": _tune_param_label(prop_name, skill), "common": false})
 			continue
 		if prop_type != TYPE_OBJECT:
 			continue
@@ -1778,7 +1835,7 @@ func _editable_properties(skill: Skill) -> Array[Dictionary]:
 			subclass_defs.append({
 				"name": "%s.%s" % [prop_name, sub_name],
 				"type": sub_type,
-				"label": _tune_param_label(sub_name),
+				"label": _tune_param_label(sub_name, nested),
 				"group": nested_group,
 				"common": false,
 			})
@@ -1880,7 +1937,7 @@ func _add_tune_field_row(skill: Skill, info: Dictionary, parent: Control) -> voi
 	var row := HBoxContainer.new()
 	parent.add_child(row)
 	var label := Label.new()
-	label.text = String(info.get("label", _tune_param_label(prop_name)))
+	label.text = String(info.get("label", _tune_param_label(prop_name, skill)))
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.add_theme_font_size_override("font_size", 10)
 	row.add_child(label)
@@ -2104,7 +2161,7 @@ func _on_tune_value_changed(value: float, prop_name: String, prop_type: int, ski
 		new_value = int(round(value))
 	_set_tune_value(skill, prop_name, new_value)
 	_tuning_dirty = true
-	_tune_notice = "已应用：%s.%s = %s（之后的释放生效）" % [_skill_display_name(skill), _tune_param_label(prop_name), str(new_value)]
+	_tune_notice = "已应用：%s.%s = %s（之后的释放生效）" % [_skill_display_name(skill), _tune_param_label(prop_name, skill), str(new_value)]
 	_refresh_tuning_status()
 
 
@@ -2116,7 +2173,7 @@ func _on_tune_bool_changed(pressed: bool, prop_name: String, skill_id: StringNam
 		return
 	_set_tune_value(skill, prop_name, pressed)
 	_tuning_dirty = true
-	_tune_notice = "已应用：%s.%s = %s（之后的释放生效）" % [_skill_display_name(skill), _tune_param_label(prop_name), str(pressed)]
+	_tune_notice = "已应用：%s.%s = %s（之后的释放生效）" % [_skill_display_name(skill), _tune_param_label(prop_name, skill), str(pressed)]
 	_refresh_tuning_status()
 
 

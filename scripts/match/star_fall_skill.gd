@@ -10,6 +10,16 @@ extends Skill
 ## 停止阈值的最小取值；速度只会无限逼近 0，留一个下限保证弧形总会消失。
 const STOP_RATIO_MIN := 0.01
 
+## 技能试验场“数值”页的参数中文显示名；与 @export 变量一一对应，只影响界面显示。
+const PARAM_LABELS := {
+	"arc_angle_deg": "弧带张角",
+	"arc_thickness": "弧带厚度",
+	"launch_speed": "推出初速",
+	"max_distance": "减速基准距离",
+	"release_speed_ratio": "释放结束速度比例",
+	"stop_speed_ratio": "停止速度比例",
+}
+
 @export_group("星坠")
 ## 弧形的张角，单位：度；飞行过程中保持不变，越远弧带越宽。
 @export var arc_angle_deg: float = 15.0

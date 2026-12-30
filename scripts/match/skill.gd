@@ -32,6 +32,30 @@ var _fallback_icon_checked := false
 ## 技能简介：展示给玩家的说明文本，允许为空；不参与释放、AI 或数值计算。
 @export_multiline var description: String = ""
 
+## 技能稀有度（评级）：普通、稀有、史诗三档；只用于玩家界面展示与大致强度参考，
+## 不参与数值、AI、学习顺序或任何玩法计算。由技能表人工标定。
+enum Rarity { COMMON, RARE, EPIC }
+const RARITY_NAMES := {
+	Rarity.COMMON: "普通",
+	Rarity.RARE: "稀有",
+	Rarity.EPIC: "史诗",
+}
+const RARITY_COLORS := {
+	Rarity.COMMON: Color(0.62, 0.7, 0.8, 1.0),
+	Rarity.RARE: Color(0.36, 0.66, 1.0, 1.0),
+	Rarity.EPIC: Color(0.8, 0.52, 1.0, 1.0),
+}
+@export var rarity: Rarity = Rarity.COMMON
+
+## 基类公共参数的界面显示名；技能特有参数由子类脚本用同名常量 `PARAM_LABELS` 补充，只影响作者工具显示。
+const COMMON_PARAM_LABELS := {
+	"cooldown": "冷却",
+	"base_damage": "基础伤害",
+	"damage_multiplier": "伤害倍率",
+	"knockback_multiplier": "击退倍率",
+	"rarity": "稀有度",
+}
+
 @export_group("伤害与击退")
 ## 技能基础伤害：每个技能独立配置；技能伤害 = 该基础伤害 + 施放者攻击力 × 伤害倍率。
 @export var base_damage: float = 0.0
@@ -60,6 +84,63 @@ const TAG_FISTS_FEET: StringName = &"拳脚"
 const TAG_HEAVY_ATTACK: StringName = &"重攻击"
 ## 词条：技能造成伤害时可按比例回复施放者生命（蝙蝠群）；比例由蝙蝠群自己的 lifesteal_ratio 控制。
 const TAG_LIFESTEAL: StringName = &"吸血"
+## 词条：攻击形态可穿过墙壁或屏障，不被阻挡。
+const TAG_PIERCE: StringName = &"穿透"
+## 词条：命中或结束时产生范围爆炸。
+const TAG_EXPLOSION: StringName = &"爆炸"
+## 词条：为自身或队友提供正面强化。
+const TAG_BUFF: StringName = &"增益"
+## 词条：生成持续存在、不自行移动的造物（炮台等）。
+const TAG_CONSTRUCT: StringName = &"创造物"
+## 词条：消耗热量换取更强的加速效果。
+const TAG_OVERDRIVE: StringName = &"过载"
+## 词条：按住期间积攒效果，松开释放，蓄力越久效果越强。
+const TAG_CHARGE: StringName = &"蓄力"
+## 词条：使被命中的敌人陷入减速、冰冻等负面状态。
+const TAG_DEBUFF: StringName = &"减益"
+## 词条：弹体会自动寻找目标。
+const TAG_TRACKING: StringName = &"追踪"
+## 词条：弹体速度快、落点集中，适合远距离瞄准。
+const TAG_PRECISE: StringName = &"精准"
+## 词条：与进球、破门直接相关的效果。
+const TAG_SCORE: StringName = &"得分"
+
+## 词条释义表：玩家界面显示的一句话说明；按词条名查表，新增词条时在这里补释义。
+const TAG_GLOSSARY := {
+	TAG_PROJECTILE: "向瞄准方向发射独立飞行的弹体，会被屏障阻挡。",
+	TAG_PIERCE: "攻击可穿过墙壁或屏障，不被阻挡。",
+	TAG_MELEE: "在近身或前方范围内发动的攻击。",
+	TAG_FISTS_FEET: "以拳脚发动的近身攻击，可被“减免拳脚词条冷却”的角色特质识别。",
+	TAG_HEAVY_ATTACK: "技能包含对角色造成伤害并击退的攻击部分，对角色与球同时生效。",
+	TAG_LIFESTEAL: "造成伤害时按比例回复施放者生命。",
+	TAG_SUMMON: "生成可持续存在、自主行动的召唤物。",
+	TAG_CONSTRUCT: "生成持续存在、不自行移动的造物（如炮台）。",
+	TAG_BARRIER: "生成可阻挡球与投射物的屏障类产物。",
+	TAG_MOVEMENT: "施放者自身发生位移或冲刺。",
+	TAG_SPEED_UP: "提高移动速度。",
+	TAG_BUFF: "为自身或队友提供正面强化效果。",
+	TAG_OVERDRIVE: "消耗热量换取更强的效果，热量随时间或击球累积。",
+	TAG_CHARGE: "按住期间积攒效果，松开才释放，蓄力越久效果越强。",
+	TAG_DEBUFF: "命中后使敌人减速、冰冻或灼伤。",
+	TAG_EXPLOSION: "命中或结束时产生范围爆炸。",
+	TAG_TRACKING: "弹体会自动追踪目标。",
+	TAG_PRECISE: "弹体速度快、落点集中，适合远距离瞄准。",
+	TAG_SCORE: "与进球、破门直接相关的效果。",
+}
+
+## 词条释义：优先查释义表，未登记时返回空字符串。
+static func get_tag_description(tag: StringName) -> String:
+	return String(TAG_GLOSSARY.get(tag, ""))
+
+
+## 稀有度显示名（普通/稀有/史诗）；未知取值回退为“普通”。
+func get_rarity_name() -> String:
+	return String(RARITY_NAMES.get(rarity, "普通"))
+
+
+## 稀有度展示色；未知取值回退为普通档颜色。
+func get_rarity_color() -> Color:
+	return RARITY_COLORS.get(rarity, RARITY_COLORS[Rarity.COMMON])
 
 
 ## 是否带有指定词条。
@@ -77,6 +158,30 @@ func get_icon_texture() -> Texture2D:
 		if ResourceLoader.exists(path, "Texture2D"):
 			_fallback_icon_texture = load(path) as Texture2D
 	return _fallback_icon_texture
+
+
+## 可调参数的界面显示名：优先读取当前技能脚本内的 `PARAM_LABELS` 常量，再退回基类公共参数名；未登记时返回空字符串。
+func get_param_label(param_name: String) -> String:
+	var label := get_resource_param_label(self, param_name)
+	if not label.is_empty():
+		return label
+	var field_name := param_name.get_slice(".", param_name.get_slice_count(".") - 1)
+	return String(COMMON_PARAM_LABELS.get(field_name, ""))
+
+
+## 从技能或嵌套资源脚本的 `PARAM_LABELS` 常量读取参数显示名；没有该方法或未登记时返回空字符串。
+static func get_resource_param_label(resource: Object, param_name: String) -> String:
+	if resource == null:
+		return ""
+	var field_name := param_name.get_slice(".", param_name.get_slice_count(".") - 1)
+	var script: Script = resource.get_script() as Script
+	if script == null:
+		return ""
+	var constants: Dictionary = script.get_script_constant_map()
+	var labels: Variant = constants.get("PARAM_LABELS", null)
+	if labels is Dictionary:
+		return String((labels as Dictionary).get(field_name, ""))
+	return ""
 
 
 ## 本次技能的伤害：base_damage + 施放者攻击力 × damage_multiplier。

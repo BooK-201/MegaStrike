@@ -909,6 +909,7 @@ func _build_world_view(perf: AiPerfSampler = null) -> WorldView:
 	view.ball_deceleration = ball.deceleration
 	view.ball_high_speed_threshold = ball.high_speed_threshold
 	view.ball_high_speed_deceleration_rate = ball.high_speed_deceleration_rate
+	view.ball_high_speed_deceleration_scale = ball.high_speed_deceleration_scale
 	view.ball_radius = ball.get_radius()
 	view.ball_attack_protected = ball.is_attack_protected()
 	view.ball_shock_stacks = ball.get_shock_stack_count()
@@ -3245,6 +3246,7 @@ func _register_unit(
 		"goal_damage": 0,
 	}
 	unit.struck.connect(_on_unit_struck)
+	unit.strike_grace_hit.connect(_on_unit_strike_grace_hit)
 	unit.damaged.connect(_on_unit_damaged)
 	unit.rocket_charge_wall_hit.connect(_on_rocket_charge_wall_hit)
 	_units.append(unit)
@@ -3274,6 +3276,11 @@ func _on_unit_struck(striker: Unit, hit_ball: bool) -> void:
 	_ball_last_kicker = striker
 	# 只有普通击打命中球才给 +5 经验；技能命中球不获得经验（D-071、D-179）。
 	_award_unit_experience(striker, 5)
+
+
+## 玩家普攻在宽容窗口内延迟命中：与按下当帧命中走同一份击球结算（事件计数、最后踢球者、经验），不重复发 struck。
+func _on_unit_strike_grace_hit(striker: Unit) -> void:
+	_on_unit_struck(striker, true)
 
 
 ## 任何攻击（击打或技能）命中球时调用：只记录最后攻击者，供球门命中时结算 +50 经验（D-070、D-071、D-179）。

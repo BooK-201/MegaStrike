@@ -8,8 +8,10 @@ extends CharacterBody2D
 ## 生命值变化时发出；生命值归零不自动触发离场或比赛结果，由后续规则决定。
 signal health_changed(current_health: float, max_health: float)
 
-## 单位尝试击打后发出；hit_ball 表示本次是否真正击中了球。
+## 单位尝试击打后发出；hit_ball 表示本次按下当帧是否击中了球。
 signal struck(striker: Unit, hit_ball: bool)
+## 玩家宽容窗口内延迟命中球时发出；按下当帧已命中时只发 struck(true)，不重复发本信号。
+signal strike_grace_hit(striker: Unit)
 
 ## 实际扣除生命值时发出；source 为造成这次伤害的单位，可能为空（无来源扣血）。
 signal damaged(amount: float, source: Unit)
@@ -190,6 +192,12 @@ var experience: int = 0
 var experience_to_next_level: int = 100
 
 var _strike_cooldown_left := 0.0
+
+## 玩家普攻宽容窗口剩余时间；>0 时本次挥击仍可命中进入扩大判定圈的球，命中一批后立即结束，保证一次普攻不重复击球。
+var _strike_grace_left := 0.0
+## 宽容窗口内延迟击球沿用的按下方向与力量倍率。
+var _strike_grace_direction := Vector2.ZERO
+var _strike_grace_power_scale := 1.0
 
 ## 加速效果的专属运行时；有时限加速与热量维持的过载加速都在其中。
 var _speed_boost: SpeedBoostRuntime
@@ -468,6 +476,7 @@ func _physics_process(delta: float) -> void:
 		_strike_cooldown_left = 0.0
 	else:
 		_strike_cooldown_left = maxf(_strike_cooldown_left - delta, 0.0)
+	_tick_strike_grace(delta)
 	_tick_skill_cooldowns(delta)
 	_tick_skill_heat(delta)
 	_tick_speed_boosts(delta)
@@ -1495,8 +1504,21 @@ func _dismiss_skill_effects_from_slot(slot: int) -> void:
 ## 跳跃空中仍可击打，且不会打断跳跃位移。
 ## direction 为零向量时沿用 _get_kick_direction()（玩家仍指向鼠标，AI 可显式指定瞄准方向）。
 ## power_scale 缩放由攻击力换算的击球初速，供 AI 表现触球质量；最终初速仍受绝对球速下限约束，默认 1 不改变玩家手感。
-## 没有球在范围内也会进入冷却；返回本次是否击中了球。
+## 没有球在范围内也会进入冷却；返回本次按下当帧是否击中了球。
+## AI 队友与敌人走本方法：只在按下当帧按显示攻击范围判定，没有宽容窗口或额外半径。
 func try_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> bool:
+	return _begin_strike(direction, power_scale, false)
+
+
+## 本机玩家输入的普攻：在普通击打结算上启用仅玩家生效的宽松判定——
+## 实际查球半径比显示攻击圈略大，且按下后的短窗口内进入范围的球仍算本次击球；
+## 窗口内一旦命中立即关闭，同一次普攻不会对同一颗球重复结算。
+func try_player_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> bool:
+	return _begin_strike(direction, power_scale, true)
+
+
+## 普攻共用入口；player_lenient 为真时（仅 Player 的键鼠输入）启用额外半径与宽容补判窗口。
+func _begin_strike(direction: Vector2, power_scale: float, player_lenient: bool) -> bool:
 	if is_stunned():
 		return false
 	# 可移动蓄力仍占用攻击动作：可走位，但蓄力完成前不能普通击打。
@@ -1513,25 +1535,104 @@ func try_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0) -> 
 	_strike_cooldown_left = 0.0 if debug_zero_cooldown else strike_cooldown
 	_play_strike_flash()
 
-	var hit_ball := false
-	var enchanted := _strike_enchant_active
-	var kick_speed_multiplier := (
-		maxf(_strike_enchant_kick_speed_multiplier, 0.0) if enchanted else 1.0)
-	var struck_balls: Array[Ball] = []
-	for body in attack_range.get_overlapping_bodies():
-		var ball := body as Ball
-		if ball == null or ball.is_attack_protected():
-			continue
-		_kick(ball, direction, power_scale, kick_speed_multiplier)
-		struck_balls.append(ball)
-		hit_ball = true
+	var radius_bonus := _get_player_strike_radius_bonus() if player_lenient else 0.0
+	var hit_balls := _collect_strike_balls(radius_bonus)
+	var hit_ball := not hit_balls.is_empty()
 	if hit_ball:
-		_gain_heat_from_ball_hit()
-		if enchanted:
-			_apply_strike_enchant_to_balls(struck_balls)
+		_resolve_strike_ball_hits(hit_balls, direction, power_scale)
+	elif player_lenient and _get_player_strike_grace_duration() > 0.0:
+		# 按下当帧空挥：保留本次挥击参数，随后几帧由 _tick_strike_grace() 扩大范围补判。
+		_strike_grace_left = _get_player_strike_grace_duration()
+		_strike_grace_direction = direction
+		_strike_grace_power_scale = power_scale
 	_damage_enemy_turrets_in_range()
 	struck.emit(self, hit_ball)
 	return hit_ball
+
+
+## 收集本次普攻可踢的球：先取 AttackRange 当前重叠体（显示半径内，AI 与旧行为走这里）；
+## radius_bonus > 0 时再以“显示攻击半径 + 额外外扩”做圆形物理查询（仅玩家宽松判定），不改变显示圈。
+## 外扩只对正在移动的球生效：静止球严格按显示攻击圈判定，避免玩家在静止球旁看出实际范围比显示圈大。
+func _collect_strike_balls(radius_bonus: float) -> Array[Ball]:
+	var balls: Array[Ball] = []
+	var base_overlap_ids: Dictionary = {}
+	for body in attack_range.get_overlapping_bodies():
+		var overlap_ball := body as Ball
+		if overlap_ball == null or overlap_ball.is_attack_protected():
+			continue
+		balls.append(overlap_ball)
+		base_overlap_ids[overlap_ball.get_instance_id()] = true
+	if radius_bonus <= 0.0:
+		return balls
+
+	var world := get_world_2d()
+	if world == null:
+		return balls
+	var query_circle := CircleShape2D.new()
+	query_circle.radius = get_attack_radius() + radius_bonus
+	var query := PhysicsShapeQueryParameters2D.new()
+	query.shape = query_circle
+	query.transform = Transform2D(0.0, global_position)
+	query.collision_mask = attack_range.collision_mask
+	query.collide_with_bodies = true
+	query.collide_with_areas = false
+	query.exclude = [get_rid()]
+	for result in world.direct_space_state.intersect_shape(query, 32):
+		var ball := result.get("collider") as Ball
+		if ball == null or ball.is_attack_protected() or balls.has(ball):
+			continue
+		# 显示圈外、外扩圈内的球只有在移动时才算命中；静止球不享受外扩。
+		if base_overlap_ids.has(ball.get_instance_id()) or ball.velocity.is_zero_approx():
+			continue
+		balls.append(ball)
+	return balls
+
+
+## 结算一次普攻实际踢中的一批球：逐球踢出、积攒热量并在附魔待发时消耗一次震荡附魔。
+func _resolve_strike_ball_hits(
+	hit_balls: Array[Ball], direction: Vector2, power_scale: float
+) -> void:
+	if hit_balls.is_empty():
+		return
+	var enchanted := _strike_enchant_active
+	var kick_speed_multiplier := (
+		maxf(_strike_enchant_kick_speed_multiplier, 0.0) if enchanted else 1.0)
+	for ball in hit_balls:
+		if ball == null or not is_instance_valid(ball):
+			continue
+		_kick(ball, direction, power_scale, kick_speed_multiplier)
+	_gain_heat_from_ball_hit()
+	if enchanted:
+		_apply_strike_enchant_to_balls(hit_balls)
+
+
+## 推进玩家普攻宽容窗口：窗口内每帧用扩大后的实际判定圈补判一次；
+## 命中任意球立即结算并关闭窗口，因此同一次普攻对同一颗球最多踢一次。
+func _tick_strike_grace(delta: float) -> void:
+	if _strike_grace_left <= 0.0:
+		return
+	var hit_balls := _collect_strike_balls(_get_player_strike_radius_bonus())
+	if not hit_balls.is_empty():
+		_strike_grace_left = 0.0
+		var direction := _strike_grace_direction
+		var power_scale := _strike_grace_power_scale
+		_strike_grace_direction = Vector2.ZERO
+		_resolve_strike_ball_hits(hit_balls, direction, power_scale)
+		strike_grace_hit.emit(self)
+		return
+	_strike_grace_left = maxf(_strike_grace_left - delta, 0.0)
+	if _strike_grace_left <= 0.0:
+		_strike_grace_direction = Vector2.ZERO
+
+
+## 玩家普攻实际查球半径相对显示攻击圈的额外外扩距离（像素）；基类与 AI 为 0，由 Player 覆盖。
+func _get_player_strike_radius_bonus() -> float:
+	return 0.0
+
+
+## 玩家普攻空挥后的宽容补判时长（秒）；基类与 AI 为 0，由 Player 覆盖为“前几帧”窗口。
+func _get_player_strike_grace_duration() -> float:
+	return 0.0
 
 
 ## 强化击球命中球后：先按施放者队伍结算一次球心重攻击冲击（不算球的震荡冲击），再给球叠一层震荡状态。
@@ -1896,6 +1997,8 @@ func reset_state() -> void:
 	_visual_aim_direction = Vector2.ZERO
 	_visual_action_direction = Vector2.ZERO
 	_strike_cooldown_left = 0.0
+	_strike_grace_left = 0.0
+	_strike_grace_direction = Vector2.ZERO
 	_cancel_skill_action()
 	_clear_knockback_state()
 	_stun_remaining = 0.0

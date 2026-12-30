@@ -6,6 +6,13 @@ extends Skill
 ## 并使球获得一层震荡状态；球的震荡状态在撞墙反弹或被普通击球时消耗一层并产生重攻击冲击。
 ## 施放后在强化被下一次命中球的普通击球消耗前，该技能栏位保持生效；冷却在施放时立即开始。
 
+## 技能试验场“数值”页的参数中文显示名；与 @export 变量一一对应，只影响界面显示。
+const PARAM_LABELS := {
+	"kick_speed_multiplier": "击球速度倍率",
+	"shock_radius": "冲击半径",
+	"visual_duration": "冲击特效时长",
+}
+
 @export_group("震荡附魔")
 ## 强化击球的球速倍率；作用于普通击打换算出的击球初速。
 @export var kick_speed_multiplier: float = 1.45

@@ -2,7 +2,7 @@ class_name Ball
 extends CharacterBody2D
 
 ## 球场上的球。
-## 行为：球速不超过高速阈值时按固定减速度减速；超过阈值后超出部分额外减速，球速越快减速越快；
+## 行为：球速不超过高速阈值时按固定减速度减速；超过阈值后超出部分的额外减速按指数增长，超得越多减速越快；
 ## 撞墙或球门沿法线完全反弹（不损失速度）。
 ## 撞到球门时通知球门扣血。
 ## 对外接口：redirect() 供调试指令或其他物体重定向球；respawn() 回到重生点。
@@ -13,6 +13,9 @@ const MAX_COLLISIONS_PER_FRAME := 4
 const GROUP_NAME: StringName = &"balls"
 ## 球场景与共享球图案的基准半径；radius 以它为基准缩放视觉节点。
 const BASE_RADIUS := 8.0
+
+## 球自身判定圈（碰撞半径）的显示颜色：与玩家攻击范围同风格的黄色圈，仅表现，不参与判定。
+const CONTACT_RANGE_COLOR := Color(1.0, 0.85, 0.1, 1.0)
 
 ## 球被一次攻击重定向时发出；attacker 为攻击者，可能为空（调试或其他非攻击重定向）。
 signal attacked(attacker: Node)
@@ -29,8 +32,11 @@ signal attacked(attacker: Node)
 ## 高速阈值，单位：像素/秒；球速超过该值后，超出部分会额外增加减速度。
 @export var high_speed_threshold: float = 400.0
 
-## 高速额外减速系数，单位：1/秒；超过阈值的球速每多 1 像素/秒，额外增加该系数倍的减速度。
+## 高速额外减速系数，单位：1/秒；球速刚超过阈值时每多 1 像素/秒额外增加的减速度，随后超出部分的额外减速按指数增长。
 @export var high_speed_deceleration_rate: float = 2.0
+
+## 高速减速增长尺度，单位：像素/秒；超出阈值的速度每增加该尺度，额外减速度按指数上升，越小增长越陡；不大于 0 时退回线性增量。
+@export var high_speed_deceleration_scale: float = 200.0
 
 ## 撞到弹力墙并完成反射后，在球速上增加的固定速度，单位：像素/秒。
 @export var bounce_wall_speed_bonus: float = 80.0
@@ -121,13 +127,20 @@ func _physics_process(delta: float) -> void:
 		_record_trail_point()
 
 
-## 当前球速对应的减速度：不超过高速阈值时只有固定减速；超过阈值后，超出部分按高速系数额外减速。
+## 当前球速对应的减速度：不超过高速阈值时只有固定减速；超过阈值后额外减速度随超出量指数增长。
 func get_deceleration_for_speed(speed: float) -> float:
 	var base := maxf(deceleration, 0.0)
 	var threshold := maxf(high_speed_threshold, 0.0)
 	if speed <= threshold:
 		return base
-	return base + (speed - threshold) * maxf(high_speed_deceleration_rate, 0.0)
+	var rate := maxf(high_speed_deceleration_rate, 0.0)
+	if rate <= 0.0:
+		return base
+	var excess := speed - threshold
+	if high_speed_deceleration_scale <= 0.0:
+		return base + excess * rate
+	return base + rate * high_speed_deceleration_scale * (
+		exp(excess / high_speed_deceleration_scale) - 1.0)
 
 
 ## 按当前球速对应的减速度降低速度，速度降到 0 时停住；高速球比低速球减速更快。
@@ -244,6 +257,7 @@ func clear_trail() -> void:
 
 ## 在球本体图案下方绘制分段渐细、渐淡的拖尾；逐段取方向，碰墙折返时不会扭结。
 func _draw() -> void:
+	_draw_contact_range()
 	_draw_shock_indicator()
 	if not trail_enabled or trail_duration <= 0.0 or trail_color.a <= 0.0:
 		return
@@ -282,6 +296,19 @@ func _draw() -> void:
 			PackedColorArray([start_color, start_color, end_color, end_color]),
 			PackedVector2Array()
 		)
+
+
+## 在球周围绘制与玩家攻击范围同风格的黄色判定圈：半透明填充加一圈描边，半径取球自身碰撞半径；仅表现，不参与判定。
+func _draw_contact_range() -> void:
+	var radius := get_radius()
+	if radius <= 0.0:
+		return
+	var fill_color := CONTACT_RANGE_COLOR
+	fill_color.a = 0.12
+	PitchDraw.circle(self, Vector2.ZERO, radius, fill_color)
+	var outline_color := CONTACT_RANGE_COLOR
+	outline_color.a = 0.85
+	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 40, outline_color, 1.2, true)
 
 
 ## 球带震荡层时在球体外画一圈震荡环与按层数排列的小点；仅表现，不参与判定。

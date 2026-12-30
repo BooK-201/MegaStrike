@@ -96,9 +96,10 @@ class BallTrajectory extends RefCounted:
 var ball_position := Vector2.ZERO
 var ball_velocity := Vector2.ZERO
 var ball_deceleration := 0.0
-## 球的高速减速阈值与额外减速系数；由 Pitch 从 Ball 同步，仅用于 AI 球路预测。
+## 球的高速减速阈值、额外减速系数与指数增长尺度；由 Pitch 从 Ball 同步，仅用于 AI 球路预测。
 var ball_high_speed_threshold := 0.0
 var ball_high_speed_deceleration_rate := 0.0
+var ball_high_speed_deceleration_scale := 0.0
 var ball_radius := 0.0
 ## 球当前是否被召唤物包裹控制；此时任何技能都停不住、也撞不到它。
 var ball_attack_protected := false
@@ -280,6 +281,7 @@ func _unit_walk_cost_key(
 		"%.3f" % ball_deceleration,
 		"%.3f" % ball_high_speed_threshold,
 		"%.3f" % ball_high_speed_deceleration_rate,
+		"%.3f" % ball_high_speed_deceleration_scale,
 		"%.3f" % state.move_speed,
 		"%.3f" % state.attack_radius,
 		"%.3f,%.3f" % [state.position.x, state.position.y],
@@ -515,6 +517,7 @@ func _ensure_ball_steps(trajectory: BallTrajectory, index: int) -> void:
 	var decel_base := maxf(ball_deceleration, 0.0)
 	var decel_threshold := maxf(ball_high_speed_threshold, 0.0)
 	var decel_rate := maxf(ball_high_speed_deceleration_rate, 0.0)
+	var decel_scale := ball_high_speed_deceleration_scale
 	var terrain_ref := terrain
 	var terrain_has_shapes := terrain_ref != null and terrain_ref._has_ball_shapes
 	var terrain_origin := Vector2.ZERO
@@ -540,8 +543,12 @@ func _ensure_ball_steps(trajectory: BallTrajectory, index: int) -> void:
 		var speed := length
 		if step > 0.0:
 			var decel := decel_base
-			if speed > decel_threshold:
-				decel += (speed - decel_threshold) * decel_rate
+			if speed > decel_threshold and decel_rate > 0.0:
+				if decel_scale > 0.0:
+					decel += decel_rate * decel_scale * (
+						exp((speed - decel_threshold) / decel_scale) - 1.0)
+				else:
+					decel += (speed - decel_threshold) * decel_rate
 			speed = maxf(speed - decel * step, 0.0)
 		if speed <= 0.0:
 			velocity = Vector2.ZERO
@@ -984,13 +991,28 @@ func predict_ball_position(time: float, velocity_scale: float = 1.0) -> Vector2:
 	return result
 
 
-## 当前球速对应的减速度：不超过高速阈值时只有固定减速，超过后额外增加“超出量 × 高速减速系数”。
-func ball_deceleration_at_speed(speed: float) -> float:
-	var base := maxf(ball_deceleration, 0.0)
-	var threshold := maxf(ball_high_speed_threshold, 0.0)
-	if speed <= threshold:
+## 与 Ball 相同的高速减速规则：阈值内只有固定减速；超限后额外减速随超出量按 scale 指数增长；scale 不大于 0 时退回线性增量。
+static func deceleration_for_speed(
+	speed: float, decel: float, threshold: float, rate: float, scale: float
+) -> float:
+	var base := maxf(decel, 0.0)
+	var limit := maxf(threshold, 0.0)
+	if speed <= limit:
 		return base
-	return base + (speed - threshold) * maxf(ball_high_speed_deceleration_rate, 0.0)
+	var coeff := maxf(rate, 0.0)
+	if coeff <= 0.0:
+		return base
+	var excess := speed - limit
+	if scale <= 0.0:
+		return base + excess * coeff
+	return base + coeff * scale * (exp(excess / scale) - 1.0)
+
+
+## 当前球速对应的减速度：不超过高速阈值时只有固定减速，超过后额外减速按指数增长。
+func ball_deceleration_at_speed(speed: float) -> float:
+	return WorldView.deceleration_for_speed(
+		speed, ball_deceleration, ball_high_speed_threshold,
+		ball_high_speed_deceleration_rate, ball_high_speed_deceleration_scale)
 
 
 ## 按与 Ball 相同的规则推进一段 step 后的球速。
@@ -1009,16 +1031,45 @@ func ball_stopping_distance(initial_speed: float) -> float:
 	var decel := maxf(ball_deceleration, 0.0)
 	var threshold := maxf(ball_high_speed_threshold, 0.0)
 	var rate := maxf(ball_high_speed_deceleration_rate, 0.0)
+	var scale := ball_high_speed_deceleration_scale
+	if speed <= threshold or rate <= 0.0 or scale <= 0.0:
+		if decel <= 0.000001:
+			if speed > threshold and rate > 0.0 and threshold <= 0.0:
+				return speed / rate
+			return INF
+		if speed <= threshold or rate <= 0.0:
+			return speed * speed / (2.0 * decel)
+		var excess := speed - threshold
+		var phase1_time := log(1.0 + rate * excess / decel) / rate
+		var phase1_distance := threshold * phase1_time + excess / rate - decel * phase1_time / rate
+		return phase1_distance + threshold * threshold / (2.0 * decel)
+	# 指数减速段没有闭式解：按小步长积分到阈值，再接阈值内的固定减速段。
+	var distance := 0.0
+	var current := speed
+	var sim_step := 0.02
+	var iterations := 0
+	while current > threshold and iterations < 20000:
+		iterations += 1
+		var next_speed := maxf(
+			current - deceleration_for_speed(current, decel, threshold, rate, scale) * sim_step,
+			0.0)
+		if next_speed <= threshold:
+			var frac := clampf(
+				(current - threshold) / maxf(current - next_speed, 0.000001), 0.0, 1.0)
+			distance += 0.5 * (current + threshold) * sim_step * frac
+			current = threshold
+			break
+		distance += 0.5 * (current + next_speed) * sim_step
+		current = next_speed
+		if current <= 0.0001:
+			break
 	if decel <= 0.000001:
-		if speed > threshold and rate > 0.0 and threshold <= 0.0:
-			return speed / rate
+		if threshold <= 0.0 and current > 0.0:
+			return distance + current / maxf(rate, 0.000001)
 		return INF
-	if speed <= threshold or rate <= 0.0:
-		return speed * speed / (2.0 * decel)
-	var excess := speed - threshold
-	var phase1_time := log(1.0 + rate * excess / decel) / rate
-	var phase1_distance := threshold * phase1_time + excess / rate - decel * phase1_time / rate
-	return phase1_distance + threshold * threshold / (2.0 * decel)
+	if current > threshold and current > 0.001:
+		return INF
+	return distance + current * current / (2.0 * decel)
 
 
 ## 球以 initial_speed 出发经过 time 秒后沿原方向走过的路程（连续近似）。
@@ -1029,6 +1080,37 @@ func ball_travel_distance(initial_speed: float, time: float) -> float:
 	var decel := maxf(ball_deceleration, 0.0)
 	var threshold := maxf(ball_high_speed_threshold, 0.0)
 	var rate := maxf(ball_high_speed_deceleration_rate, 0.0)
+	var scale := ball_high_speed_deceleration_scale
+	if speed > threshold and rate > 0.0 and scale > 0.0:
+		var current := speed
+		var distance := 0.0
+		var remaining := time
+		var sim_step := 0.02
+		while remaining > 0.000001 and current > threshold:
+			var step := minf(sim_step, remaining)
+			var next_speed := maxf(
+				current - deceleration_for_speed(current, decel, threshold, rate, scale) * step,
+				0.0)
+			if next_speed <= threshold:
+				var frac := clampf(
+					(current - threshold) / maxf(current - next_speed, 0.000001), 0.0, 1.0)
+				distance += 0.5 * (current + threshold) * step * frac
+				remaining -= step * frac
+				current = threshold
+				break
+			distance += 0.5 * (current + next_speed) * step
+			current = next_speed
+			remaining -= step
+			if current <= 0.001:
+				break
+		if remaining > 0.000001 and current > 0.0:
+			if decel <= 0.000001:
+				distance += current * remaining
+			else:
+				var stop_time := current / decel
+				var effective_time := minf(remaining, stop_time)
+				distance += current * effective_time - 0.5 * decel * effective_time * effective_time
+		return distance
 	if speed > threshold and rate > 0.0:
 		var excess := speed - threshold
 		if decel <= 0.000001:
@@ -1060,7 +1142,53 @@ func ball_time_to_travel(initial_speed: float, distance: float) -> float:
 	var decel := maxf(ball_deceleration, 0.0)
 	var threshold := maxf(ball_high_speed_threshold, 0.0)
 	var rate := maxf(ball_high_speed_deceleration_rate, 0.0)
+	var scale := ball_high_speed_deceleration_scale
 	var high_speed := speed > threshold and rate > 0.0
+	if high_speed and scale > 0.0:
+		var exp_stop_distance := ball_stopping_distance(speed)
+		if exp_stop_distance < INF:
+			if distance > exp_stop_distance + 0.0001:
+				return -1.0
+			distance = minf(distance, exp_stop_distance)
+		var current := speed
+		var remaining_distance := distance
+		var elapsed := 0.0
+		var sim_step := 0.02
+		var iterations := 0
+		while remaining_distance > 0.0001 and iterations < 200000:
+			iterations += 1
+			if current <= threshold:
+				if decel <= 0.000001:
+					if current <= 0.000001:
+						return -1.0
+					elapsed += remaining_distance / current
+				else:
+					var tail_stop_distance := current * current / (2.0 * decel)
+					if remaining_distance > tail_stop_distance + 0.0001:
+						return -1.0
+					var discriminant := current * current - 2.0 * decel * remaining_distance
+					if discriminant <= 0.0:
+						elapsed += current / decel
+					else:
+						elapsed += (current - sqrt(discriminant)) / decel
+				remaining_distance = 0.0
+				break
+			var next_speed := maxf(
+				current - deceleration_for_speed(current, decel, threshold, rate, scale) * sim_step,
+				0.0)
+			var step_distance := 0.5 * (current + next_speed) * sim_step
+			if step_distance >= remaining_distance:
+				elapsed += sim_step * remaining_distance / maxf(step_distance, 0.000001)
+				remaining_distance = 0.0
+				break
+			remaining_distance -= step_distance
+			elapsed += sim_step
+			current = next_speed
+			if current <= 0.0001:
+				break
+		if remaining_distance > 0.0001:
+			return -1.0
+		return elapsed
 	if high_speed or decel > 0.000001:
 		var stop_distance := ball_stopping_distance(speed)
 		if stop_distance < INF:
@@ -1075,7 +1203,7 @@ func ball_time_to_travel(initial_speed: float, distance: float) -> float:
 		if discriminant <= 0.0:
 			return stop_time
 		return (speed - sqrt(discriminant)) / decel
-	# 高速阶段没有简单闭式解；路程随时间单调递增，用二分求用时。
+	# 线性兜底的高速度阶段没有简单闭式解；路程随时间单调递增，用二分求用时。
 	var upper := 1.0
 	while ball_travel_distance(speed, upper) < distance:
 		upper *= 2.0
@@ -1099,8 +1227,13 @@ func _step_ball(position: Vector2, velocity: Vector2, step: float, bounds: Rect2
 	if length > 0.0 and step > 0.0:
 		var decel := maxf(ball_deceleration, 0.0)
 		var threshold := maxf(ball_high_speed_threshold, 0.0)
-		if speed > threshold:
-			decel += (speed - threshold) * maxf(ball_high_speed_deceleration_rate, 0.0)
+		var rate := maxf(ball_high_speed_deceleration_rate, 0.0)
+		if speed > threshold and rate > 0.0:
+			var scale := ball_high_speed_deceleration_scale
+			if scale > 0.0:
+				decel += rate * scale * (exp((speed - threshold) / scale) - 1.0)
+			else:
+				decel += (speed - threshold) * rate
 		speed = maxf(speed - decel * step, 0.0)
 	if speed <= 0.0:
 		velocity = Vector2.ZERO

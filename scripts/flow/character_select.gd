@@ -133,7 +133,9 @@ func _on_selection_changed(_character_id: StringName) -> void:
 
 
 func _on_skill_hover_started(row: SkillRow) -> void:
-	_skill_tooltip.show_skill(row.current_skill, row.skill_id, row.display_name())
+	_skill_tooltip.show_skill(
+		row.current_skill, row.skill_id, row.display_name(), row.profile, row.enhancement_level
+	)
 
 
 func _on_skill_hover_exited(_row: SkillRow) -> void:

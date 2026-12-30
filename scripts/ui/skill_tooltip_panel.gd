@@ -1,16 +1,16 @@
 class_name SkillTooltipPanel
 extends PanelContainer
 
-## 页面级技能悬浮窗：由 SkillRow 的 mouse_entered/exited 驱动。
+## 页面级技能悬浮窗：由 SkillRow 的 mouse_entered/exited 驱动，内容为共享的只读技能详情卡 SkillCard。
 ## 作为页面根节点的最后一个子控件创建，避免被候选滚动区或详情滚动容器裁剪。
 
-const MIN_WIDTH := 300.0
+const MIN_WIDTH := 320.0
 const OFFSET := Vector2(18.0, 18.0)
 const SCREEN_MARGIN := 8.0
-## 面板左右内容边距之和（style.content_margin_left + right）；文本换行宽度按面板宽度扣除它计算。
+## 面板左右内容边距之和（style.content_margin_left + right）；详情卡宽度按面板宽度扣除它计算。
 const CONTENT_MARGIN_HORIZONTAL := 20.0
 
-var _label: Label
+var _card: SkillCard
 
 
 func _init() -> void:
@@ -31,26 +31,27 @@ func _init() -> void:
 	style.content_margin_bottom = 8.0
 	add_theme_stylebox_override("panel", style)
 
-	_label = Label.new()
-	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_label.add_theme_font_size_override("font_size", 12)
-	_label.add_theme_color_override("font_color", Color(0.86, 0.91, 0.98, 1.0))
-	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	add_child(_label)
-	_fit_label_width()
+	_card = SkillCard.new(12)
+	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_card)
+	_fit_card_width()
 
 
 ## 自动换行 Label 在首次显示前宽度为 0，直接 reset_size() 会按极窄宽度换行而把面板拉得很高；
-## 先给 Label 写入固定换行宽度，再让容器按该宽度下的实际高度收缩（D-223）。
-func _fit_label_width() -> void:
-	var content_width := maxf(MIN_WIDTH - CONTENT_MARGIN_HORIZONTAL, 1.0)
-	_label.custom_minimum_size.x = content_width
-	_label.size = Vector2(content_width, _label.size.y)
+## 先给详情卡写入固定宽度，再让容器按该宽度下的实际高度收缩（D-223）。
+func _fit_card_width() -> void:
+	_card.custom_minimum_size.x = maxf(MIN_WIDTH - CONTENT_MARGIN_HORIZONTAL, 1.0)
 
 
-func show_skill(skill: Skill, skill_id: StringName, display_name: String) -> void:
-	_label.text = SkillRow.format_tooltip(skill, skill_id, display_name)
-	_fit_label_width()
+func show_skill(
+	skill: Skill,
+	skill_id: StringName,
+	display_name: String,
+	profile: UnitProfile = null,
+	enhancement_level: int = 0
+) -> void:
+	_card.set_skill(skill, skill_id, display_name, profile, enhancement_level)
+	_fit_card_width()
 	visible = true
 	reset_size()
 	_update_position()

@@ -225,6 +225,8 @@ func _draw() -> void:
 		_draw_star_fall(skill as StarFallSkill, fill, outline)
 	elif skill is ShockEnchantSkill:
 		_draw_shock_enchant(fill, outline)
+	elif skill is RollingLogSkill:
+		_draw_rolling_log(skill as RollingLogSkill, fill, outline)
 	else:
 		PitchDraw.arc(self, Vector2.ZERO, 18.0, 0.0, TAU, 32, outline, LINE_WIDTH, true)
 
@@ -373,6 +375,40 @@ func _draw_star_fall(skill: StarFallSkill, fill: Color, outline: Color) -> void:
 		self, Vector2.ZERO, release_outer, -half_angle, half_angle, SkillStarFall.ARC_SEGMENTS,
 		outline, LINE_WIDTH, true)
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 滚木预览：从身前到当前蓄力射程（被墙面截断、忽略屏障）的虚线、匀速段终点刻度、
+## 末端滚木占位与蓄力进度环。
+func _draw_rolling_log(log_skill: RollingLogSkill, fill: Color, outline: Color) -> void:
+	if owner_unit == null:
+		return
+	var total := log_skill.get_total_distance(charge_elapsed)
+	var constant := log_skill.get_constant_distance(charge_elapsed)
+	var radius := maxf(log_skill.log_radius, 1.0)
+	var length := maxf(log_skill.log_length, radius * 2.0)
+	var spawn_offset := owner_unit.get_body_radius() + radius + 2.0
+	var spawn_point := owner_unit.global_position + direction * spawn_offset
+	var wall_travel := SkillRollingLog.clear_wall_distance(
+		owner_unit.terrain_map, spawn_point, direction, maxf(total, 0.0))
+	var reach := spawn_offset + wall_travel
+	var end := direction * reach
+	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
+	var constant_end := minf(spawn_offset + constant, reach)
+	if constant_end > 0.5 and constant > 0.0:
+		var side := Vector2(-direction.y, direction.x) * (radius * 0.5)
+		var mark := direction * constant_end
+		PitchDraw.line(self, mark - side, mark + side, Color(outline, outline.a * 0.7), LINE_WIDTH, true)
+	PitchDraw.set_transform(self, end, direction.angle(), Vector2.ONE)
+	var rect := Rect2(-radius, -length * 0.5, radius * 2.0, length)
+	PitchDraw.rect(self, rect, fill)
+	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
+	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
+	if charge_elapsed > 0.0 or not available:
+		var ratio := clampf(charge_elapsed / maxf(log_skill.charge_time, 0.001), 0.0, 1.0)
+		var ring_radius := owner_unit.get_body_radius() + 9.0
+		PitchDraw.arc(self, Vector2.ZERO, ring_radius, 0.0, TAU, 32, Color(outline, outline.a * 0.45), 2.0, true)
+		if ratio > 0.0:
+			PitchDraw.arc(self, Vector2.ZERO, ring_radius, -PI * 0.5, -PI * 0.5 + TAU * ratio, 32, outline, 3.5, true)
 
 
 ## 风弹预览：到首个墙壁或屏障阻挡的最大飞行虚线、圆形投射物占位与命中后的圆形范围。

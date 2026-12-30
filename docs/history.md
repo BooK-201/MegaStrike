@@ -1272,6 +1272,15 @@
 - `scripts/ui/skill_tooltip_panel.gd`：首次显示前先固定自动换行 Label 的宽度并延迟刷新一次尺寸。
 - 文档同步：`docs/design_decisions.md`（D-221～D-223）、`docs/run.md`、`docs/flow.md`、`project_index.md`、本文件。
 
+## 2026-12-30：球高速指数减速与试验场球速参数、技能参数中文名由技能脚本提供（D-235、D-236）
+
+- 用户要求：球速超过阈值后的降速度按指数增大而非线性；技能试验场增加更多球速相关可调参数（攻击力与速度的转换、最低球速等）；新增技能（星坠、震荡附魔、滚木）的参数需要显示中文，并建议设计技能时顺带写参数名、由技能处读取。
+- 正式决策：`docs/design_decisions.md` 追加 D-235、D-236（`CONFIRMED`）。
+- 球减速：`scripts/match/ball.gd` 新增 `high_speed_deceleration_scale`，超限额外减速度改为 `rate × scale × (e^((speed − 阈值) / scale) − 1)`，尺度不大于 0 退回线性；`scripts/match/world_view.gd` 同步该参数并更新轨迹推进、停距/路程/用时估算（指数段改为小步长积分，阈值内仍用闭式解），`pitch.gd` 同步到快照，`ai_tofu_fortress_evaluator.gd` 两处模拟循环使用同一公式。
+- 技能试验场：`scripts/tools/skill_lab.gd` “球”页新增“高速减速增长尺度”；“全局参数”新增“攻击力基准”“基准击球球速”“最低球速”三个即时调参框（读取并写入试验场全部单位的 `base_attack_power`、`base_kick_speed`、`min_kick_speed`）。
+- 参数中文名：`scripts/match/skill.gd` 新增 `COMMON_PARAM_LABELS`、`get_param_label()` 与 `get_resource_param_label()`；`star_fall_skill.gd`、`shock_enchant_skill.gd`、`rolling_log_skill.gd` 与 `slime_summon_profile.gd` 增加 `PARAM_LABELS`；`skill_lab.gd` 的 `_tune_param_label()` 与 `_editable_properties()` 优先读取技能/嵌套资源脚本标签，再回退原全局 `TUNE_PARAM_LABELS`，最后回退英文名。
+- 文档同步：`docs/design_decisions.md`（D-235、D-236）、`docs/match.md`（第 0 节、3.4、7.25）、`docs/skill_authoring.md`（4.1 与核对时点）、`project_index.md`、本文件。
+
 ## 教训
 
 1. **框架 ≠ 玩法**：Dash 的工程结构可以借，平台跳跃的状态机、关卡、数值不能借；类型未定时尤其要克制。

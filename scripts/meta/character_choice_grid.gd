@@ -141,6 +141,7 @@ func _build_card(character: CharacterTemplate, action_text: String, level: int) 
 		var skill_id: StringName = character.skill_ids[slot]
 		var skill := _skill_table.get_by_id(skill_id) if _skill_table != null and skill_id != &"" else null
 		var skill_row := SkillRow.new(32, 12)
+		skill_row.profile = profile
 		skill_row.set_skill(skill, skill_id)
 		skill_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		skill_row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
