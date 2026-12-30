@@ -150,7 +150,9 @@ func _build_model() -> bool:
 
 func _prepare_materials() -> void:
 	_body_material = _make_material(Color.WHITE)
+	_body_material.roughness = 0.5
 	_eye_material = _make_material(Color(0.05, 0.12, 0.14, 1.0))
+	_eye_material.roughness = 0.5
 	for surface_index in range(_mesh.mesh.get_surface_count()):
 		var source_material := _mesh.mesh.surface_get_material(surface_index)
 		var material := _eye_material if (

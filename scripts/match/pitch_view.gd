@@ -1234,9 +1234,7 @@ func _ensure_visual_resources() -> void:
 	_background_ground_mesh.size = Vector2(BACKGROUND_GROUND_EXTENT, BACKGROUND_GROUND_EXTENT)
 
 	_ground_material = _make_material(field_ground_color)
-	_ground_material.roughness = 0.0
 	_background_material = _make_material(Color.WHITE)
-	_background_material.roughness = 0.0
 	_apply_background_texture()
 	_wall_material = _make_material(MapTerrain.WALL_COLOR)
 	_barrier_material = _make_material(MapTerrain.BARRIER_FILL_COLOR)
@@ -1249,7 +1247,6 @@ func _ensure_visual_resources() -> void:
 	_goal_top_material = _make_toon_material()
 	_goal_side_material = _make_toon_material()
 	_apron_material = _make_material(Color.WHITE)
-	_apron_material.roughness = 0.0
 	_shadow_material = _make_material(
 		Color(0.0, 0.0, 0.0, clampf(shadow_opacity, 0.0, 1.0)),
 		SHADOW_RENDER_PRIORITY)
@@ -1662,6 +1659,8 @@ func _update_post_outline_params() -> void:
 	_post_outline_material.set_shader_parameter("viewport_pixel_size", Vector2(pixel_size))
 	_post_outline_material.set_shader_parameter(
 		"outline_strength", 1.0 if _active_theme != null else 0.0)
+	_post_outline_material.set_shader_parameter("terrain_roughness_tag", 0.25)
+	_post_outline_material.set_shader_parameter("top_face_up_dot_min", 0.7)
 
 
 ## 在透视相机下挂全屏后处理四边形；着色器直接输出裁剪空间坐标铺满整个低分辨率渲染视口。
@@ -2433,6 +2432,7 @@ func _create_unit_visual(unit: Unit) -> Dictionary:
 		root.remove_child(slime_model)
 		slime_model.queue_free()
 		var body_material := _make_material(unit.get_visual_color())
+		body_material.roughness = 0.5
 		var body_mesh := CapsuleMesh.new()
 		body_mesh.radial_segments = 12
 		body_mesh.rings = 4
@@ -2585,6 +2585,7 @@ func _create_ball_visual(ball: Ball) -> Dictionary:
 	_dynamic_root.add_child(root)
 
 	var body_material := _make_material(ball.get_body_color())
+	body_material.roughness = 0.5
 	var body := _make_mesh_instance(_unit_sphere_mesh, body_material)
 	body.name = "Body"
 	root.add_child(body)

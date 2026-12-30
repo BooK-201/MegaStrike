@@ -5,7 +5,7 @@ extends Resource
 ## 不同预设的尺寸、各方块/斜面/圆柱/圆角格和障碍布局都是各自独立的，不做尺寸与障碍的组合。
 
 ## 场地格子的像素边长。
-const CELL_SIZE := 32.0
+const CELL_SIZE := 20.0
 ## 球门开口与球门本体沿纵向的默认长度（格数）；每张地图用 goal_length_cells 覆盖。
 const GOAL_OPENING_CELLS := 5
 ## 球门默认最大生命值；每张地图用 goal_health 覆盖。
