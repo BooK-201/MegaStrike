@@ -1,9 +1,10 @@
 extends Control
 
 ## 基地“升级”子界面（原训练）：左侧为队伍全部队员的头像列表，左下角为返回按钮；
-## 中间为选中队员的 3D 角色正面站立预览；右侧为选中队员详情与现有训练操作。
+## 中栏上方为角色信息，下方为比赛同款史莱姆预览与浮动技能槽；右侧为技能详情、强化与技能库。
 ## 等级行提供经验条、升级按钮与递增奖金费用；升级成长按 D-211 计算。
-## 提供两个技能栏与技能库的拖拽装备/卸下/交换、学习新技能（种子固定的下一个技能）与强化技能。
+## 保留技能库拖拽装备/卸下/交换与强化技能；学习新技能入口暂时隐藏。
+## 静态界面节点树在 scenes/meta/training.tscn，可在 Godot 编辑器里调整；脚本只绑定唯一节点并刷新数据。
 ## 只通过 RunState 接口读写状态，不缓存金币与阵容副本，每次操作后重新从 Run 读取并刷新。
 
 signal back_requested
@@ -16,9 +17,7 @@ const COLOR_PLAYER := Color(0.48, 0.78, 1.0, 1.0)
 const COLOR_OK := Color(0.55, 0.9, 0.65, 1.0)
 const COLOR_WARN := Color(1.0, 0.58, 0.48, 1.0)
 const COLOR_PANEL_BG := Color(0.075, 0.09, 0.125, 1.0)
-const COLOR_COLUMN_BG := Color(0.055, 0.068, 0.095, 0.9)
 const COLOR_PANEL_BORDER := Color(0.18, 0.22, 0.3, 1.0)
-const COLOR_COLUMN_BORDER := Color(0.13, 0.17, 0.24, 1.0)
 const COLOR_PLAYER_MATCH_BORDER := Color(0.25, 0.55, 0.9, 1.0)
 const COLOR_AVATAR_USER := Color(0.35, 1.0, 0.55, 1.0)
 const COLOR_AVATAR_TEAMMATE := Color(0.35, 0.65, 1.0, 1.0)
@@ -37,49 +36,80 @@ var _learn_skill_id: StringName = &""
 var _feedback_text: String = ""
 var _feedback_ok: bool = true
 
-var _feedback_label: Label
-var _roster_list: VBoxContainer
+@onready var _feedback_label: Label = %FeedbackLabel
+@onready var _roster_list: VBoxContainer = %RosterList
 var _roster_group: ButtonGroup
-var _back_button: Button
-var _character_preview: CharacterPreview
+@onready var _back_button: Button = %BackButton
+@onready var _character_preview: CharacterPreview = %CharacterPreview
 
-var _detail_avatar: Label
-var _detail_name: Label
-var _detail_profession: Label
-var _detail_level: Label
-var _detail_experience_bar: ProgressBar
-var _level_up_button: Button
-var _level_up_cost: Label
-var _detail_stats: Label
-var _detail_description_section: VBoxContainer
-var _detail_description: Label
-var _slot_name_labels: Array[Label] = []
-var _slot_enhance_labels: Array[Label] = []
-var _slot_drop_nodes: Array[PanelContainer] = []
-var _upgrade_buttons: Array[Button] = []
-var _upgrade_reason_labels: Array[Label] = []
-var _training_scroll: ScrollContainer
-var _detail_section: VBoxContainer
-var _skill_card: SkillCard
-var _detail_actions: HBoxContainer
-var _detail_reason: Label
-var _library_list: VBoxContainer
-var _learn_skill_row: SkillLearnRow
-var _learn_skill_label: Label
-var _learn_badge_host: HBoxContainer
-var _learn_preview: Label
-var _learn_next_label: Label
-var _learn_button: Button
-var _learn_reason: Label
+@onready var _detail_panel: PanelContainer = %DetailPanel
+@onready var _detail_name: Label = %DetailName
+@onready var _detail_profession: Label = %DetailProfession
+@onready var _detail_level: Label = %DetailLevel
+@onready var _detail_experience_bar: ProgressBar = %DetailExperienceBar
+@onready var _level_up_button: Button = %LevelUpButton
+@onready var _level_up_cost: Label = %LevelUpCost
+@onready var _detail_stats: Label = %DetailStats
+@onready var _detail_description_section: VBoxContainer = %DetailDescriptionSection
+@onready var _detail_description: Label = %DetailDescription
+@onready var _slot_name_labels: Array[Label] = [%Slot1Name, %Slot2Name]
+@onready var _slot_level_labels: Array[Label] = [%Slot1Level, %Slot2Level]
+@onready var _slot_drop_nodes: Array[TrainingDropArea] = [%SkillSlot1, %SkillSlot2]
+@onready var _upgrade_section: VBoxContainer = %UpgradeSection
+@onready var _upgrade_info: Label = %UpgradeInfo
+@onready var _upgrade_button: Button = %UpgradeButton
+@onready var _upgrade_reason: Label = %UpgradeReason
+@onready var _training_scroll: ScrollContainer = %TrainingScroll
+@onready var _detail_section: VBoxContainer = %DetailSection
+@onready var _skill_card: SkillCard = %SkillCard
+@onready var _detail_actions: HBoxContainer = %DetailActions
+@onready var _detail_reason: Label = %DetailReason
+@onready var _library_list: VBoxContainer = %LibraryList
+@onready var _library_drop: TrainingDropArea = %SkillLibraryDrop
+@onready var _learn_skill_row: TrainingDropArea = %LearnSkillRow
+@onready var _learn_skill_label: Label = %LearnSkillLabel
+@onready var _learn_badge_host: HBoxContainer = %LearnBadgeHost
+@onready var _learn_preview: Label = %LearnPreview
+@onready var _learn_next_label: Label = %LearnNextLabel
+@onready var _learn_button: Button = %LearnButton
+@onready var _learn_reason: Label = %LearnReason
 ## 技能详情当前查看对象：&"slot"（_detail_slot）、&"library"（_detail_skill_id）或 &"learn"；只影响界面本地状态。
 var _detail_kind: StringName = &""
 var _detail_slot: int = 0
 var _detail_skill_id: StringName = &""
+## 场景中可手动调整的槽位/学习区基础样式；选中高亮基于副本只改边框色，不覆盖场景样式。
+var _slot_base_styles: Array[StyleBox] = []
+var _learn_row_base_style: StyleBox
 
 ## 头像行及其内部边距/内容容器；按钮本身不是容器，需要显式同步最小尺寸。
 var _member_row_layouts: Array[Dictionary] = []
 func _ready() -> void:
-	_build_ui()
+	_roster_group = ButtonGroup.new()
+	for slot in range(_slot_drop_nodes.size()):
+		_slot_drop_nodes[slot].host = self
+		_slot_drop_nodes[slot].slot = slot
+		var slot_style := _slot_drop_nodes[slot].get_theme_stylebox("panel")
+		if slot_style != null:
+			_slot_base_styles.append(slot_style.duplicate() as StyleBox)
+	_library_drop.host = self
+	_learn_skill_row.host = self
+	var learn_style := _learn_skill_row.get_theme_stylebox("panel")
+	if learn_style != null:
+		_learn_row_base_style = learn_style.duplicate() as StyleBox
+	# 详情面板像素九宫格仍由脚本应用；贴图缺失时回退场景中设置的样式。
+	var detail_fallback := _detail_panel.get_theme_stylebox("panel")
+	_detail_panel.add_theme_stylebox_override("panel", PixelPanelStyleBox.create_or_fallback(
+		_detail_panel,
+		DETAIL_PANEL_TEXTURE_PATH,
+		DETAIL_PANEL_SLICE_MARGIN,
+		detail_fallback
+	))
+	_back_button.pressed.connect(_on_back_pressed)
+	_level_up_button.pressed.connect(_on_level_up_pressed)
+	_upgrade_button.pressed.connect(_on_selected_upgrade_pressed)
+	_learn_button.pressed.connect(_on_learn_pressed)
+	resized.connect(_on_root_resized)
+	_refresh()
 
 
 ## 由基地在打开训练子界面时调用；只保存 Run 与只读表的引用，界面数据每次都从 Run 重新读取。
@@ -96,337 +126,6 @@ func show_run(run: RunState, character_table: CharacterTable, skill_table: Skill
 	if _run != null and not _run.roster.is_empty():
 		_selected_profile_id = _run.roster[0].id
 	_refresh()
-
-
-func _build_ui() -> void:
-	var root := VBoxContainer.new()
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.add_theme_constant_override("separation", 6)
-	add_child(root)
-
-	_feedback_label = _make_label("", 13, COLOR_OK)
-	_feedback_label.custom_minimum_size = Vector2(0, 18)
-	_feedback_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(_feedback_label)
-
-	var columns := HBoxContainer.new()
-	columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	columns.add_theme_constant_override("separation", 10)
-	root.add_child(columns)
-
-	columns.add_child(_build_roster_panel())
-	columns.add_child(_build_preview_panel())
-	columns.add_child(_build_detail_panel())
-
-	resized.connect(_on_root_resized)
-
-
-## 左栏：全体队员头像列表，底部左下角为返回按钮。
-func _build_roster_panel() -> Control:
-	# 外层 Control 固定左栏对 HBox 的最小宽度；名单内容与滚动条变化只在内部重排。
-	var roster_slot := Control.new()
-	roster_slot.custom_minimum_size = Vector2(210, 0)
-	roster_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
-
-	var roster_panel := PanelContainer.new()
-	roster_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	roster_panel.add_theme_stylebox_override("panel", _make_box(COLOR_COLUMN_BG, COLOR_COLUMN_BORDER))
-	roster_slot.add_child(roster_panel)
-
-	var roster_margin := _make_margin(8)
-	roster_panel.add_child(roster_margin)
-
-	var roster_column := VBoxContainer.new()
-	roster_column.add_theme_constant_override("separation", 6)
-	roster_margin.add_child(roster_column)
-
-	roster_column.add_child(_make_label("队伍成员", 16, COLOR_TEXT))
-
-	var roster_scroll := ScrollContainer.new()
-	roster_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	roster_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	roster_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	roster_column.add_child(roster_scroll)
-
-	_roster_group = ButtonGroup.new()
-	_roster_list = VBoxContainer.new()
-	_roster_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_roster_list.add_theme_constant_override("separation", 4)
-	roster_scroll.add_child(_roster_list)
-
-	_back_button = Button.new()
-	_back_button.text = "返回"
-	_back_button.custom_minimum_size = Vector2(0, 34)
-	_back_button.pressed.connect(_on_back_pressed)
-	roster_column.add_child(_back_button)
-
-	return roster_slot
-
-
-## 中栏：选中队员的 3D 角色正面站立预览。
-func _build_preview_panel() -> Control:
-	var preview_panel := PanelContainer.new()
-	preview_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	preview_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	preview_panel.add_theme_stylebox_override("panel", _make_box(COLOR_COLUMN_BG, COLOR_COLUMN_BORDER))
-
-	var preview_margin := _make_margin(8)
-	preview_panel.add_child(preview_margin)
-
-	_character_preview = CharacterPreview.new()
-	_character_preview.name = "CharacterPreview"
-	_character_preview.model_scale = 2.0 / 3.0
-	_character_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_character_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	preview_margin.add_child(_character_preview)
-	return preview_panel
-
-
-## 右栏：选中队员详情与训练操作（隐藏锻炼升级入口）。
-func _build_detail_panel() -> Control:
-	# 固定右栏对外的最小宽度；内部技能文本和按钮文案变化不会挤压中央预览。
-	var detail_slot := Control.new()
-	detail_slot.custom_minimum_size = Vector2(380, 0)
-	detail_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
-
-	var detail_panel := PanelContainer.new()
-	detail_panel.clip_contents = true
-	detail_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	# 详情面板试点像素九宫格：贴图缺失时回退原 StyleBoxFlat；内容边距沿用回退样式，布局不变。
-	detail_panel.add_theme_stylebox_override("panel", PixelPanelStyleBox.create_or_fallback(
-		detail_panel,
-		DETAIL_PANEL_TEXTURE_PATH,
-		DETAIL_PANEL_SLICE_MARGIN,
-		_make_box(COLOR_PANEL_BG, COLOR_PANEL_BORDER)
-	))
-	detail_slot.add_child(detail_panel)
-
-	var detail_margin := _make_margin(10)
-	# 面板贴图控件使用 Nearest 过滤；内容根节点保持线性，避免文字继承最近邻。
-	detail_margin.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	detail_panel.add_child(detail_margin)
-
-	var detail := VBoxContainer.new()
-	detail.add_theme_constant_override("separation", 4)
-	detail_margin.add_child(detail)
-
-	# 最上方：头像加名字。
-	var header_row := HBoxContainer.new()
-	header_row.add_theme_constant_override("separation", 10)
-	detail.add_child(header_row)
-	_detail_avatar = _make_label("?", 24, Color(1.0, 1.0, 1.0, 1.0))
-	_detail_avatar.custom_minimum_size = Vector2(48, 48)
-	_detail_avatar.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_detail_avatar.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	header_row.add_child(_detail_avatar)
-	var name_row := HBoxContainer.new()
-	name_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_row.add_theme_constant_override("separation", 6)
-	header_row.add_child(name_row)
-	_detail_name = _make_label("", 22, COLOR_TITLE)
-	_detail_name.size_flags_horizontal = Control.SIZE_FILL
-	_detail_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_detail_name.clip_text = true
-	_detail_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	name_row.add_child(_detail_name)
-	_detail_profession = _make_label("", 12, COLOR_DIM)
-	_detail_profession.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	name_row.add_child(_detail_profession)
-	var name_spacer := Control.new()
-	name_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	name_row.add_child(name_spacer)
-
-	# 第二行：等级与经验数值、经验条、升级按钮及当前等级的递增费用。
-	var experience_row := HBoxContainer.new()
-	experience_row.add_theme_constant_override("separation", 6)
-	detail.add_child(experience_row)
-	_detail_level = _make_label("", 13, COLOR_TEXT)
-	_detail_level.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	experience_row.add_child(_detail_level)
-	_detail_experience_bar = ProgressBar.new()
-	_detail_experience_bar.min_value = 0.0
-	_detail_experience_bar.max_value = 1.0
-	_detail_experience_bar.value = 0.0
-	_detail_experience_bar.show_percentage = false
-	_detail_experience_bar.custom_minimum_size = Vector2(70, 24)
-	_detail_experience_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	experience_row.add_child(_detail_experience_bar)
-	_level_up_button = Button.new()
-	_level_up_button.text = "升级"
-	_level_up_button.custom_minimum_size = Vector2(48, 28)
-	_level_up_button.pressed.connect(_on_level_up_pressed)
-	experience_row.add_child(_level_up_button)
-	_level_up_cost = _make_label("", 12, COLOR_PLAYER)
-	_level_up_cost.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	experience_row.add_child(_level_up_cost)
-
-	# 再下面：速度、力量、稳定（稳定显示最大生命值）。
-	_detail_stats = _make_label("", 14, COLOR_TEXT)
-	_detail_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	detail.add_child(_detail_stats)
-
-	_detail_description_section = VBoxContainer.new()
-	_detail_description_section.add_theme_constant_override("separation", 2)
-	detail.add_child(_detail_description_section)
-	_detail_description_section.add_child(_make_label("角色简介", 15, COLOR_PLAYER))
-	_detail_description = _make_label("", 13, COLOR_DIM)
-	_detail_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_detail_description_section.add_child(_detail_description)
-
-	var separator := HSeparator.new()
-	detail.add_child(separator)
-
-	_training_scroll = ScrollContainer.new()
-	_training_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_training_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	detail.add_child(_training_scroll)
-
-	var training := VBoxContainer.new()
-	training.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	training.add_theme_constant_override("separation", 8)
-	_training_scroll.add_child(training)
-
-	# 技能栏：两个技能栏；强化按钮放在拖放区域下方，避免拦截拖放。
-	var slots_section := VBoxContainer.new()
-	slots_section.add_theme_constant_override("separation", 4)
-	training.add_child(slots_section)
-	slots_section.add_child(_make_label("技能栏", 15, COLOR_PLAYER))
-	for slot in range(CharacterTemplate.SKILL_SLOT_COUNT):
-		var slot_box := VBoxContainer.new()
-		slot_box.add_theme_constant_override("separation", 3)
-		slots_section.add_child(slot_box)
-		var slot_drop := SkillSlotDrop.new()
-		slot_drop.host = self
-		slot_drop.slot = slot
-		slot_drop.custom_minimum_size = Vector2(0, 44)
-		slot_drop.mouse_filter = Control.MOUSE_FILTER_STOP
-		slot_drop.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		slot_drop.add_theme_stylebox_override(
-			"panel", _make_box(COLOR_COLUMN_BG, COLOR_COLUMN_BORDER)
-		)
-		_slot_drop_nodes.append(slot_drop)
-		slot_box.add_child(slot_drop)
-		var slot_margin := _make_margin(6)
-		slot_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		slot_drop.add_child(slot_margin)
-		var slot_content := VBoxContainer.new()
-		slot_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		slot_content.add_theme_constant_override("separation", 1)
-		slot_margin.add_child(slot_content)
-		var name_label := _make_label("", 13, COLOR_TEXT)
-		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		slot_content.add_child(name_label)
-		var enhance_label := _make_label("", 12, COLOR_DIM)
-		slot_content.add_child(enhance_label)
-		_slot_name_labels.append(name_label)
-		_slot_enhance_labels.append(enhance_label)
-		var upgrade_row := HBoxContainer.new()
-		upgrade_row.add_theme_constant_override("separation", 8)
-		slot_box.add_child(upgrade_row)
-		var upgrade_button := Button.new()
-		upgrade_button.custom_minimum_size = Vector2(170, 30)
-		upgrade_button.pressed.connect(_on_upgrade_pressed.bind(slot))
-		upgrade_row.add_child(upgrade_button)
-		var reason_label := _make_label("", 12, COLOR_WARN)
-		reason_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		reason_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		upgrade_row.add_child(reason_label)
-		_upgrade_buttons.append(upgrade_button)
-		_upgrade_reason_labels.append(reason_label)
-
-	# 技能详情：点击技能栏、技能库条目或可学习技能后，在此显示完整数值、词条释义与可执行操作。
-	_detail_section = VBoxContainer.new()
-	_detail_section.add_theme_constant_override("separation", 4)
-	training.add_child(_detail_section)
-	_detail_section.add_child(_make_label("技能详情", 15, COLOR_PLAYER))
-	var detail_host := PanelContainer.new()
-	detail_host.add_theme_stylebox_override("panel", _make_box(COLOR_PANEL_BG, COLOR_PANEL_BORDER))
-	_detail_section.add_child(detail_host)
-	var detail_card_margin := _make_margin(8)
-	detail_host.add_child(detail_card_margin)
-	var detail_column := VBoxContainer.new()
-	detail_column.add_theme_constant_override("separation", 6)
-	detail_card_margin.add_child(detail_column)
-	_skill_card = SkillCard.new(12)
-	detail_column.add_child(_skill_card)
-	_detail_actions = HBoxContainer.new()
-	_detail_actions.add_theme_constant_override("separation", 6)
-	detail_column.add_child(_detail_actions)
-	_detail_reason = _make_label("", 12, COLOR_WARN)
-	_detail_reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	detail_column.add_child(_detail_reason)
-
-	# 技能库：列出已学会的全部技能，点击查看详情并装备，也可拖到技能栏；技能栏中的技能可拖回此处卸下。
-	var library_section := VBoxContainer.new()
-	library_section.add_theme_constant_override("separation", 4)
-	training.add_child(library_section)
-	library_section.add_child(_make_label("技能库（点击查看与装备，也可拖拽到上方栏位）", 15, COLOR_PLAYER))
-	var library_drop := SkillLibraryDrop.new()
-	library_drop.host = self
-	library_drop.custom_minimum_size = Vector2(0, 40)
-	library_drop.mouse_filter = Control.MOUSE_FILTER_STOP
-	library_drop.add_theme_stylebox_override(
-		"panel", _make_box(COLOR_COLUMN_BG, COLOR_COLUMN_BORDER)
-	)
-	library_section.add_child(library_drop)
-	var library_margin := _make_margin(6)
-	library_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	library_drop.add_child(library_margin)
-	_library_list = VBoxContainer.new()
-	_library_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_library_list.add_theme_constant_override("separation", 4)
-	library_margin.add_child(_library_list)
-
-	# 学习新技能：每个角色的下一个技能由 Run 种子固定决定，这里只读展示（D-211）。
-	var learn_section := VBoxContainer.new()
-	learn_section.add_theme_constant_override("separation", 3)
-	training.add_child(learn_section)
-	learn_section.add_child(_make_label("学习新技能", 15, COLOR_PLAYER))
-	_learn_skill_row = SkillLearnRow.new()
-	_learn_skill_row.host = self
-	_learn_skill_row.mouse_filter = Control.MOUSE_FILTER_STOP
-	_learn_skill_row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_learn_skill_row.add_theme_stylebox_override(
-		"panel", _make_box(COLOR_PANEL_BG, COLOR_PANEL_BORDER)
-	)
-	learn_section.add_child(_learn_skill_row)
-	var learn_margin := _make_margin(6)
-	learn_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_learn_skill_row.add_child(learn_margin)
-	var learn_content := HBoxContainer.new()
-	learn_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	learn_content.add_theme_constant_override("separation", 8)
-	learn_margin.add_child(learn_content)
-	_learn_skill_label = _make_label("", 14, COLOR_TEXT)
-	_learn_skill_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_learn_skill_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_learn_skill_label.clip_text = true
-	learn_content.add_child(_learn_skill_label)
-	_learn_badge_host = HBoxContainer.new()
-	_learn_badge_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_learn_badge_host.add_theme_constant_override("separation", 0)
-	learn_content.add_child(_learn_badge_host)
-	_learn_preview = _make_label("", 12, COLOR_DIM)
-	_learn_preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	learn_section.add_child(_learn_preview)
-	_learn_next_label = _make_label("", 12, COLOR_DIM)
-	_learn_next_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	learn_section.add_child(_learn_next_label)
-	var learn_row := HBoxContainer.new()
-	learn_row.add_theme_constant_override("separation", 8)
-	learn_section.add_child(learn_row)
-	_learn_button = Button.new()
-	_learn_button.custom_minimum_size = Vector2(170, 30)
-	_learn_button.pressed.connect(_on_learn_pressed)
-	learn_row.add_child(_learn_button)
-	_learn_reason = _make_label("", 12, COLOR_WARN)
-	_learn_reason.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_learn_reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	learn_row.add_child(_learn_reason)
-
-	return detail_slot
 
 
 func _on_root_resized() -> void:
@@ -470,7 +169,6 @@ func _refresh() -> void:
 	_character_preview.show_profile(profile)
 	_refresh_feedback()
 	if profile == null:
-		_update_detail_avatar(null)
 		_detail_name.text = "暂无队员"
 		_detail_name.add_theme_color_override("font_color", COLOR_TITLE)
 		_detail_profession.text = ""
@@ -483,12 +181,10 @@ func _refresh() -> void:
 		_detail_stats.text = ""
 		_detail_description_section.visible = false
 		_detail_description.text = ""
-		for slot in range(_upgrade_buttons.size()):
-			_slot_name_labels[slot].text = "技能栏 %d 空" % (slot + 1)
-			_slot_enhance_labels[slot].text = "未装备"
-			_upgrade_buttons[slot].text = "强化"
-			_upgrade_buttons[slot].disabled = true
-			_upgrade_reason_labels[slot].text = ""
+		for slot in range(_slot_name_labels.size()):
+			_slot_name_labels[slot].text = "未装备技能"
+			_slot_level_labels[slot].text = ""
+			_slot_drop_nodes[slot].tooltip_text = "空技能栏，可从技能库装备技能"
 		_rebuild_skill_library(null)
 		_learn_skill_id = &""
 		_learn_skill_label.text = "无可学习技能"
@@ -502,7 +198,6 @@ func _refresh() -> void:
 		return
 
 	_normalize_detail_selection(profile)
-	_update_detail_avatar(profile)
 	_detail_name.text = profile.display_name
 	_detail_name.add_theme_color_override("font_color", COLOR_PLAYER if profile.is_user else COLOR_TITLE)
 	var profession := String(profile.tag).strip_edges()
@@ -532,41 +227,27 @@ func _refresh() -> void:
 	_detail_description_section.visible = true
 	_detail_description.text = description if not description.is_empty() else "暂无简介"
 
-	# 技能栏与强化。
-	for slot in range(_upgrade_buttons.size()):
+	# 浮动技能槽只显示名称与等级；强化费用、下级变化和原因放在右侧详情。
+	for slot in range(_slot_name_labels.size()):
 		var skill_id: StringName = profile.skill_ids[slot] if slot < profile.skill_ids.size() else &""
+		if skill_id == &"":
+			_slot_name_labels[slot].text = "未装备技能"
+			_slot_level_labels[slot].text = ""
+			_slot_drop_nodes[slot].tooltip_text = "空技能栏，可从下方技能库装备技能"
+			continue
 		var enhancement_level: int = (
 			profile.skill_enhancement_levels[slot]
 			if slot < profile.skill_enhancement_levels.size()
 			else 0
 		)
-		if skill_id == &"":
-			_slot_name_labels[slot].text = "技能栏 %d 空" % (slot + 1)
-			_slot_enhance_labels[slot].text = "未装备"
-			_upgrade_buttons[slot].text = "强化"
-			_upgrade_buttons[slot].disabled = true
-			_upgrade_reason_labels[slot].text = ""
-			continue
 		var skill_level := UnitProfile.get_skill_display_level(enhancement_level)
 		var slot_skill := _skill_table.get_by_id(skill_id) if _skill_table != null else null
-		var rarity_text := (
-			" · %s" % slot_skill.get_rarity_name() if slot_skill != null else ""
-		)
-		_slot_name_labels[slot].text = "技能栏 %d  %s%s" % [
-			slot + 1, _get_skill_name(skill_id), rarity_text
+		_slot_name_labels[slot].text = _get_skill_name(skill_id)
+		_slot_level_labels[slot].text = "Lv.%d/%d" % [
+			skill_level, UnitProfile.SKILL_MAX_LEVEL
 		]
-		_slot_enhance_labels[slot].text = "技能等级 %d/%d    %s" % [
-			skill_level,
-			UnitProfile.SKILL_MAX_LEVEL,
-			SkillInfo.get_next_enhancement_text(slot_skill, profile, enhancement_level),
-		]
-		var upgrade_cost := _run.get_skill_upgrade_cost(profile.id, slot)
-		_upgrade_buttons[slot].text = (
-			"花费 %d 奖金强化" % upgrade_cost if upgrade_cost >= 0 else "强化"
-		)
-		var upgrade_reason := _run.get_skill_upgrade_block_reason(profile.id, slot)
-		_upgrade_buttons[slot].disabled = not upgrade_reason.is_empty()
-		_upgrade_reason_labels[slot].text = upgrade_reason
+		_slot_drop_nodes[slot].tooltip_text = SkillInfo.get_next_enhancement_text(
+			slot_skill, profile, enhancement_level)
 
 	# 技能库。
 	_rebuild_skill_library(profile)
@@ -747,35 +428,6 @@ func _refresh_upcoming_learnable(profile: UnitProfile) -> void:
 	_learn_next_label.text = "之后可学：%s" % "、".join(names)
 
 
-## 更新详情顶部头像：优先按角色 id 显示贴图，无贴图时显示首字；无队员时显示问号。
-func _update_detail_avatar(profile: UnitProfile) -> void:
-	var initial := "?"
-	var bg_color := COLOR_COLUMN_BORDER
-	var portrait: Texture2D = null
-	if profile != null:
-		var first := profile.display_name.substr(0, 1)
-		if not first.is_empty():
-			initial = first
-		bg_color = COLOR_AVATAR_USER if profile.is_user else COLOR_AVATAR_TEAMMATE
-		if _character_table != null:
-			var template := _character_table.get_by_id(profile.preset_id)
-			if template != null:
-				portrait = template.get_portrait_texture()
-
-	var portrait_rect := _detail_avatar.get_node_or_null("PortraitTexture") as PixelArtTextureRect
-	if portrait_rect == null:
-		portrait_rect = PixelArtTextureRect.new()
-		portrait_rect.name = "PortraitTexture"
-		portrait_rect.visible = false
-		_detail_avatar.add_child(portrait_rect)
-	portrait_rect.set_pixel_texture(portrait)
-	_detail_avatar.text = "" if portrait != null else initial
-	var box := StyleBoxFlat.new()
-	box.bg_color = bg_color
-	box.set_corner_radius_all(6)
-	_detail_avatar.add_theme_stylebox_override("normal", box)
-
-
 ## 重建技能库列表：列出队员已学会的全部技能，显示稀有度与已装备栏位；点击查看详情并装备，也可拖拽。
 func _rebuild_skill_library(profile: UnitProfile) -> void:
 	for child in _library_list.get_children():
@@ -824,23 +476,17 @@ func _rebuild_skill_library(profile: UnitProfile) -> void:
 		_library_list.add_child(_make_label("技能库为空", 13, COLOR_DIM))
 
 
-## 修正详情查看目标：目标失效（技能被卸下、栏位变空等）时回退到第一个已装备技能，否则回退到可学习技能。
+## 修正详情查看目标：只在目标失效时回退到第一个已装备技能，否则选中第一个槽位。
+## 空槽位仍是有效查看目标，右侧会提示从技能库装备。
 func _normalize_detail_selection(profile: UnitProfile) -> void:
 	if profile == null:
 		_detail_kind = &""
 		return
 	if _detail_kind == &"slot":
-		if (
-			_detail_slot < 0
-			or _detail_slot >= profile.skill_ids.size()
-			or profile.skill_ids[_detail_slot] == &""
-		):
+		if _detail_slot < 0 or _detail_slot >= profile.skill_ids.size():
 			_detail_kind = &""
 	elif _detail_kind == &"library":
 		if _detail_skill_id == &"" or not profile.learned_skill_ids.has(_detail_skill_id):
-			_detail_kind = &""
-	elif _detail_kind == &"learn":
-		if _run.get_next_learnable_skill(profile.id, _skill_table) == &"":
 			_detail_kind = &""
 	else:
 		_detail_kind = &""
@@ -852,8 +498,9 @@ func _normalize_detail_selection(profile: UnitProfile) -> void:
 			_detail_slot = slot
 			_detail_skill_id = &""
 			return
-	if _run.get_next_learnable_skill(profile.id, _skill_table) != &"":
-		_detail_kind = &"learn"
+	if not profile.skill_ids.is_empty():
+		_detail_kind = &"slot"
+		_detail_slot = 0
 		_detail_skill_id = &""
 
 
@@ -876,28 +523,24 @@ func _select_detail(kind: StringName, value: Variant) -> void:
 	_scroll_to_detail()
 
 
-## 高亮当前查看对象：技能栏边框与学习区条目。
+## 高亮当前查看对象：基于场景基础样式复制并只改边框色，保留编辑器里调整的底色、圆角与边距。
 func _refresh_selection_highlights() -> void:
 	for slot in range(_slot_drop_nodes.size()):
+		if slot >= _slot_base_styles.size():
+			continue
 		var selected := _detail_kind == &"slot" and _detail_slot == slot
-		_slot_drop_nodes[slot].add_theme_stylebox_override(
-			"panel",
-			_make_box(
-				COLOR_COLUMN_BG,
-				COLOR_PLAYER_MATCH_BORDER if selected else COLOR_COLUMN_BORDER
-			)
-		)
-	if _learn_skill_row != null:
-		_learn_skill_row.add_theme_stylebox_override(
-			"panel",
-			_make_box(
-				COLOR_PANEL_BG,
-				COLOR_PLAYER_MATCH_BORDER if _detail_kind == &"learn" else COLOR_PANEL_BORDER
-			)
-		)
+		var style: StyleBox = _slot_base_styles[slot].duplicate()
+		if selected and style is StyleBoxFlat:
+			(style as StyleBoxFlat).border_color = COLOR_PLAYER_MATCH_BORDER
+		_slot_drop_nodes[slot].add_theme_stylebox_override("panel", style)
+	if _learn_skill_row != null and _learn_row_base_style != null:
+		var learn_style: StyleBox = _learn_row_base_style.duplicate()
+		if _detail_kind == &"learn" and learn_style is StyleBoxFlat:
+			(learn_style as StyleBoxFlat).border_color = COLOR_PLAYER_MATCH_BORDER
+		_learn_skill_row.add_theme_stylebox_override("panel", learn_style)
 
 
-## 刷新技能详情卡与可执行操作：技能栏可卸下，技能库可装备到任一栏位，可学技能提示在下方学习。
+## 刷新技能详情与操作：槽位详情提供强化和卸下，技能库详情提供装备。
 func _refresh_skill_detail(profile: UnitProfile) -> void:
 	if _detail_actions == null:
 		return
@@ -905,6 +548,12 @@ func _refresh_skill_detail(profile: UnitProfile) -> void:
 		_detail_actions.remove_child(child)
 		child.queue_free()
 	_detail_reason.text = ""
+	_upgrade_section.visible = false
+	_upgrade_info.text = ""
+	_upgrade_reason.text = ""
+	_upgrade_button.disabled = true
+	_upgrade_button.tooltip_text = ""
+	_skill_card.visible = true
 	if profile == null or _detail_kind == &"":
 		_detail_section.visible = false
 		return
@@ -923,6 +572,12 @@ func _refresh_skill_detail(profile: UnitProfile) -> void:
 				enhancement_level = profile.skill_enhancement_levels[equipped_slot]
 		&"learn":
 			skill_id = _run.get_next_learnable_skill(profile.id, _skill_table)
+
+	if _detail_kind == &"slot" and skill_id == &"":
+		_skill_card.visible = false
+		_detail_reason.text = "空技能栏，可从下方技能库选择技能装备。"
+		return
+
 	var skill: Skill = (
 		_skill_table.get_by_id(skill_id) if _skill_table != null and skill_id != &"" else null
 	)
@@ -932,6 +587,22 @@ func _refresh_skill_detail(profile: UnitProfile) -> void:
 		return
 	match _detail_kind:
 		&"slot":
+			_upgrade_section.visible = true
+			var skill_level := UnitProfile.get_skill_display_level(enhancement_level)
+			_upgrade_info.text = "技能等级 %d/%d\n%s" % [
+				skill_level,
+				UnitProfile.SKILL_MAX_LEVEL,
+				SkillInfo.get_next_enhancement_text(skill, profile, enhancement_level),
+			]
+			var upgrade_cost := _run.get_skill_upgrade_cost(profile.id, _detail_slot)
+			_upgrade_button.text = (
+				"花费 %d 奖金强化" % upgrade_cost if upgrade_cost >= 0 else "强化"
+			)
+			var upgrade_block := _run.get_skill_upgrade_block_reason(profile.id, _detail_slot)
+			_upgrade_button.disabled = not upgrade_block.is_empty()
+			_upgrade_button.tooltip_text = upgrade_block
+			_upgrade_reason.text = upgrade_block
+
 			var unequip_block := _run.get_unequip_skill_block_reason(profile.id, _detail_slot)
 			var unequip_button := Button.new()
 			unequip_button.text = "卸下"
@@ -957,7 +628,7 @@ func _refresh_skill_detail(profile: UnitProfile) -> void:
 				equip_button.pressed.connect(_on_detail_equip_pressed.bind(slot, skill_id))
 				_detail_actions.add_child(equip_button)
 		&"learn":
-			var learn_hint := _make_label("点击下方“学习新技能”中的学习按钮学会此技能", 12, COLOR_DIM)
+			var learn_hint := _make_label("学习新技能入口暂未开放", 12, COLOR_DIM)
 			learn_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_detail_actions.add_child(learn_hint)
 
@@ -1207,6 +878,11 @@ func _on_learn_pressed() -> void:
 		_refresh()
 
 
+func _on_selected_upgrade_pressed() -> void:
+	if _detail_kind == &"slot":
+		_on_upgrade_pressed(_detail_slot)
+
+
 func _on_upgrade_pressed(slot: int) -> void:
 	if _run == null:
 		return
@@ -1259,71 +935,6 @@ class SkillDragHandle extends PanelContainer:
 			if preview != null:
 				set_drag_preview(preview)
 		return data
-
-	func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
-		if host == null:
-			return false
-		return bool(host.call("_can_drop_skill_on_library", data))
-
-	func _drop_data(_at_position: Vector2, data: Variant) -> void:
-		if host == null:
-			return
-		host.call("_drop_skill_on_library", data)
-
-
-## 技能栏放置区：点击查看详情，已装备的技能可拖出，也可接收从技能库或另一技能栏拖来的技能。
-class SkillSlotDrop extends PanelContainer:
-	var host: Control
-	var slot: int = 0
-	var _dragging := false
-
-	## 松开时才算点击；开始拖拽后不触发查看详情。
-	func _gui_input(event: InputEvent) -> void:
-		if not (event is InputEventMouseButton) or event.button_index != MOUSE_BUTTON_LEFT:
-			return
-		if event.pressed:
-			_dragging = false
-		elif not _dragging and host != null:
-			host.call("_select_detail", &"slot", slot)
-
-	func _get_drag_data(_at_position: Vector2) -> Variant:
-		if host == null:
-			return null
-		var data: Variant = host.call("_begin_slot_drag", slot)
-		if data is Dictionary:
-			_dragging = true
-			var preview: Control = host.call(
-				"_build_skill_drag_preview", StringName(String(data.get("skill_id", "")))
-			)
-			if preview != null:
-				set_drag_preview(preview)
-		return data
-
-	func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
-		if host == null:
-			return false
-		return bool(host.call("_can_drop_skill_on_slot", slot, data))
-
-	func _drop_data(_at_position: Vector2, data: Variant) -> void:
-		if host == null:
-			return
-		host.call("_drop_skill_on_slot", slot, data)
-
-
-## 学习区条目：点击查看下一个可学技能的完整详情。
-class SkillLearnRow extends PanelContainer:
-	var host: Control
-
-	func _gui_input(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT \
-				and event.pressed:
-			if host != null:
-				host.call("_select_detail", &"learn", &"")
-
-
-## 技能库放置区：接收从技能栏拖回的技能并卸下。
-class SkillLibraryDrop extends PanelContainer:
-	var host: Control
 
 	func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
 		if host == null:

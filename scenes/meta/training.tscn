@@ -1,8 +1,47 @@
 [gd_scene format=3 uid="uid://be482v4dhsnp2"]
 
 [ext_resource type="Script" uid="uid://bvcsgf1ag6th" path="res://scripts/meta/training.gd" id="1_training"]
+[ext_resource type="Script" uid="uid://cy2p8r38g4llq" path="res://scripts/meta/character_preview.gd" id="2_preview"]
+[ext_resource type="Script" uid="uid://b00fkpn61u705" path="res://scripts/ui/skill_card.gd" id="3_skill_card"]
+[ext_resource type="Script" uid="uid://chtjopdjbkx6s" path="res://scripts/meta/training_drop_area.gd" id="4_drop_area"]
 
-[node name="Training" type="Control" unique_id=1348556069]
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_column"]
+bg_color = Color(0.055, 0.068, 0.095, 0.9)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.13, 0.17, 0.24, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_right = 5
+corner_radius_bottom_left = 5
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_slot"]
+bg_color = Color(0.055, 0.068, 0.095, 0.9)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.13, 0.17, 0.24, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_right = 5
+corner_radius_bottom_left = 5
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.075, 0.09, 0.125, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.18, 0.22, 0.3, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_right = 5
+corner_radius_bottom_left = 5
+
+[node name="CharacterPreview" type="Control" unique_id=1348556069]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -10,3 +49,558 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_training")
+
+[node name="Root" type="VBoxContainer" parent="." unique_id=1089751827]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 6
+
+[node name="FeedbackLabel" type="Label" parent="Root" unique_id=1204973828]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 18)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.9, 0.65, 1)
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+
+[node name="Columns" type="HBoxContainer" parent="Root" unique_id=431302821]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/separation = 10
+
+[node name="RosterSlot" type="Control" parent="Root/Columns" unique_id=1855005555]
+custom_minimum_size = Vector2(210, 0)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="RosterPanel" type="PanelContainer" parent="Root/Columns/RosterSlot" unique_id=161502852]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_column")
+
+[node name="RosterMargin" type="MarginContainer" parent="Root/Columns/RosterSlot/RosterPanel" unique_id=1170772768]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+
+[node name="RosterColumn" type="VBoxContainer" parent="Root/Columns/RosterSlot/RosterPanel/RosterMargin" unique_id=362741981]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="RosterTitle" type="Label" parent="Root/Columns/RosterSlot/RosterPanel/RosterMargin/RosterColumn" unique_id=539295745]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.92, 0.98, 1)
+theme_override_font_sizes/font_size = 16
+text = "队伍成员"
+
+[node name="RosterScroll" type="ScrollContainer" parent="Root/Columns/RosterSlot/RosterPanel/RosterMargin/RosterColumn" unique_id=1632593839]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="RosterList" type="VBoxContainer" parent="Root/Columns/RosterSlot/RosterPanel/RosterMargin/RosterColumn/RosterScroll" unique_id=1661361531]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="RosterPlaceholder" type="Label" parent="Root/Columns/RosterSlot/RosterPanel/RosterMargin/RosterColumn/RosterScroll/RosterList" unique_id=2147119108]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.65, 0.76, 1)
+theme_override_font_sizes/font_size = 12
+text = "队员列表"
+horizontal_alignment = 1
+
+[node name="BackButton" type="Button" parent="Root/Columns/RosterSlot/RosterPanel/RosterMargin/RosterColumn" unique_id=2138997878]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+text = "返回"
+
+[node name="CenterPanel" type="PanelContainer" parent="Root/Columns" unique_id=1665256652]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_column")
+
+[node name="CenterMargin" type="MarginContainer" parent="Root/Columns/CenterPanel" unique_id=1736863914]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 10
+
+[node name="CenterColumn" type="VBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin" unique_id=1974453520]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ProfileSummary" type="VBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn" unique_id=492717604]
+layout_mode = 2
+size_flags_vertical = 3
+size_flags_stretch_ratio = 0.9
+theme_override_constants/separation = 5
+
+[node name="NameRow" type="HBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary" unique_id=262471118]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DetailName" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary/NameRow" unique_id=1504673563]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.95, 0.97, 1, 1)
+theme_override_font_sizes/font_size = 22
+text = "角色名"
+vertical_alignment = 1
+clip_text = true
+text_overrun_behavior = 3
+
+[node name="DetailProfession" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary/NameRow" unique_id=991183587]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.65, 0.76, 1)
+theme_override_font_sizes/font_size = 12
+text = "职业"
+vertical_alignment = 1
+
+[node name="ExperienceRow" type="HBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary" unique_id=1849180331]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="DetailLevel" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary/ExperienceRow" unique_id=277371858]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.92, 0.98, 1)
+theme_override_font_sizes/font_size = 13
+text = "Lv.1  0/100"
+vertical_alignment = 1
+
+[node name="DetailExperienceBar" type="ProgressBar" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary/ExperienceRow" unique_id=1761305120]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(70, 24)
+layout_mode = 2
+size_flags_horizontal = 3
+value = 35.0
+show_percentage = false
+
+[node name="LevelUpButton" type="Button" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary/ExperienceRow" unique_id=422345774]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(48, 28)
+layout_mode = 2
+text = "升级"
+
+[node name="LevelUpCost" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary/ExperienceRow" unique_id=1237285157]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.48, 0.78, 1, 1)
+theme_override_font_sizes/font_size = 12
+text = "升级费用"
+vertical_alignment = 1
+
+[node name="DetailStats" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary" unique_id=863017327]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.92, 0.98, 1)
+theme_override_font_sizes/font_size = 14
+text = "速度 0    力量 0    稳定 0"
+autowrap_mode = 3
+
+[node name="DetailDescriptionSection" type="VBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary" unique_id=1554101723]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="DescriptionTitle" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary/DetailDescriptionSection" unique_id=289891482]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.48, 0.78, 1, 1)
+theme_override_font_sizes/font_size = 15
+text = "角色简介"
+
+[node name="DetailDescription" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/ProfileSummary/DetailDescriptionSection" unique_id=1363591438]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.65, 0.76, 1)
+theme_override_font_sizes/font_size = 13
+text = "角色简介文本"
+autowrap_mode = 3
+
+[node name="CenterSeparator" type="HSeparator" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn" unique_id=1731049174]
+layout_mode = 2
+
+[node name="PreviewHost" type="Control" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn" unique_id=731503823]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+size_flags_stretch_ratio = 1.35
+mouse_filter = 2
+
+[node name="CharacterPreview" type="Control" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost" unique_id=741822940]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("2_preview")
+use_match_slime = true
+drag_rotate_enabled = true
+
+[node name="OverlayMargin" type="MarginContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost" unique_id=583332037]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 6
+
+[node name="OverlayRow" type="HBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin" unique_id=98782083]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 0
+alignment = 2
+
+[node name="SlotsColumn" type="VBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow" unique_id=1838267643]
+layout_mode = 2
+size_flags_vertical = 4
+offset_transform_position_ratio = Vector2(0.015, 0)
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="SkillSlot1" type="PanelContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn" unique_id=1691794807]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 62)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot")
+script = ExtResource("4_drop_area")
+
+[node name="Slot1Margin" type="MarginContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot1" unique_id=1616952111]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 7
+theme_override_constants/margin_top = 7
+theme_override_constants/margin_right = 7
+theme_override_constants/margin_bottom = 7
+
+[node name="Slot1Content" type="VBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot1/Slot1Margin" unique_id=750141047]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="Slot1CaptionRow" type="HBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot1/Slot1Margin/Slot1Content" unique_id=1410675583]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Slot1Caption" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot1/Slot1Margin/Slot1Content/Slot1CaptionRow" unique_id=874993717]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.58, 0.65, 0.76, 1)
+theme_override_font_sizes/font_size = 11
+text = "技能槽 1"
+
+[node name="Slot1Level" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot1/Slot1Margin/Slot1Content/Slot1CaptionRow" unique_id=1013403764]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.9, 0.65, 1)
+theme_override_font_sizes/font_size = 11
+text = "Lv.1/5"
+
+[node name="Slot1Name" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot1/Slot1Margin/Slot1Content" unique_id=457720541]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.92, 0.98, 1)
+theme_override_font_sizes/font_size = 13
+text = "技能名称"
+
+[node name="SkillSlot2" type="PanelContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn" unique_id=2106583099]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 62)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot")
+script = ExtResource("4_drop_area")
+
+[node name="Slot2Margin" type="MarginContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot2" unique_id=278105250]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 7
+theme_override_constants/margin_top = 7
+theme_override_constants/margin_right = 7
+theme_override_constants/margin_bottom = 7
+
+[node name="Slot2Content" type="VBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot2/Slot2Margin" unique_id=1250959063]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="Slot2CaptionRow" type="HBoxContainer" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot2/Slot2Margin/Slot2Content" unique_id=1370779995]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Slot2Caption" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot2/Slot2Margin/Slot2Content/Slot2CaptionRow" unique_id=2067597986]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.58, 0.65, 0.76, 1)
+theme_override_font_sizes/font_size = 11
+text = "技能槽 2"
+
+[node name="Slot2Level" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot2/Slot2Margin/Slot2Content/Slot2CaptionRow" unique_id=1287521464]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.9, 0.65, 1)
+theme_override_font_sizes/font_size = 11
+text = "Lv.1/5"
+
+[node name="Slot2Name" type="Label" parent="Root/Columns/CenterPanel/CenterMargin/CenterColumn/PreviewHost/OverlayMargin/OverlayRow/SlotsColumn/SkillSlot2/Slot2Margin/Slot2Content" unique_id=1928700522]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.92, 0.98, 1)
+theme_override_font_sizes/font_size = 13
+text = "技能名称"
+
+[node name="DetailSlot" type="Control" parent="Root/Columns" unique_id=1539872566]
+custom_minimum_size = Vector2(380, 0)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="DetailPanel" type="PanelContainer" parent="Root/Columns/DetailSlot" unique_id=1710679157]
+unique_name_in_owner = true
+clip_contents = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="DetailMargin" type="MarginContainer" parent="Root/Columns/DetailSlot/DetailPanel" unique_id=2119238970]
+texture_filter = 1
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 10
+
+[node name="DetailRoot" type="VBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin" unique_id=786636360]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="TrainingScroll" type="ScrollContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot" unique_id=861692037]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="TrainingContent" type="VBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll" unique_id=1450774231]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="DetailSection" type="VBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent" unique_id=1855313047]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="DetailTitle" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection" unique_id=1222754829]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.48, 0.78, 1, 1)
+theme_override_font_sizes/font_size = 15
+text = "技能详情"
+
+[node name="DetailHost" type="PanelContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection" unique_id=1642401133]
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="DetailCardMargin" type="MarginContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection/DetailHost" unique_id=110997946]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+
+[node name="DetailColumn" type="VBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection/DetailHost/DetailCardMargin" unique_id=882332236]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="UpgradeSection" type="VBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection/DetailHost/DetailCardMargin/DetailColumn" unique_id=512402541]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="UpgradeInfo" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection/DetailHost/DetailCardMargin/DetailColumn/UpgradeSection" unique_id=1360824101]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.65, 0.76, 1)
+theme_override_font_sizes/font_size = 12
+text = "技能等级 1/5
+下一级强化效果"
+autowrap_mode = 3
+
+[node name="UpgradeButton" type="Button" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection/DetailHost/DetailCardMargin/DetailColumn/UpgradeSection" unique_id=479313095]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+text = "强化"
+
+[node name="UpgradeReason" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection/DetailHost/DetailCardMargin/DetailColumn/UpgradeSection" unique_id=382174906]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.58, 0.48, 1)
+theme_override_font_sizes/font_size = 12
+autowrap_mode = 3
+
+[node name="SkillCard" type="VBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection/DetailHost/DetailCardMargin/DetailColumn" unique_id=2053726410]
+unique_name_in_owner = true
+layout_mode = 2
+script = ExtResource("3_skill_card")
+
+[node name="DetailActions" type="HBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection/DetailHost/DetailCardMargin/DetailColumn" unique_id=150925078]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="DetailReason" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/DetailSection/DetailHost/DetailCardMargin/DetailColumn" unique_id=366126358]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.58, 0.48, 1)
+theme_override_font_sizes/font_size = 12
+autowrap_mode = 3
+
+[node name="LibrarySection" type="VBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent" unique_id=1171307906]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="LibraryTitle" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LibrarySection" unique_id=1552369706]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.48, 0.78, 1, 1)
+theme_override_font_sizes/font_size = 15
+text = "技能库（点击查看与装备，也可拖拽到预览区技能槽）"
+
+[node name="SkillLibraryDrop" type="PanelContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LibrarySection" unique_id=1388047319]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_column")
+script = ExtResource("4_drop_area")
+mode = 1
+
+[node name="LibraryMargin" type="MarginContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LibrarySection/SkillLibraryDrop" unique_id=2016094048]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 6
+
+[node name="LibraryList" type="VBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LibrarySection/SkillLibraryDrop/LibraryMargin" unique_id=2022046540]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="LibraryPlaceholder" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LibrarySection/SkillLibraryDrop/LibraryMargin/LibraryList" unique_id=1436392593]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.65, 0.76, 1)
+theme_override_font_sizes/font_size = 13
+text = "技能库条目"
+
+[node name="LearnSection" type="VBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent" unique_id=1705148609]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="LearnTitle" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection" unique_id=992914654]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.48, 0.78, 1, 1)
+theme_override_font_sizes/font_size = 15
+text = "学习新技能"
+
+[node name="LearnSkillRow" type="PanelContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection" unique_id=334240252]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+script = ExtResource("4_drop_area")
+mode = 2
+
+[node name="LearnRowMargin" type="MarginContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection/LearnSkillRow" unique_id=222226216]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 6
+
+[node name="LearnContent" type="HBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection/LearnSkillRow/LearnRowMargin" unique_id=1010759296]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="LearnSkillLabel" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection/LearnSkillRow/LearnRowMargin/LearnContent" unique_id=525366319]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.88, 0.92, 0.98, 1)
+theme_override_font_sizes/font_size = 14
+vertical_alignment = 1
+clip_text = true
+
+[node name="LearnBadgeHost" type="HBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection/LearnSkillRow/LearnRowMargin/LearnContent" unique_id=146589260]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="LearnPreview" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection" unique_id=1329597537]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.65, 0.76, 1)
+theme_override_font_sizes/font_size = 12
+autowrap_mode = 3
+
+[node name="LearnNextLabel" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection" unique_id=715197345]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.65, 0.76, 1)
+theme_override_font_sizes/font_size = 12
+autowrap_mode = 3
+
+[node name="LearnActionRow" type="HBoxContainer" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection" unique_id=1714242778]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="LearnButton" type="Button" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection/LearnActionRow" unique_id=1375538341]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 30)
+layout_mode = 2
+text = "学习"
+
+[node name="LearnReason" type="Label" parent="Root/Columns/DetailSlot/DetailPanel/DetailMargin/DetailRoot/TrainingScroll/TrainingContent/LearnSection/LearnActionRow" unique_id=1042748020]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(1, 0.58, 0.48, 1)
+theme_override_font_sizes/font_size = 12
+autowrap_mode = 3
