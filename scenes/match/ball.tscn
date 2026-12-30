@@ -1,6 +1,6 @@
-[gd_scene format=3 uid="uid://dxbig3y4vbb2w"]
+[gd_scene format=3]
 
-[ext_resource type="Script" uid="uid://dc1ski70wxmcm" path="res://scripts/match/ball.gd" id="1_ball"]
+[ext_resource type="Script" path="res://scripts/match/ball.gd" id="1_ball"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_ball"]
 radius = 8.0
@@ -10,9 +10,14 @@ collision_layer = 2
 collision_mask = 9
 motion_mode = 1
 script = ExtResource("1_ball")
+deceleration = 50.0
+high_speed_threshold = 300.0
+bounce_wall_speed_bonus = 50.0
+trail_duration = 0.5
+trail_width_scale = 1.0
+overtime_color = Color(1, 0.32355022, 0.32355022, 1)
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1261312255]
 shape = SubResource("CircleShape2D_ball")
 
 [node name="Visual" type="Polygon2D" parent="." unique_id=1759707387]
-color = Color(1, 1, 1, 1)

@@ -248,7 +248,7 @@ func _begin_hop(target_offset: Vector2, cast_range: float, duration: float, skil
 		owner.collision_mask = 0
 		_mask_disabled = true
 	owner.move_direction = Vector2.ZERO
-	owner.facing = jump_direction
+	owner.set_motion_facing(jump_direction)
 	owner.queue_redraw()
 	if _chain_active and _hop_started_callback.is_valid():
 		_hop_started_callback.call(

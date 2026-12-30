@@ -1,9 +1,9 @@
-[gd_resource type="Resource" script_class="CharacterTable" format=3]
+[gd_resource type="Resource" script_class="CharacterTable" format=3 uid="uid://7m77l8w6a1n7"]
 
-[ext_resource type="Script" path="res://scripts/match/character_table.gd" id="1_table"]
-[ext_resource type="Script" path="res://scripts/match/character_template.gd" id="2_template"]
-[ext_resource type="Script" path="res://scripts/match/trait_config.gd" id="3_trait_config"]
-[ext_resource type="Texture2D" path="res://assets/ui/portraits/juliet.png" id="4_juliet_portrait"]
+[ext_resource type="Script" uid="uid://6n84e1jhwjk4" path="res://scripts/match/character_table.gd" id="1_table"]
+[ext_resource type="Script" uid="uid://8rpxcjndas21" path="res://scripts/match/character_template.gd" id="2_template"]
+[ext_resource type="Script" uid="uid://cuodbvfmt0161" path="res://scripts/match/trait_config.gd" id="3_trait_config"]
+[ext_resource type="Texture2D" uid="uid://c3fl4l82oilj6" path="res://assets/ui/portraits/juliet.png" id="4_juliet_portrait"]
 
 [sub_resource type="Resource" id="Resource_alex"]
 resource_name = "艾力克斯"

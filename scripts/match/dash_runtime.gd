@@ -50,7 +50,7 @@ func start(direction: Vector2, speed: float, duration: float, skill_slot: int = 
 	_remaining = duration
 	_slot = skill_slot
 	owner.move_direction = Vector2.ZERO
-	owner.facing = _direction
+	owner.set_motion_facing(_direction)
 	owner.velocity = _velocity
 	return true
 

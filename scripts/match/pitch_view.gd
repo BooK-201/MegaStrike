@@ -34,11 +34,19 @@ const GROUND_THICKNESS := 0.25
 const SHADOW_DISC_RADIUS_SCALE := 1.08
 ## 地面贴花的基础渲染优先级。
 const SHADOW_RENDER_PRIORITY := 0
+## 球拖尾：高于地面阴影、低于范围圈，保留深度测试由角色与墙体的不透明深度遮挡。
+const BALL_TRAIL_RENDER_PRIORITY := 1
+## 单位攻击范围与球判定圈贴地贴花：高于阴影与拖尾、低于弹簧跳跃/预警等地面提示；保留深度测试，由角色与墙体的不透明深度遮挡。
+const GROUND_UNDER_ENTITY_FILL_RENDER_PRIORITY := 2
+const GROUND_UNDER_ENTITY_OUTLINE_RENDER_PRIORITY := 3
 const GROUND_HINT_FILL_RENDER_PRIORITY := 5
 const GROUND_HINT_OUTLINE_RENDER_PRIORITY := 6
 
 ## 贴地层高度偏移，避免与地面共面闪烁；阴影圆盘抬高到低分辨率深度缓冲也能稳定区分的高度。
 const SHADOW_DECAL_Y := 0.008
+const BALL_TRAIL_Y := 0.010
+const GROUND_UNDER_ENTITY_FILL_Y := 0.012
+const GROUND_UNDER_ENTITY_OUTLINE_Y := 0.015
 const JUMP_RING_Y := 0.018
 const PREVIEW_FILL_Y := 0.021
 const PREVIEW_OUTLINE_Y := 0.024
@@ -48,6 +56,8 @@ const VISUAL_POOL_LIMIT := 16
 
 ## 环形贴花内圈比例与圆盘细分段数。
 const DECAL_RING_INNER_SCALE := 0.94
+## 球判定圈环带内径比例：球半径较小，比通用贴花环更宽以维持约 1 个显示像素的圈线。
+const BALL_CONTACT_RING_INNER_SCALE := 0.85
 const DISC_SEGMENTS := 48
 ## 地面线段盒体的厚度，3D 世界单位。
 const TRAIL_THICKNESS := 0.012
@@ -172,6 +182,7 @@ var _unit_cylinder_mesh: CylinderMesh
 var _unit_sphere_mesh: SphereMesh
 var _unit_disc_mesh: ArrayMesh
 var _unit_ring_mesh: ArrayMesh
+var _ball_ring_mesh: ArrayMesh
 var _unit_crescent_mesh: ArrayMesh
 
 var _ground_material: StandardMaterial3D
@@ -197,6 +208,8 @@ var _shadow_material: StandardMaterial3D
 var _active_theme: PitchTheme
 var _theme_table_loaded: PitchThemeTable
 var _theme_table_load_attempted := false
+## 开发期美术重载记录的原始贴图源路径（主题 id → {字段: 源 PNG 路径}），重复重载时不再依赖已被替换贴图的 resource_path。
+var _theme_texture_source_paths := {}
 ## 按颜色/渲染优先级/深度测试缓存共享的无光照材质；动态变色实体保留自有材质。
 var _shared_materials := {}
 ## 动态视觉条目池：按产物种类复用根节点与子网格，减少高频生成/销毁的节点分配。
@@ -1228,6 +1241,7 @@ func _ensure_visual_resources() -> void:
 	_unit_sphere_mesh.rings = 8
 	_unit_disc_mesh = _build_disc_mesh(DISC_SEGMENTS)
 	_unit_ring_mesh = _build_ring_mesh(DISC_SEGMENTS, DECAL_RING_INNER_SCALE)
+	_ball_ring_mesh = _build_ring_mesh(DISC_SEGMENTS, BALL_CONTACT_RING_INNER_SCALE)
 	_unit_crescent_mesh = _build_crescent_mesh()
 	_background_ground_mesh = PlaneMesh.new()
 	_background_ground_mesh.orientation = PlaneMesh.FACE_Y
@@ -1763,15 +1777,140 @@ func _apply_theme_ground_material(bounds: Rect2, cell_width: float) -> void:
 		1.0)
 
 
+## 开发期美术重载：直接读取磁盘源图片生成新贴图，绕过已导入资源缓存与导入步骤；失败返回 null（调用方保留原贴图）。
+static func load_texture_from_source_image(source_path: String) -> Texture2D:
+	if source_path.is_empty():
+		return null
+	var absolute := ProjectSettings.globalize_path(source_path)
+	if absolute.is_empty() or not FileAccess.file_exists(absolute):
+		return null
+	var image := Image.load_from_file(absolute)
+	if image == null or image.is_empty():
+		return null
+	return ImageTexture.create_from_image(image)
+
+
+## 开发期调试用：按磁盘源 PNG 重新生成主题表中全部球场主题的贴图，并重配当前主题的材质、背景与地面平铺；不改主题指派与地形布局。
+func reload_theme_textures() -> bool:
+	var themes: Dictionary = {}
+	for table_item in [theme_table, _theme_table_loaded]:
+		var table := table_item as PitchThemeTable
+		if table == null:
+			continue
+		if table.default_theme != null:
+			themes[table.default_theme.get_instance_id()] = table.default_theme
+		for key in table.map_themes.keys():
+			var assigned: Variant = table.map_themes[key]
+			if assigned is PitchTheme:
+				var mapped_theme := assigned as PitchTheme
+				themes[mapped_theme.get_instance_id()] = mapped_theme
+	if _active_theme != null:
+		themes[_active_theme.get_instance_id()] = _active_theme
+	var changed := false
+	for theme_item in themes.values():
+		var theme := theme_item as PitchTheme
+		if _reload_theme_texture_fields(theme):
+			changed = true
+	_apply_theme_materials()
+	if _active_theme != null and _built_terrain != null:
+		var layout: Dictionary = _built_terrain.get_shape_layout()
+		var bounds: Variant = layout.get("field_bounds")
+		if bounds is Rect2:
+			_apply_theme_ground_material(bounds as Rect2, float(layout.get("cell_width", 1.0)))
+	return changed
+
+
+## 重载一个主题资源的全部贴图字段：按各贴图源 PNG 重新生成；缺失或读取失败的字段保留原贴图。
+func _reload_theme_texture_fields(theme: PitchTheme) -> bool:
+	if theme == null:
+		return false
+	var theme_id := theme.get_instance_id()
+	var paths: Dictionary = _theme_texture_source_paths.get(theme_id, {})
+	var changed := false
+	var texture_fields: Array[StringName] = [
+		&"ground_texture", &"wall_top_texture", &"wall_side_texture",
+		&"bounce_top_texture", &"bounce_side_texture", &"barrier_outline_texture",
+		&"goal_top_texture", &"goal_side_texture", &"background_texture", &"apron_texture",
+	]
+	for field in texture_fields:
+		var texture := theme.get(field) as Texture2D
+		var source_path := String(paths.get(field, ""))
+		if source_path.is_empty() and texture != null:
+			source_path = texture.resource_path
+		if source_path.is_empty():
+			continue
+		paths[field] = source_path
+		var reloaded := load_texture_from_source_image(source_path)
+		if reloaded != null:
+			theme.set(field, reloaded)
+			changed = true
+	_theme_texture_source_paths[theme_id] = paths
+	return changed
+
+
+## 开发期美术重载：用已重新载入的模型资源重建场上全部史莱姆单位视觉，返回成功重建数量（胶囊回退单位不在此列）。
+func reload_character_models() -> int:
+	var rebuilt := 0
+	for entry_item in _unit_visuals.values():
+		var entry := entry_item as Dictionary
+		if entry == null:
+			continue
+		var slime_model := entry.get("slime_model") as SlimeUnitVisual
+		if slime_model == null or not is_instance_valid(slime_model):
+			continue
+		if slime_model.reload_model():
+			rebuilt += 1
+	return rebuilt
+
+
+## 地面：顶面 UV 按逻辑平面显式展开（u 沿 3D X、v 沿 3D Z），由地面材质按主题平铺格数重复，
+## 使每块地面贴图在场地平面上保持正方形、贴图尺寸与墙面贴图同比例（1 个贴图像素对应的逻辑距离与墙顶贴图一致），不依赖盒体默认 UV 朝向。
 func _build_ground(bounds: Rect2) -> void:
-	var instance := _make_mesh_instance(_unit_box_mesh, _ground_material)
-	var center := plane_to_ground(bounds.get_center())
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var p00 := bounds.position
+	var p10 := Vector2(bounds.end.x, bounds.position.y)
+	var p11 := bounds.end
+	var p01 := Vector2(bounds.position.x, bounds.end.y)
+	_append_uv_quad(
+		tool,
+		Vector3.UP,
+		plane_to_ground(p00),
+		plane_to_ground(p10),
+		plane_to_ground(p11),
+		plane_to_ground(p01),
+		Vector2(0.0, 0.0),
+		Vector2(1.0, 0.0),
+		Vector2(1.0, 1.0),
+		Vector2(0.0, 1.0))
+	# 四边侧面向下延伸 GROUND_THICKNESS 保底厚度，主要被围边遮挡，仅用于无主题回退与边缘过渡。
+	var drop := Vector3(0.0, -GROUND_THICKNESS, 0.0)
+	var sides := [
+		[p00, p10, Vector3(0.0, 0.0, -1.0)],
+		[p10, p11, Vector3(1.0, 0.0, 0.0)],
+		[p11, p01, Vector3(0.0, 0.0, 1.0)],
+		[p01, p00, Vector3(-1.0, 0.0, 0.0)],
+	]
+	for side in sides:
+		var a: Vector2 = side[0]
+		var b: Vector2 = side[1]
+		var normal: Vector3 = side[2]
+		_append_uv_quad(
+			tool,
+			normal,
+			plane_to_ground(a),
+			plane_to_ground(b),
+			plane_to_ground(b) + drop,
+			plane_to_ground(a) + drop,
+			Vector2(0.0, 0.0),
+			Vector2(1.0, 0.0),
+			Vector2(1.0, 1.0),
+			Vector2(0.0, 1.0))
+	var mesh := tool.commit()
+	if mesh == null:
+		return
+	var instance := _make_mesh_instance(mesh, _ground_material)
 	instance.name = "Ground"
-	instance.position = center + Vector3(0.0, -GROUND_THICKNESS * 0.5, 0.0)
-	instance.scale = Vector3(
-		bounds.size.x * logic_to_world_scale,
-		GROUND_THICKNESS,
-		bounds.size.y * logic_to_world_scale)
 	_terrain_root.add_child(instance)
 
 
@@ -2448,6 +2587,20 @@ func _create_unit_visual(unit: Unit) -> Dictionary:
 	shadow.position = Vector3(0.0, SHADOW_DECAL_Y, 0.0)
 	root.add_child(shadow)
 
+	# 攻击范围贴地贴花：位于地面之上、角色之下；角色与墙体为写深度的不透明几何，贴花保留深度测试即被其遮挡。
+	var attack_fill := _make_mesh_instance(
+		_unit_disc_mesh,
+		_shared_material(Color(1.0, 1.0, 1.0, 0.0), GROUND_UNDER_ENTITY_FILL_RENDER_PRIORITY))
+	attack_fill.name = "AttackRangeFill"
+	attack_fill.position = Vector3(0.0, GROUND_UNDER_ENTITY_FILL_Y, 0.0)
+	root.add_child(attack_fill)
+	var attack_outline := _make_mesh_instance(
+		_unit_ring_mesh,
+		_shared_material(Color(1.0, 1.0, 1.0, 0.0), GROUND_UNDER_ENTITY_OUTLINE_RENDER_PRIORITY))
+	attack_outline.name = "AttackRangeOutline"
+	attack_outline.position = Vector3(0.0, GROUND_UNDER_ENTITY_OUTLINE_Y, 0.0)
+	root.add_child(attack_outline)
+
 	# 血条与热量改由投影覆盖层绘制；该节点只提供包含角色/跳跃高度的世界锚点。
 	var bar_root := Node3D.new()
 	bar_root.name = "StatusBarAnchor"
@@ -2455,6 +2608,8 @@ func _create_unit_visual(unit: Unit) -> Dictionary:
 
 	entry["root"] = root
 	entry["shadow"] = shadow
+	entry["attack_range_fill"] = attack_fill
+	entry["attack_range_outline"] = attack_outline
 	entry["bar_root"] = bar_root
 	return entry
 
@@ -2503,8 +2658,8 @@ func _update_unit_visual(unit: Unit, entry: Dictionary) -> void:
 		body.visible = unit_visible
 		visual_height = capsule_height
 
-	# 史莱姆跟随动作瞄准/蓄力/击退朝向；回退胶囊仍按逻辑 facing 旋转。
-	var facing_direction := unit.facing
+	# 史莱姆跟随动作瞄准/蓄力/击退/静止保持朝向；回退胶囊同样读取只读表现朝向。
+	var facing_direction := unit.get_visual_facing_direction()
 	if slime_model != null:
 		var slime_facing := slime_model.get_facing_direction()
 		if not slime_facing.is_zero_approx():
@@ -2519,6 +2674,29 @@ func _update_unit_visual(unit: Unit, entry: Dictionary) -> void:
 		shadow_radius = SlimeUnitVisual.get_visual_footprint_radius_world(radius_world)
 	var shadow_scale: float = shadow_radius * SHADOW_DISC_RADIUS_SCALE
 	shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
+
+	# 攻击范围贴花只读逻辑攻击半径与血条颜色，绘制在地面与角色之间（透视模式下 2D 攻击圈被覆盖层跳过）。
+	var attack_range_world: float = maxf(unit.get_attack_radius(), 0.0) * logic_to_world_scale
+	var show_attack_range := unit_visible and attack_range_world > 0.0
+	var attack_fill := entry["attack_range_fill"] as MeshInstance3D
+	var attack_outline := entry["attack_range_outline"] as MeshInstance3D
+	attack_fill.visible = show_attack_range
+	attack_outline.visible = show_attack_range
+	if show_attack_range:
+		var base_color: Color = unit.health_bar_color
+		var fill_color := base_color
+		fill_color.a *= 0.15
+		var outline_color := base_color
+		outline_color.a = 0.7
+		var attack_scale := Vector3(attack_range_world, 1.0, attack_range_world)
+		attack_fill.scale = attack_scale
+		attack_outline.scale = attack_scale
+		_assign_shared_material(
+			entry, &"attack_range_fill_material", attack_fill, fill_color,
+			GROUND_UNDER_ENTITY_FILL_RENDER_PRIORITY)
+		_assign_shared_material(
+			entry, &"attack_range_outline_material", attack_outline, outline_color,
+			GROUND_UNDER_ENTITY_OUTLINE_RENDER_PRIORITY)
 
 	_update_unit_status_anchor(unit, entry, visual_height, jump_lift)
 
@@ -2595,11 +2773,39 @@ func _create_ball_visual(ball: Ball) -> Dictionary:
 	shadow.position = Vector3(0.0, SHADOW_DECAL_Y, 0.0)
 	root.add_child(shadow)
 
+	# 球判定圈贴地贴花：位于地面之上、球与角色之下，保留深度测试按不透明深度遮挡。
+	var contact_fill := _make_mesh_instance(
+		_unit_disc_mesh,
+		_shared_material(Color(1.0, 1.0, 1.0, 0.0), GROUND_UNDER_ENTITY_FILL_RENDER_PRIORITY))
+	contact_fill.name = "ContactRangeFill"
+	contact_fill.position = Vector3(0.0, GROUND_UNDER_ENTITY_FILL_Y, 0.0)
+	root.add_child(contact_fill)
+	var contact_outline := _make_mesh_instance(
+		_ball_ring_mesh,
+		_shared_material(Color(1.0, 1.0, 1.0, 0.0), GROUND_UNDER_ENTITY_OUTLINE_RENDER_PRIORITY))
+	contact_outline.name = "ContactRangeOutline"
+	contact_outline.position = Vector3(0.0, GROUND_UNDER_ENTITY_OUTLINE_Y, 0.0)
+	root.add_child(contact_outline)
+
+	# 球拖尾：贴地 3D 网格（顶点色渐细渐淡），保留深度测试由角色与墙体遮挡；每帧按拖尾采样重建表面。
+	var trail_material := _make_material(Color.WHITE, BALL_TRAIL_RENDER_PRIORITY)
+	trail_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	trail_material.vertex_color_use_as_albedo = true
+	var trail := MeshInstance3D.new()
+	trail.name = "Trail"
+	trail.material_override = trail_material
+	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	trail.visible = false
+	root.add_child(trail)
+
 	return {
 		"root": root,
 		"body": body,
 		"body_material": body_material,
 		"shadow": shadow,
+		"contact_fill": contact_fill,
+		"contact_outline": contact_outline,
+		"trail": trail,
 	}
 
 
@@ -2612,6 +2818,8 @@ func _update_ball_visual(ball: Ball, entry: Dictionary) -> void:
 	var show_body: bool = radius_world > 0.0
 	body.visible = show_body
 	shadow.visible = show_body
+	_update_ball_contact_range(entry, show_body, radius_world)
+	_update_ball_trail(ball, entry, show_body)
 	if not show_body:
 		return
 	var diameter: float = radius_world * 2.0
@@ -2621,6 +2829,118 @@ func _update_ball_visual(ball: Ball, entry: Dictionary) -> void:
 		entry["body_material"] as StandardMaterial3D, ball.get_body_color())
 	var shadow_scale: float = radius_world * SHADOW_DISC_RADIUS_SCALE
 	shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
+
+
+## 球判定圈只读贴地贴花：颜色与不透明度沿用 Ball 的判定圈常量，半径取球逻辑碰撞半径。
+func _update_ball_contact_range(entry: Dictionary, show_body: bool, radius_world: float) -> void:
+	var contact_fill := entry["contact_fill"] as MeshInstance3D
+	var contact_outline := entry["contact_outline"] as MeshInstance3D
+	contact_fill.visible = show_body
+	contact_outline.visible = show_body
+	if not show_body:
+		return
+	var ring_scale := Vector3(radius_world, 1.0, radius_world)
+	contact_fill.scale = ring_scale
+	contact_outline.scale = ring_scale
+	_assign_shared_material(
+		entry, &"contact_fill_material", contact_fill,
+		Color(Ball.CONTACT_RANGE_COLOR, Ball.CONTACT_RANGE_FILL_ALPHA),
+		GROUND_UNDER_ENTITY_FILL_RENDER_PRIORITY)
+	_assign_shared_material(
+		entry, &"contact_range_outline_material", contact_outline,
+		Color(Ball.CONTACT_RANGE_COLOR, Ball.CONTACT_RANGE_OUTLINE_ALPHA),
+		GROUND_UNDER_ENTITY_OUTLINE_RENDER_PRIORITY)
+
+
+## 球拖尾只读贴地网格：按 Ball 的拖尾采样逐段取方向生成带顶点色渐细渐淡的带状面，局部坐标相对球视觉根节点。
+func _update_ball_trail(ball: Ball, entry: Dictionary, show_body: bool) -> void:
+	var trail := entry["trail"] as MeshInstance3D
+	if not show_body:
+		trail.visible = false
+		return
+	var state: Dictionary = ball.get_trail_visual_state()
+	var positions: Array = state.get("positions", [])
+	var ages: Array = state.get("ages", [])
+	if not bool(state.get("enabled", false)) or positions.size() < 2 or ages.size() < positions.size():
+		trail.visible = false
+		return
+	var duration: float = maxf(float(state.get("duration", 0.001)), 0.001)
+	var max_width: float = maxf(float(state.get("max_width", 0.0)), 0.0)
+	var trail_color: Color = state.get("color", Color.WHITE)
+	var half_width_factor := max_width * 0.5 * logic_to_world_scale
+	var ball_position := ball.global_position
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var indices := PackedInt32Array()
+	var factors: Array[float] = []
+	for index in range(positions.size()):
+		factors.append(clampf(1.0 - float(ages[index]) / duration, 0.0, 1.0))
+	for index in range(positions.size() - 1):
+		var start_point: Vector2 = positions[index]
+		var end_point: Vector2 = positions[index + 1]
+		var delta := end_point - start_point
+		if delta.is_zero_approx():
+			continue
+		var tangent := delta.normalized()
+		var normal := Vector2(-tangent.y, tangent.x)
+		var start_fade := factors[index]
+		var end_fade := factors[index + 1]
+		var start_half := half_width_factor * lerpf(0.12, 1.0, start_fade)
+		var end_half := half_width_factor * lerpf(0.12, 1.0, end_fade)
+		var start_local := (start_point - ball_position) * logic_to_world_scale
+		var end_local := (end_point - ball_position) * logic_to_world_scale
+		var start_left := Vector3(
+			start_local.x + normal.x * start_half, BALL_TRAIL_Y,
+			start_local.y + normal.y * start_half)
+		var start_right := Vector3(
+			start_local.x - normal.x * start_half, BALL_TRAIL_Y,
+			start_local.y - normal.y * start_half)
+		var end_left := Vector3(
+			end_local.x + normal.x * end_half, BALL_TRAIL_Y,
+			end_local.y + normal.y * end_half)
+		var end_right := Vector3(
+			end_local.x - normal.x * end_half, BALL_TRAIL_Y,
+			end_local.y - normal.y * end_half)
+		var start_color := Color(
+			trail_color.r, trail_color.g, trail_color.b,
+			trail_color.a * pow(start_fade, 1.6))
+		var end_color := Color(
+			trail_color.r, trail_color.g, trail_color.b,
+			trail_color.a * pow(end_fade, 1.6))
+		var base := vertices.size()
+		vertices.append(start_left)
+		vertices.append(start_right)
+		vertices.append(end_right)
+		vertices.append(end_left)
+		for _normal_index in range(4):
+			normals.append(Vector3.UP)
+		colors.append(start_color)
+		colors.append(start_color)
+		colors.append(end_color)
+		colors.append(end_color)
+		indices.append(base)
+		indices.append(base + 1)
+		indices.append(base + 2)
+		indices.append(base)
+		indices.append(base + 2)
+		indices.append(base + 3)
+	if vertices.is_empty():
+		trail.visible = false
+		return
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := trail.mesh as ArrayMesh
+	if mesh == null:
+		mesh = ArrayMesh.new()
+		trail.mesh = mesh
+	mesh.clear_surfaces()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	trail.visible = true
 
 
 func _sync_barriers() -> void:

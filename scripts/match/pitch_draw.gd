@@ -25,6 +25,11 @@ static func register(canvas: CanvasItem) -> void:
 	canvas.add_to_group(FEEDBACK_GROUP)
 
 
+## 该画布当前是否正在被透视覆盖层录制（即透视模式重放）；由 PitchView 3D 贴地表现替代的 2D 图元可据此跳过，2D 回退仍照常绘制。
+static func is_recording(canvas: CanvasItem) -> bool:
+	return _is_recording(canvas)
+
+
 ## 同步执行一次绘制回调。回调中的 PitchDraw 调用会写入返回的缓冲区。
 static func record(
 	canvas: CanvasItem,

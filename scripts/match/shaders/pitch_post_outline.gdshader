@@ -7,7 +7,7 @@ render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never, fog_
 // 2) 地形按“平面面组”分类（卡通材质 roughness 写 0）：缓冲视图法线经 INV_VIEW_MATRIX 转世界空间后，
 //    朝上的为顶面组，其余按水平朝向归入 8 个方向组（曲面分段朝向不同但法线差很小，不视为棱边）。
 //    相邻像素面组不同且法线差足够大时是真实棱边/墙角，只由组优先级高的一侧描 1 像素；
-//    地形顶面与地面/背景/其他非地形相接时也描边（外轮廓）；竖直侧面与地面相接不描边（避免掠射薄面整面变黑）。
+//    地形顶面或竖直侧面与地面/背景/其他非地形相接时也描边（外轮廓：顶面外沿、墙底与柱底的落地接缝、圆柱侧影）。
 // 3) 其他物件默认不描边。
 uniform sampler2D screen_tex : hint_screen_texture, filter_nearest, repeat_disable;
 uniform sampler2D normal_rough_tex : hint_normal_roughness_texture, filter_nearest, repeat_disable;
@@ -64,7 +64,6 @@ void fragment() {
 		vec3 center_normal = terrain_world_normal(SCREEN_UV, inv_view);
 		bool center_terrain = dot(center_normal, center_normal) > 0.5;
 		int center_rank = center_terrain ? face_group_rank(center_normal) : -1;
-		bool center_is_top = center_terrain && center_rank == 8;
 		for (int index = 0; index < 4; index++) {
 			vec2 offset = index == 0 ? vec2(pixel.x, 0.0) : (index == 1 ? vec2(-pixel.x, 0.0) : (index == 2 ? vec2(0.0, pixel.y) : vec2(0.0, -pixel.y)));
 			vec2 sample_uv = SCREEN_UV + offset;
@@ -83,8 +82,9 @@ void fragment() {
 						// 地形棱边/墙角：只有优先级高的一侧描边，恒定 1 像素。
 						edge = 1.0;
 					}
-				} else if (center_is_top) {
-					// 顶面外轮廓：顶面与地面/背景/其他非地形交界处描边；竖直侧面与地面交界不描边。
+				} else {
+					// 地形外轮廓：顶面或竖直侧面与地面/背景/其他非地形交界处都描边，线落在靠地形的一侧像素：
+					// 顶面外沿、墙底/柱底与地面的接缝、墙体侧影与圆柱圆弧侧影都由此形成 1 像素描边。
 					edge = 1.0;
 				}
 			}

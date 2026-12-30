@@ -183,6 +183,8 @@ var move_direction := Vector2.ZERO
 var facing := Vector2.RIGHT
 ## 只读表现朝向辅助：最近一次主动攻击/技能期望面对的朝向；不参与玩法判定与 AI。
 var _visual_action_direction := Vector2.ZERO
+## 只读表现朝向辅助：静止时保持的最近一次攻击/技能朝向；移动或位移状态会清除，非零时优先于“最后移动方向”的 facing。仅影响 3D 外观，不写回逻辑 facing。
+var _visual_stationary_facing := Vector2.ZERO
 ## 只读表现朝向辅助：玩家按住技能键瞄准期间的实时方向；不参与玩法判定与 AI。
 var _visual_aim_direction := Vector2.ZERO
 
@@ -387,7 +389,10 @@ func _draw_freeze_bar() -> void:
 		PitchDraw.rect(self, Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), FREEZE_STATUS_COLOR)
 
 ## 在角色周围绘制攻击范围：半透明填充加一圈描边，半径与实际攻击范围一致。
+## 透视模式下改由 PitchView 生成贴地 3D 贴花（地面之上、角色之下，角色与墙体按深度遮挡），覆盖层录制时跳过 2D 圆。
 func _draw_attack_range() -> void:
+	if PitchDraw.is_recording(self):
+		return
 	var radius := get_attack_radius()
 	if radius <= 0.0:
 		return
@@ -799,6 +804,8 @@ func move_in_direction(direction: Vector2) -> void:
 		return
 	move_direction = direction.limit_length(1.0)
 	facing = move_direction.normalized()
+	# 重新移动后以移动方向为准，不再保持上一次攻击/技能的静止朝向。
+	_visual_stationary_facing = Vector2.ZERO
 
 ## 行动锁是否是当前唯一的限制且允许按倍率移动；其他位移或强控状态仍阻止移动输入。
 func _allows_action_lock_movement() -> bool:
@@ -829,10 +836,12 @@ func _is_enemy_turret(body: Object) -> bool:
 ## 开始按住蓄力：具体行动锁、冷却门槛与技能回调由动作运行时负责。
 func begin_skill_hold(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
 	var previous_action_direction := _visual_action_direction
+	var previous_stationary_facing := _visual_stationary_facing
 	_record_visual_action_direction(direction)
 	var accepted := _skill_action.begin_hold(slot, direction)
 	if not accepted:
 		_visual_action_direction = previous_action_direction
+		_visual_stationary_facing = previous_stationary_facing
 	return accepted
 
 ## 松开蓄力技能：按已蓄力时间交给技能结算，并结束本次行动锁。
@@ -841,10 +850,12 @@ func release_skill_hold(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
 	if feedback_direction.is_zero_approx():
 		feedback_direction = get_skill_charge_direction(slot)
 	var previous_action_direction := _visual_action_direction
+	var previous_stationary_facing := _visual_stationary_facing
 	_record_visual_action_direction(feedback_direction)
 	var released := _skill_action.release_hold(slot, direction)
 	if not released:
 		_visual_action_direction = previous_action_direction
+		_visual_stationary_facing = previous_stationary_facing
 	return released
 
 
@@ -867,6 +878,7 @@ func set_skill_charge_aim(direction: Vector2) -> void:
 	_skill_action.set_charge_aim(direction)
 	if not direction.is_zero_approx():
 		_visual_action_direction = direction.normalized()
+		_visual_stationary_facing = _visual_action_direction
 
 
 ## 指定蓄力栏位当前实际瞄准方向；未蓄力时返回零向量。
@@ -1316,11 +1328,13 @@ func try_use_skill(slot: int, direction: Vector2 = Vector2.ZERO) -> bool:
 	if skill.uses_hold():
 		return begin_skill_hold(slot, direction)
 	var previous_action_direction := _visual_action_direction
+	var previous_stationary_facing := _visual_stationary_facing
 	_record_visual_action_direction(direction)
 	if skill.activate(self, slot, direction):
 		_on_skill_release_succeeded(slot, skill)
 		return true
 	_visual_action_direction = previous_action_direction
+	_visual_stationary_facing = previous_stationary_facing
 	return false
 
 
@@ -1773,6 +1787,9 @@ func get_visual_facing_direction() -> Vector2:
 		and not _visual_action_direction.is_zero_approx()
 	):
 		return _visual_action_direction
+	# 普通攻击或定向技能释放后，若尚未重新移动，则保持该次攻击/技能朝向，而不是回到最后移动方向。
+	if not _visual_stationary_facing.is_zero_approx():
+		return _visual_stationary_facing
 	return facing.normalized() if not facing.is_zero_approx() else Vector2.RIGHT
 
 
@@ -1818,7 +1835,27 @@ func _resolve_visual_action_direction(direction: Vector2) -> Vector2:
 
 
 func _record_visual_action_direction(direction: Vector2) -> void:
-	_visual_action_direction = _resolve_visual_action_direction(direction)
+	var resolved := _resolve_visual_action_direction(direction)
+	_visual_action_direction = resolved
+	_visual_stationary_facing = resolved
+
+
+## 跳跃、冲刺、冲撞、滚动等位移状态更新前进方向时调用：同步逻辑朝向并清除静止保持的攻击朝向，静止后按位移方向显示。
+func set_motion_facing(direction: Vector2) -> void:
+	if direction.is_zero_approx():
+		return
+	facing = direction
+	_visual_stationary_facing = Vector2.ZERO
+
+
+## 定向技能在释放或飞行期间持续调整攻击朝向时调用：同步逻辑朝向与该次攻击朝向（含静止保持），不改变判定或其他状态。
+func set_attack_facing(direction: Vector2) -> void:
+	if direction.is_zero_approx():
+		return
+	var resolved := direction.normalized()
+	facing = resolved
+	_visual_action_direction = resolved
+	_visual_stationary_facing = resolved
 
 
 ## 当前是否处于跳跃滞空；只读供 3D 表现层计算模型抬升。
@@ -1996,6 +2033,7 @@ func reset_state() -> void:
 	velocity = Vector2.ZERO
 	_visual_aim_direction = Vector2.ZERO
 	_visual_action_direction = Vector2.ZERO
+	_visual_stationary_facing = Vector2.ZERO
 	_strike_cooldown_left = 0.0
 	_strike_grace_left = 0.0
 	_strike_grace_direction = Vector2.ZERO

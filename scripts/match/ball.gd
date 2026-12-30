@@ -16,6 +16,9 @@ const BASE_RADIUS := 8.0
 
 ## 球自身判定圈（碰撞半径）的显示颜色：与玩家攻击范围同风格的黄色圈，仅表现，不参与判定。
 const CONTACT_RANGE_COLOR := Color(1.0, 0.85, 0.1, 1.0)
+## 判定圈填充与描边的不透明度；2D 回退与 PitchView 贴地 3D 贴花共用。
+const CONTACT_RANGE_FILL_ALPHA := 0.12
+const CONTACT_RANGE_OUTLINE_ALPHA := 0.85
 
 ## 球被一次攻击重定向时发出；attacker 为攻击者，可能为空（调试或其他非攻击重定向）。
 signal attacked(attacker: Node)
@@ -255,10 +258,26 @@ func clear_trail() -> void:
 	queue_redraw()
 
 
+## 拖尾只读表现状态：世界坐标采样点与存在时长（旧到新）、保留时长、最大宽度与颜色；供 PitchView 生成 3D 拖尾网格。
+func get_trail_visual_state() -> Dictionary:
+	var max_width := get_radius() * 2.0 * maxf(trail_width_scale, 0.0)
+	return {
+		"enabled": trail_enabled and trail_duration > 0.0 and trail_color.a > 0.0 and max_width > 0.0,
+		"positions": _trail_positions.duplicate(),
+		"ages": _trail_ages.duplicate(),
+		"duration": trail_duration,
+		"max_width": max_width,
+		"color": trail_color,
+	}
+
+
 ## 在球本体图案下方绘制分段渐细、渐淡的拖尾；逐段取方向，碰墙折返时不会扭结。
+## 透视模式下判定圈与拖尾改由 PitchView 生成贴地 3D 贴花/网格（角色与墙体按深度遮挡），覆盖层录制时只保留震荡环等 2D 提示。
 func _draw() -> void:
 	_draw_contact_range()
 	_draw_shock_indicator()
+	if PitchDraw.is_recording(self):
+		return
 	if not trail_enabled or trail_duration <= 0.0 or trail_color.a <= 0.0:
 		return
 	var count := _trail_positions.size()
@@ -300,14 +319,15 @@ func _draw() -> void:
 
 ## 在球周围绘制与玩家攻击范围同风格的黄色判定圈：半透明填充加一圈描边，半径取球自身碰撞半径；仅表现，不参与判定。
 func _draw_contact_range() -> void:
+	# 透视模式下改由 PitchView 生成贴地 3D 贴花（球与角色按深度遮挡），覆盖层录制时跳过 2D 圆。
+	if PitchDraw.is_recording(self):
+		return
 	var radius := get_radius()
 	if radius <= 0.0:
 		return
-	var fill_color := CONTACT_RANGE_COLOR
-	fill_color.a = 0.12
+	var fill_color := Color(CONTACT_RANGE_COLOR, CONTACT_RANGE_FILL_ALPHA)
 	PitchDraw.circle(self, Vector2.ZERO, radius, fill_color)
-	var outline_color := CONTACT_RANGE_COLOR
-	outline_color.a = 0.85
+	var outline_color := Color(CONTACT_RANGE_COLOR, CONTACT_RANGE_OUTLINE_ALPHA)
 	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 40, outline_color, 1.2, true)
 
 

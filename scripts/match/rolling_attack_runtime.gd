@@ -208,7 +208,7 @@ func start(
 	_recovery_duration = maxf(recovery_duration, 0.0)
 	_hit_visual_duration = maxf(hit_visual_duration, 0.0)
 	owner.move_direction = Vector2.ZERO
-	owner.facing = _direction
+	owner.set_motion_facing(_direction)
 	owner.velocity = _direction * speed
 	owner.queue_redraw()
 	return true

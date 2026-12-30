@@ -65,7 +65,7 @@ func _update_player_aim(delta: float) -> void:
 	var max_step := maxf(max_turn_radians_per_second, 0.0) * maxf(delta, 0.0)
 	var turn := clampf(direction.angle_to(desired), -max_step, max_step)
 	direction = direction.rotated(turn).normalized()
-	owner_unit.facing = direction
+	owner_unit.set_attack_facing(direction)
 
 
 func _fire_spike() -> bool:

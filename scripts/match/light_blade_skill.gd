@@ -123,7 +123,7 @@ func _resolve_after_windup(unit: Unit, token: int, attack_direction: Vector2) ->
 		unit.global_position = destination
 		unit.velocity = Vector2.ZERO
 		unit.move_direction = Vector2.ZERO
-		unit.facing = attack_direction
+		unit.set_attack_facing(attack_direction)
 
 
 ## 光之刃前摇高亮原本挂在施放者身上；瞬移前把高亮移回原路径，避免亮显跟着角色跑到落点。

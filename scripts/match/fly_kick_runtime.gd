@@ -158,6 +158,6 @@ func start(
 	_hit_radius_padding = maxf(hit_radius_padding, 0.0)
 	_hit_ids.clear()
 	owner.move_direction = Vector2.ZERO
-	owner.facing = kick_direction
+	owner.set_motion_facing(kick_direction)
 	owner.queue_redraw()
 	return true

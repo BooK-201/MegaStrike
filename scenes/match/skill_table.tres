@@ -1,49 +1,49 @@
-[gd_resource type="Resource" script_class="SkillTable" format=3]
+[gd_resource type="Resource" script_class="SkillTable" format=3 uid="uid://ccoc7qlmma1wo"]
 
-[ext_resource type="Script" path="res://scripts/match/skill_table.gd" id="1_table"]
-[ext_resource type="Script" path="res://scripts/match/skill.gd" id="2_skill"]
-[ext_resource type="Script" path="res://scripts/match/missile_skill.gd" id="3_missile"]
-[ext_resource type="Script" path="res://scripts/match/heavy_punch_skill.gd" id="4_heavy_punch"]
-[ext_resource type="Script" path="res://scripts/match/speed_boost_skill.gd" id="5_speed_boost"]
-[ext_resource type="Script" path="res://scripts/match/jump_skill.gd" id="6_jump"]
-[ext_resource type="Script" path="res://scripts/match/barrier_skill.gd" id="7_barrier"]
-[ext_resource type="Script" path="res://scripts/match/supernova_skill.gd" id="8_supernova"]
-[ext_resource type="Script" path="res://scripts/match/burst_missile_skill.gd" id="9_burst_missile"]
-[ext_resource type="Script" path="res://scripts/match/hook_skill.gd" id="10_hook"]
-[ext_resource type="Script" path="res://scripts/match/volley_skill.gd" id="11_volley"]
-[ext_resource type="Script" path="res://scripts/match/flying_kick_skill.gd" id="12_flying_kick"]
-[ext_resource type="Script" path="res://scripts/match/rocket_charge_skill.gd" id="13_rocket_charge"]
-[ext_resource type="Script" path="res://scripts/match/hammer_swing_skill.gd" id="14_hammer_swing"]
-[ext_resource type="Script" path="res://scripts/match/overdrive_skill.gd" id="15_overdrive"]
-[ext_resource type="Script" path="res://scripts/match/deploy_turret_skill.gd" id="16_deploy_turret"]
-[ext_resource type="Script" path="res://scripts/match/flail_smash_skill.gd" id="17_flail_smash"]
-[ext_resource type="Script" path="res://scripts/match/shield_bash_skill.gd" id="18_shield_bash"]
-[ext_resource type="Script" path="res://scripts/match/ice_spike_skill.gd" id="19_ice_spike"]
-[ext_resource type="Script" path="res://scripts/match/ice_ring_skill.gd" id="20_ice_ring"]
-[ext_resource type="Script" path="res://scripts/match/wind_blade_skill.gd" id="21_wind_blade"]
-[ext_resource type="Script" path="res://scripts/match/heal_bomb_skill.gd" id="22_heal_bomb"]
-[ext_resource type="Script" path="res://scripts/match/ignite_skill.gd" id="23_ignite"]
-[ext_resource type="Script" path="res://scripts/match/light_blade_skill.gd" id="24_light_blade"]
-[ext_resource type="Script" path="res://scripts/match/slime_launch_skill.gd" id="25_slime_launch"]
-[ext_resource type="Script" path="res://scripts/match/slime_bounce_skill.gd" id="26_slime_bounce"]
-[ext_resource type="Script" path="res://scripts/match/slime_summon_profile.gd" id="27_slime_summon_profile"]
-[ext_resource type="Script" path="res://scripts/match/balloon_skill.gd" id="28_balloon"]
-[ext_resource type="Script" path="res://scripts/match/spring_jump_skill.gd" id="29_spring_jump"]
-[ext_resource type="Script" path="res://scripts/match/boomerang_ring_skill.gd" id="30_boomerang_ring"]
-[ext_resource type="Script" path="res://scripts/match/rolling_attack_skill.gd" id="31_rolling_attack"]
-[ext_resource type="Script" path="res://scripts/match/tofu_fortress_skill.gd" id="32_tofu_fortress"]
-[ext_resource type="Script" path="res://scripts/match/cloud_hand_skill.gd" id="33_cloud_hand"]
-[ext_resource type="Script" path="res://scripts/match/sweep_leg_skill.gd" id="34_sweep_leg"]
-[ext_resource type="Script" path="res://scripts/match/butterfly_dance_skill.gd" id="35_butterfly_dance"]
-[ext_resource type="Script" path="res://scripts/match/laser_skill.gd" id="36_laser"]
-[ext_resource type="Script" path="res://scripts/match/lightning_strike_skill.gd" id="37_lightning_strike"]
-[ext_resource type="Script" path="res://scripts/match/summon_dog_skill.gd" id="38_summon_dog"]
-[ext_resource type="Script" path="res://scripts/match/bat_swarm_skill.gd" id="39_bat_swarm"]
-[ext_resource type="Script" path="res://scripts/match/wind_bomb_skill.gd" id="40_wind_bomb"]
-[ext_resource type="Texture2D" path="res://assets/ui/skills/festival_balloon.png" id="41_festival_balloon_icon"]
-[ext_resource type="Script" path="res://scripts/match/star_fall_skill.gd" id="42_star_fall"]
-[ext_resource type="Script" path="res://scripts/match/shock_enchant_skill.gd" id="43_shock_enchant"]
-[ext_resource type="Script" path="res://scripts/match/rolling_log_skill.gd" id="44_rolling_log"]
+[ext_resource type="Script" uid="uid://bsf1tl8k3m2ku" path="res://scripts/match/skill_table.gd" id="1_table"]
+[ext_resource type="Script" uid="uid://ch70yemd5q2do" path="res://scripts/match/skill.gd" id="2_skill"]
+[ext_resource type="Script" uid="uid://dm0q1tgxi2ogi" path="res://scripts/match/missile_skill.gd" id="3_missile"]
+[ext_resource type="Script" uid="uid://cf5uceux7q1i2" path="res://scripts/match/heavy_punch_skill.gd" id="4_heavy_punch"]
+[ext_resource type="Script" uid="uid://drdm2orh5tjx5" path="res://scripts/match/speed_boost_skill.gd" id="5_speed_boost"]
+[ext_resource type="Script" uid="uid://c4mymh1gw66sg" path="res://scripts/match/jump_skill.gd" id="6_jump"]
+[ext_resource type="Script" uid="uid://rcukbdk2oh22" path="res://scripts/match/barrier_skill.gd" id="7_barrier"]
+[ext_resource type="Script" uid="uid://dwv8gvx0arg8q" path="res://scripts/match/supernova_skill.gd" id="8_supernova"]
+[ext_resource type="Script" uid="uid://bd80vud0f1lcq" path="res://scripts/match/burst_missile_skill.gd" id="9_burst_missile"]
+[ext_resource type="Script" uid="uid://cva436h6n3o4s" path="res://scripts/match/hook_skill.gd" id="10_hook"]
+[ext_resource type="Script" uid="uid://do3fkh58vfjfi" path="res://scripts/match/volley_skill.gd" id="11_volley"]
+[ext_resource type="Script" uid="uid://bbxtqt3ulrhn1" path="res://scripts/match/flying_kick_skill.gd" id="12_flying_kick"]
+[ext_resource type="Script" uid="uid://c7osrqpnqjs0v" path="res://scripts/match/rocket_charge_skill.gd" id="13_rocket_charge"]
+[ext_resource type="Script" uid="uid://bm8ip1inw6kde" path="res://scripts/match/hammer_swing_skill.gd" id="14_hammer_swing"]
+[ext_resource type="Script" uid="uid://dg0mws8yocmkm" path="res://scripts/match/overdrive_skill.gd" id="15_overdrive"]
+[ext_resource type="Script" uid="uid://dpuahb3eyv0bp" path="res://scripts/match/deploy_turret_skill.gd" id="16_deploy_turret"]
+[ext_resource type="Script" uid="uid://bi8m4jxuuydrb" path="res://scripts/match/flail_smash_skill.gd" id="17_flail_smash"]
+[ext_resource type="Script" uid="uid://nw56g6rpn5pc" path="res://scripts/match/shield_bash_skill.gd" id="18_shield_bash"]
+[ext_resource type="Script" uid="uid://bc0sr18jala8x" path="res://scripts/match/ice_spike_skill.gd" id="19_ice_spike"]
+[ext_resource type="Script" uid="uid://dq7r40nvka37" path="res://scripts/match/ice_ring_skill.gd" id="20_ice_ring"]
+[ext_resource type="Script" uid="uid://b7281i8u3s6gg" path="res://scripts/match/wind_blade_skill.gd" id="21_wind_blade"]
+[ext_resource type="Script" uid="uid://bh074nl4pkfvp" path="res://scripts/match/heal_bomb_skill.gd" id="22_heal_bomb"]
+[ext_resource type="Script" uid="uid://bawxjo3hj6geb" path="res://scripts/match/ignite_skill.gd" id="23_ignite"]
+[ext_resource type="Script" uid="uid://cs0amlseil1jr" path="res://scripts/match/light_blade_skill.gd" id="24_light_blade"]
+[ext_resource type="Script" uid="uid://ns1f4pbwuomi" path="res://scripts/match/slime_launch_skill.gd" id="25_slime_launch"]
+[ext_resource type="Script" uid="uid://cthfcm8skqmu8" path="res://scripts/match/slime_bounce_skill.gd" id="26_slime_bounce"]
+[ext_resource type="Script" uid="uid://dlyg0psn1qwn6" path="res://scripts/match/slime_summon_profile.gd" id="27_slime_summon_profile"]
+[ext_resource type="Script" uid="uid://8vbqp58gbtsv" path="res://scripts/match/balloon_skill.gd" id="28_balloon"]
+[ext_resource type="Script" uid="uid://brd2g6f14dstd" path="res://scripts/match/spring_jump_skill.gd" id="29_spring_jump"]
+[ext_resource type="Script" uid="uid://bnyxj45hwf35x" path="res://scripts/match/boomerang_ring_skill.gd" id="30_boomerang_ring"]
+[ext_resource type="Script" uid="uid://cbhwoiwbplow" path="res://scripts/match/rolling_attack_skill.gd" id="31_rolling_attack"]
+[ext_resource type="Script" uid="uid://ny16fhir5kaw" path="res://scripts/match/tofu_fortress_skill.gd" id="32_tofu_fortress"]
+[ext_resource type="Script" uid="uid://dkemhv0lg65ar" path="res://scripts/match/cloud_hand_skill.gd" id="33_cloud_hand"]
+[ext_resource type="Script" uid="uid://b05eah3rrj54k" path="res://scripts/match/sweep_leg_skill.gd" id="34_sweep_leg"]
+[ext_resource type="Script" uid="uid://3flwvisq88kt" path="res://scripts/match/butterfly_dance_skill.gd" id="35_butterfly_dance"]
+[ext_resource type="Script" uid="uid://bcf3awyhyn01k" path="res://scripts/match/laser_skill.gd" id="36_laser"]
+[ext_resource type="Script" uid="uid://cqsiasovuqjvr" path="res://scripts/match/lightning_strike_skill.gd" id="37_lightning_strike"]
+[ext_resource type="Script" uid="uid://6v5rxu1k8ydl" path="res://scripts/match/summon_dog_skill.gd" id="38_summon_dog"]
+[ext_resource type="Script" uid="uid://dpgmnapk4xky0" path="res://scripts/match/bat_swarm_skill.gd" id="39_bat_swarm"]
+[ext_resource type="Script" uid="uid://cbhudyo8q0kjk" path="res://scripts/match/wind_bomb_skill.gd" id="40_wind_bomb"]
+[ext_resource type="Texture2D" uid="uid://b47y6cgkq5u0x" path="res://assets/ui/skills/festival_balloon.png" id="41_festival_balloon_icon"]
+[ext_resource type="Script" uid="uid://jcikshu4o3yg" path="res://scripts/match/star_fall_skill.gd" id="42_star_fall"]
+[ext_resource type="Script" uid="uid://dr83wqciqjli0" path="res://scripts/match/shock_enchant_skill.gd" id="43_shock_enchant"]
+[ext_resource type="Script" uid="uid://ckc4frkqy7ptb" path="res://scripts/match/rolling_log_skill.gd" id="44_rolling_log"]
 
 [sub_resource type="Resource" id="Resource_missile"]
 resource_name = "飞弹"
@@ -51,7 +51,6 @@ script = ExtResource("3_missile")
 projectile_speed = 300.0
 max_distance = 300.0
 id = &"missile"
-rarity = 0
 name = "飞弹"
 cooldown = 6.0
 icon_color = Color(0.72, 0.36, 0.12, 1)
@@ -68,7 +67,6 @@ windup_time = 0.34999999997671694
 reach = 60.0
 width = 40.0
 id = &"heavy_punch"
-rarity = 0
 name = "重拳"
 cooldown = 6.0
 icon_color = Color(0.62, 0.2, 0.22, 1)
@@ -83,7 +81,6 @@ resource_name = "加速"
 script = ExtResource("5_speed_boost")
 duration = 6.0
 id = &"speed_boost"
-rarity = 0
 name = "加速"
 cooldown = 8.0
 icon_color = Color(0.16, 0.5, 0.3, 1)
@@ -94,7 +91,6 @@ description = "角色获得长时间加速"
 resource_name = "跳跃"
 script = ExtResource("6_jump")
 id = &"jump"
-rarity = 0
 name = "跳跃"
 cooldown = 4.0
 icon_color = Color(0.18, 0.35, 0.7, 1)
@@ -107,7 +103,6 @@ script = ExtResource("7_barrier")
 barrier_length = 67.0
 barrier_thickness = 7.0
 id = &"barrier"
-rarity = 0
 name = "屏障"
 cooldown = 11.0
 icon_color = Color(0.15, 0.48, 0.58, 1)
@@ -120,12 +115,12 @@ script = ExtResource("8_supernova")
 charge_time = 1.800000000046566
 min_radius = 20.0
 id = &"supernova"
-rarity = 2
 name = "超新星"
 cooldown = 20.0
 icon_color = Color(0.75, 0.45, 0.85, 1)
 tags = Array[StringName]([&"近战", &"重攻击", &"爆炸"])
 description = "蓄力产生强力爆炸"
+rarity = 2
 base_damage = 150.0
 damage_multiplier = 0.5
 knockback_multiplier = 2.0
@@ -136,12 +131,12 @@ script = ExtResource("9_burst_missile")
 max_distance = 300.0
 explosion_radius = 30.0
 id = &"burst_missile"
-rarity = 1
 name = "爆裂飞弹"
 cooldown = 17.0
 icon_color = Color(0.85, 0.3, 0.18, 1)
 tags = Array[StringName]([&"投射物", &"重攻击", &"爆炸"])
 description = "射出一发爆裂飞弹，在击中处爆炸"
+rarity = 1
 base_damage = 80.0
 damage_multiplier = 0.5
 knockback_multiplier = 2.0
@@ -152,12 +147,12 @@ script = ExtResource("10_hook")
 projectile_speed = 650.0
 deceleration = 880.0
 id = &"hook"
-rarity = 1
 name = "钩子"
 cooldown = 10.0
 icon_color = Color(0.3, 0.65, 0.35, 1)
 tags = Array[StringName]([&"投射物", &"重攻击"])
 description = "扔出一个逐渐减速的钩子，把敌人或球拉向自己"
+rarity = 1
 base_damage = 20.0
 knockback_multiplier = 4.0
 
@@ -168,7 +163,6 @@ shot_interval = 0.09999999997671694
 projectile_speed = 300.0
 max_distance = 150.0
 id = &"volley"
-rarity = 0
 name = "连射"
 cooldown = 8.0
 icon_color = Color(0.8, 0.55, 0.2, 1)
@@ -185,12 +179,12 @@ kick_speed = 200.0
 kick_duration = 0.4499999999534338
 hit_radius_padding = 5.0
 id = &"flying_kick"
-rarity = 1
 name = "飞踢"
 cooldown = 10.0
 icon_color = Color(0.9, 0.65, 0.35, 1)
 tags = Array[StringName]([&"位移", &"近战", &"重攻击", &"拳脚"])
 description = "角色向前飞踢，重击路径上的球和敌人"
+rarity = 1
 base_damage = 40.0
 damage_multiplier = 0.5
 knockback_multiplier = 1.5
@@ -202,12 +196,12 @@ windup_time = 0.34999999997671694
 acceleration_time = 0.5999999999767169
 wall_slam_stun_duration = 1.0
 id = &"rocket_charge"
-rarity = 2
 name = "火箭冲撞"
 cooldown = 8.0
 icon_color = Color(0.82, 0.34, 0.16, 1)
 tags = Array[StringName]([&"位移", &"近战", &"得分"])
 description = "角色向前推进冲刺，撞飞路径上的敌人，命中敌人后的强力冲击甚至可以冲破球门"
+rarity = 2
 base_damage = 150.0
 knockback_multiplier = 0.0
 
@@ -218,12 +212,12 @@ windup_time = 0.5
 windup_move_speed_multiplier = 0.5
 reach = 50.0
 id = &"hammer_swing"
-rarity = 1
 name = "重锤挥击"
 cooldown = 8.0
 icon_color = Color(0.55, 0.27, 0.2, 1)
 tags = Array[StringName]([&"近战", &"重攻击"])
 description = "蓄力挥出重锤，重击前方扇形范围"
+rarity = 1
 base_damage = 50.0
 damage_multiplier = 0.5999999999767169
 knockback_multiplier = 1.5
@@ -236,23 +230,23 @@ heat_gain_on_ball_hit = 5.0
 activation_cost = 30.0
 speed_multiplier = 2.0
 id = &"overdrive"
-rarity = 2
 name = "过载加速"
 icon_color = Color(0.95, 0.58, 0.16, 1)
 tags = Array[StringName]([&"加速", &"过载"])
 description = "消耗热量获得强效加速。热量可随时间增长，也可以通过击球获得"
+rarity = 2
 
 [sub_resource type="Resource" id="Resource_deploy_turret"]
 resource_name = "召唤炮台"
 script = ExtResource("16_deploy_turret")
 placement_radius = 1.0
 id = &"deploy_turret"
-rarity = 2
 name = "召唤炮台"
 cooldown = 8.0
 icon_color = Color(0.66, 0.5, 0.24, 1)
 tags = Array[StringName]([&"创造物"])
 description = "在前方召唤一个炮台，启动后自动发射迷你飞弹攻击最近的目标"
+rarity = 2
 base_damage = 10.0
 damage_multiplier = 0.19999999995343387
 knockback_multiplier = 0.5
@@ -265,12 +259,12 @@ offset_distance = 80.0
 radius = 18.0
 strip_width = 10.0
 id = &"flail_smash"
-rarity = 1
 name = "摆锤击"
 cooldown = 7.0
 icon_color = Color(0.52, 0.26, 0.5, 1)
 tags = Array[StringName]([&"近战", &"重攻击"])
 description = "站定挥动链锤，重击前方一定距离范围的敌人"
+rarity = 1
 base_damage = 40.0
 damage_multiplier = 0.5
 knockback_multiplier = 1.5
@@ -280,12 +274,12 @@ resource_name = "盾击"
 script = ExtResource("18_shield_bash")
 barrier_length = 60.0
 id = &"shield_bash"
-rarity = 1
 name = "盾击"
 cooldown = 6.0
 icon_color = Color(0.26, 0.5, 0.65, 1)
 tags = Array[StringName]([&"屏障", &"位移"])
 description = "展开一面屏障向前冲刺，可以阻挡球和投射物"
+rarity = 1
 
 [sub_resource type="Resource" id="Resource_ice_spike"]
 resource_name = "冰锥"
@@ -294,12 +288,12 @@ charge_time = 0.40000000002328306
 freeze_duration = 2.0
 freeze_slow = 0.5
 id = &"ice_spike"
-rarity = 2
 name = "冰锥"
 cooldown = 8.0
 icon_color = Color(0.32, 0.68, 0.92, 1)
 tags = Array[StringName]([&"投射物", &"重攻击", &"蓄力", &"减益"])
 description = "蓄力咏唱，最多可以射出三枚冰锥，冰锥将会使命中的敌人冰冻减速"
+rarity = 2
 base_damage = 20.0
 damage_multiplier = 0.40000000002328306
 knockback_multiplier = 1.43
@@ -311,12 +305,12 @@ throw_speed = 300.0
 freeze_duration = 3.0
 freeze_slow = 0.5
 id = &"ice_ring"
-rarity = 1
 name = "寒冰环"
 cooldown = 9.0
 icon_color = Color(0.42, 0.75, 0.96, 1)
 tags = Array[StringName]([&"投射物", &"减益"])
 description = "投掷出一个寒冰环，寒冰环将会持续产生范围冰冻冲击，可以冰冻减速范围内的敌人"
+rarity = 1
 base_damage = 5.0
 damage_multiplier = 0.09999999997671694
 knockback_multiplier = 0.5
@@ -326,7 +320,6 @@ resource_name = "风刃"
 script = ExtResource("21_wind_blade")
 max_distance = 200.0
 id = &"wind_blade"
-rarity = 0
 name = "风刃"
 cooldown = 4.0
 icon_color = Color(0.32, 0.76, 0.59, 1)
@@ -342,12 +335,12 @@ script = ExtResource("22_heal_bomb")
 heal_amount = 60.0
 pulse_radius = 68.0
 id = &"heal_bomb"
-rarity = 2
 name = "治疗弹"
 cooldown = 11.0
 icon_color = Color(0.35, 0.78, 0.5, 1)
 tags = Array[StringName]([&"投射物", &"重攻击", &"追踪"])
 description = "发射一枚追踪治疗弹，击中队友产生治疗冲击"
+rarity = 2
 base_damage = 20.0
 damage_multiplier = 0.19999999995343387
 knockback_multiplier = 3.14
@@ -356,12 +349,12 @@ knockback_multiplier = 3.14
 resource_name = "点火"
 script = ExtResource("23_ignite")
 id = &"ignite"
-rarity = 1
 name = "点火"
 cooldown = 5.0
 icon_color = Color(0.92, 0.46, 0.16, 1)
 tags = Array[StringName]([&"投射物", &"穿透"])
 description = "发射一团小火球，可以点燃敌人，无法推动球"
+rarity = 1
 base_damage = 10.0
 damage_multiplier = 0.09999999997671694
 knockback_multiplier = 0.5
@@ -371,12 +364,12 @@ resource_name = "光之刃"
 script = ExtResource("24_light_blade")
 reach = 125.0
 id = &"light_blade"
-rarity = 1
 name = "光之刃"
 cooldown = 12.0
 icon_color = Color(0.95, 0.8, 0.35, 1)
 tags = Array[StringName]([&"近战", &"重攻击", &"位移"])
 description = "蓄力斩出光之刃，移动到前方并且对路径上的敌人产生重击"
+rarity = 1
 base_damage = 40.0
 knockback_multiplier = 2.0
 
@@ -396,12 +389,12 @@ script = ExtResource("26_slime_bounce")
 summon_profile = SubResource("Resource_slime_summon_profile")
 jump_duration = 0.40000000002328306
 id = &"slime_bounce"
-rarity = 2
 name = "史莱姆弹跳"
 cooldown = 4.5
 icon_color = Color(0.38, 0.76, 0.46, 1)
 tags = Array[StringName]([&"位移", &"召唤"])
 description = "留下一团史莱姆召唤物，同时跳跃到指定地点，可以越过障碍"
+rarity = 2
 
 [sub_resource type="Resource" id="Resource_slime_launch"]
 resource_name = "史莱姆弹射"
@@ -410,12 +403,12 @@ projectile_speed = 300.0
 max_distance = 150.0
 summon_profile = SubResource("Resource_slime_summon_profile")
 id = &"slime_launch"
-rarity = 2
 name = "史莱姆弹射"
 cooldown = 6.0
 icon_color = Color(0.36, 0.78, 0.5, 1)
 tags = Array[StringName]([&"投射物", &"召唤", &"重攻击"])
 description = "扔出一团史莱姆召唤物重击敌人"
+rarity = 2
 base_damage = 20.0
 damage_multiplier = 0.19999999995343387
 knockback_multiplier = 3.14
@@ -429,13 +422,13 @@ max_radius = 50.0
 max_health = 10.0
 health_decay_per_second = 0.0
 id = &"festival_balloon"
-rarity = 2
 name = "礼花气球"
 cooldown = 7.0
 icon_color = Color(0.93, 0.44, 0.62, 1)
 icon_texture = ExtResource("41_festival_balloon_icon")
 tags = Array[StringName]([&"召唤", &"爆炸"])
 description = "朝前方放出一只缓慢飘行的气球召唤物，随时间变大，到时爆炸，体型越大威力越强"
+rarity = 2
 damage_multiplier = 3.0
 knockback_multiplier = 0.5
 
@@ -445,12 +438,12 @@ script = ExtResource("29_spring_jump")
 hop_duration = 1.0
 landing_radius = 30.0
 id = &"spring_jump"
-rarity = 2
 name = "弹簧跳跃"
 cooldown = 10.0
 icon_color = Color(0.95, 0.72, 0.26, 1)
 tags = Array[StringName]([&"位移", &"近战"])
 description = "沿瞄准方向短距离连跳三次，落地产生范围轻攻击，可以在空中改变方向"
+rarity = 2
 base_damage = 10.0
 damage_multiplier = 0.5
 knockback_multiplier = 1.5
@@ -463,12 +456,12 @@ return_speed = 200.0
 max_distance = 200.0
 ring_radius = 15.0
 id = &"boomerang_ring"
-rarity = 1
 name = "回旋彩圈"
 cooldown = 12.0
 icon_color = Color(0.78, 0.42, 0.9, 1)
 tags = Array[StringName]([&"投射物", &"穿透"])
 description = "朝前方抛出会折返的彩圈，对路径上的球和敌人产生轻击"
+rarity = 1
 base_damage = 20.0
 damage_multiplier = 0.30000000004656613
 knockback_multiplier = 2.0
@@ -479,12 +472,12 @@ script = ExtResource("31_rolling_attack")
 roll_speed = 100.0
 roll_duration = 0.8000000000465661
 id = &"rolling_attack"
-rarity = 2
 name = "滚动出击"
 cooldown = 7.0
 icon_color = Color(0.72, 0.5, 0.28, 1)
 tags = Array[StringName]([&"位移", &"近战", &"重攻击"])
 description = "朝前方缓慢滚动前进，撞击到目标产生范围重击同时停球"
+rarity = 2
 base_damage = 40.0
 damage_multiplier = 0.6999999999534339
 knockback_multiplier = 3.71
@@ -497,12 +490,12 @@ barrier_radius = 10.0
 arc_degrees = 60.0
 lifetime = 4.0
 id = &"tofu_fortress"
-rarity = 2
 name = "豆腐要塞"
 cooldown = 18.0
 icon_color = Color(0.82, 0.68, 0.42, 1)
 tags = Array[StringName]([&"屏障"])
 description = "朝前方抛出一排豆腐锅形成防线，豆腐锅可以阻挡球和投射物"
+rarity = 2
 base_damage = 40.0
 damage_multiplier = 0.5
 knockback_multiplier = 0.5
@@ -513,7 +506,6 @@ script = ExtResource("33_cloud_hand")
 reach = 40.0
 width = 40.0
 id = &"cloud_hand"
-rarity = 0
 name = "云手"
 cooldown = 5.0
 icon_color = Color(0.62, 0.2, 0.22, 1)
@@ -529,7 +521,6 @@ script = ExtResource("34_sweep_leg")
 windup_time = 0.34999999997671694
 reach_multiplier = 4.0
 id = &"sweep_leg"
-rarity = 0
 name = "扫堂腿"
 cooldown = 8.0
 icon_color = Color(0.55, 0.27, 0.2, 1)
@@ -544,23 +535,23 @@ radius = 180.0
 speed_multiplier = 2.0
 duration = 2.0
 id = &"butterfly_dance"
-rarity = 1
 name = "蝶舞"
 cooldown = 12.0
 icon_color = Color(0.9, 0.48, 0.72, 1)
 tags = Array[StringName]([&"增益", &"加速"])
 description = "大范围内己方队伍所有人获得短时间强力加速"
+rarity = 1
 
 [sub_resource type="Resource" id="Resource_laser"]
 resource_name = "激光"
 script = ExtResource("36_laser")
 id = &"laser"
-rarity = 1
 name = "激光"
 cooldown = 9.0
 icon_color = Color(0.92, 0.28, 0.34, 1)
 tags = Array[StringName]([&"重攻击"])
 description = "站定射出一发细长激光，重击敌人，可以穿透墙壁"
+rarity = 1
 base_damage = 30.0
 damage_multiplier = 0.5
 knockback_multiplier = 4.29
@@ -574,12 +565,12 @@ chain_radius = 60.0
 chain_base_damage = 10.0
 chain_damage_multiplier = 0.19999999995343387
 id = &"lightning_strike"
-rarity = 1
 name = "闪电冲击"
 cooldown = 8.0
 icon_color = Color(0.36, 0.66, 0.95, 1)
 tags = Array[StringName]([&"投射物", &"重攻击"])
 description = "射出一道闪电，重击命中的敌人，并对周围的敌人造成连锁轻击"
+rarity = 1
 base_damage = 30.0
 knockback_multiplier = 0.5
 
@@ -587,12 +578,12 @@ knockback_multiplier = 0.5
 resource_name = "召唤狗狗"
 script = ExtResource("38_summon_dog")
 id = &"summon_dog"
-rarity = 2
 name = "召唤狗狗"
 cooldown = 16.0
 icon_color = Color(0.78, 0.56, 0.3, 1)
 tags = Array[StringName]([&"召唤"])
 description = "站定召唤一只狗狗召唤物，狗狗召唤物会一直追球跑，同时只能存在一只"
+rarity = 2
 
 [sub_resource type="Resource" id="Resource_bat_swarm"]
 resource_name = "蝙蝠群"
@@ -600,12 +591,12 @@ script = ExtResource("39_bat_swarm")
 lifetime = 0.5
 projectile_width = 30.0
 id = &"bat_swarm"
-rarity = 2
 name = "蝙蝠群"
 cooldown = 9.0
 icon_color = Color(0.45, 0.24, 0.62, 1)
 tags = Array[StringName]([&"投射物", &"穿透", &"吸血"])
 description = "朝前方射出一群蝙蝠，蝙蝠穿透墙壁和屏障，轻击敌人并吸血"
+rarity = 2
 base_damage = 60.0
 damage_multiplier = 0.40000000002328306
 knockback_multiplier = 0.19999999995343387
@@ -616,7 +607,6 @@ script = ExtResource("40_wind_bomb")
 max_distance = 300.0
 explosion_radius = 40.0
 id = &"wind_bomb"
-rarity = 0
 name = "风弹"
 cooldown = 5.0
 icon_color = Color(0.45, 0.85, 0.72, 1)
@@ -629,19 +619,19 @@ knockback_multiplier = 1.43
 [sub_resource type="Resource" id="Resource_star_fall"]
 resource_name = "星坠"
 script = ExtResource("42_star_fall")
-arc_angle_deg = 12.5
-arc_thickness = 14.0
-launch_speed = 900.0
-max_distance = 200.0
+arc_thickness = 8.0
+launch_speed = 400.0
+max_distance = 100.0
 release_speed_ratio = 0.1
+stop_speed_ratio = 0.0
 id = &"star_fall"
-rarity = 2
 name = "星坠"
 cooldown = 9.0
 icon_color = Color(0.98, 0.86, 0.45, 1)
 tags = Array[StringName]([&"穿透", &"重攻击"])
 description = "站定向前推出一道弧形冲击，穿透墙壁和屏障，重击沿途敌人并击飞球，越远越宽、越慢"
-base_damage = 40.0
+rarity = 2
+base_damage = 50.0
 damage_multiplier = 0.5
 knockback_multiplier = 2.0
 
@@ -651,15 +641,15 @@ script = ExtResource("43_shock_enchant")
 kick_speed_multiplier = 2.0
 shock_radius = 40.0
 id = &"shock_enchant"
-rarity = 2
 name = "震荡附魔"
 cooldown = 10.0
 icon_color = Color(0.58, 0.42, 0.9, 1)
 tags = Array[StringName]([&"增益", &"重攻击"])
 description = "下次击球获得强化，产生重攻击冲击波并且给球附魔一层震荡"
-base_damage = 18.0
+rarity = 2
+base_damage = 15.0
 damage_multiplier = 0.35
-knockback_multiplier = 3.0
+knockback_multiplier = 2.0
 
 [sub_resource type="Resource" id="Resource_rolling_log"]
 resource_name = "滚木"
@@ -671,12 +661,12 @@ roll_speed = 150.0
 log_radius = 8.0
 log_length = 52.0
 id = &"rolling_log"
-rarity = 2
 name = "滚木"
 cooldown = 5.0
 icon_color = Color(0.62, 0.45, 0.28, 1)
 tags = Array[StringName]([&"蓄力"])
 description = "按住原地蓄力，向前扔出一根滚木；蓄力越久滚得越远，不受屏障阻挡、撞墙停止，沿途反复重击敌人并击飞球"
+rarity = 2
 base_damage = 18.0
 damage_multiplier = 0.35
 knockback_multiplier = 1.57

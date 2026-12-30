@@ -389,6 +389,7 @@ var _cheat_root: Control
 var _cheat_panel: PanelContainer
 var _cheat_panel_label: Label
 var _cheat_view_status_label: Label
+var _cheat_art_status_label: Label
 ## 调试面板的视角滑块与数值标签：键为 pitch / fov / margin_h / margin_v / zoom。
 var _cheat_view_sliders := {}
 var _cheat_view_value_labels := {}
@@ -1325,6 +1326,32 @@ func _build_cheat_panel() -> void:
 	_cheat_view_status_label.add_theme_color_override("font_color", Color(0.66, 0.76, 0.9, 1.0))
 	layout.add_child(_cheat_view_status_label)
 
+	var art_row := HBoxContainer.new()
+	art_row.name = "CheatArtButtons"
+	art_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art_row.add_theme_constant_override("separation", 6)
+	layout.add_child(art_row)
+
+	var art_button := Button.new()
+	art_button.name = "CheatArtReload"
+	art_button.text = "重载美术资源（贴图/动作/模型）"
+	art_button.focus_mode = Control.FOCUS_NONE
+	art_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	art_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	art_button.add_theme_font_size_override("font_size", 12)
+	art_button.pressed.connect(_on_cheat_reload_art_pressed)
+	art_row.add_child(art_button)
+
+	_cheat_art_status_label = Label.new()
+	_cheat_art_status_label.name = "CheatArtStatus"
+	_cheat_art_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cheat_art_status_label.text = "改完美术后点重载：贴图直接读源图，模型与动作需先完成 Godot 导入（--import）"
+	_cheat_art_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_cheat_art_status_label.custom_minimum_size = Vector2(320.0, 0.0)
+	_cheat_art_status_label.add_theme_font_size_override("font_size", 11)
+	_cheat_art_status_label.add_theme_color_override("font_color", Color(0.66, 0.76, 0.9, 1.0))
+	layout.add_child(_cheat_art_status_label)
+
 	_set_cheat_view_sliders_from(_cheat_view_defaults)
 	_update_cheat_view_value_texts()
 	_layout_cheat_panel()
@@ -1584,6 +1611,65 @@ func _set_cheat_view_status(text: String, is_error: bool) -> void:
 	_layout_cheat_panel()
 
 
+## 调试面板“重载美术资源”按钮：重新读取贴图、技能图标、角色头像与角色模型/动作，并刷新本场表现与结果提示。
+func _on_cheat_reload_art_pressed() -> void:
+	var result := reload_art_assets()
+	var parts := PackedStringArray()
+	if bool(result.get("theme_textures", false)):
+		parts.append("球场贴图")
+	if int(result.get("skill_icons", 0)) > 0:
+		parts.append("技能图标")
+	if int(result.get("portraits", 0)) > 0:
+		parts.append("角色头像")
+	var model_reloaded := bool(result.get("model", false))
+	if model_reloaded:
+		parts.append("角色模型与动作")
+	if not model_reloaded:
+		_set_cheat_art_status("模型重载失败：请先完成 Godot 导入（--import）后再点重载；贴图已读取源文件", true)
+	elif parts.is_empty():
+		_set_cheat_art_status("模型已重新载入，但没有找到可重载的贴图", false)
+	else:
+		_set_cheat_art_status("已重载美术资源：%s" % "、".join(parts), false)
+
+
+func _set_cheat_art_status(text: String, is_error: bool) -> void:
+	if _cheat_art_status_label == null or not is_instance_valid(_cheat_art_status_label):
+		return
+	_cheat_art_status_label.text = text
+	_cheat_art_status_label.add_theme_color_override(
+		"font_color", Color(1.0, 0.55, 0.5, 1.0) if is_error else Color(0.66, 0.76, 0.9, 1.0))
+	_layout_cheat_panel()
+
+
+## 开发期调试用：重新读取美术资源（球场主题贴图、技能图标、角色头像、史莱姆模型与动作），并刷新本场主题材质与场上角色模型；
+## 不重启游戏、不改玩法状态与数值。
+func reload_art_assets() -> Dictionary:
+	var theme_textures_reloaded := false
+	var models_rebuilt := 0
+	if _perspective_view != null and is_instance_valid(_perspective_view):
+		theme_textures_reloaded = _perspective_view.reload_theme_textures()
+	var skill_icons_reloaded := 0
+	if SKILL_TABLE != null:
+		for skill in SKILL_TABLE.skills:
+			if skill != null and skill.reload_fallback_icon_texture():
+				skill_icons_reloaded += 1
+	var portraits_reloaded := 0
+	if enemy_table != null:
+		for template in enemy_table.characters:
+			if template != null and template.reload_fallback_portrait_texture():
+				portraits_reloaded += 1
+	var model_reloaded := SlimeUnitVisual.reload_model_resource()
+	if model_reloaded and _perspective_view != null and is_instance_valid(_perspective_view):
+		models_rebuilt = _perspective_view.reload_character_models()
+	return {
+		"theme_textures": theme_textures_reloaded,
+		"skill_icons": skill_icons_reloaded,
+		"portraits": portraits_reloaded,
+		"model": model_reloaded,
+		"models_rebuilt": models_rebuilt,
+	}
+
+
 func _on_cheat_panel_mouse_entered() -> void:
 	_set_cheat_panel_player_input_suppressed(true)
 
@@ -1827,10 +1913,10 @@ func _prepare_preview_state() -> void:
 		# 正式流程暂停转场期间仍由相机自身更新画布变换；比赛实体仍随场景树暂停冻结。
 		camera.process_mode = Node.PROCESS_MODE_ALWAYS
 	_freeze_entities()
-	# 准备阶段所有角色默认朝右；开局移动后由真实输入/AI 更新朝向。
+	# 准备阶段双方相向站位：我方在左半场朝右面向敌方，敌方在右半场朝左面向我方；开赛后由真实输入/AI 更新朝向。
 	for unit in _units:
 		if unit != null and is_instance_valid(unit):
-			unit.facing = Vector2.RIGHT
+			_face_opponent(unit)
 	_set_match_hud_visible(false)
 	set_physics_process(false)
 	# 进入准备界面时立即同步一次 3D 表现，角色当帧出现而不是等下一帧。
@@ -2290,8 +2376,8 @@ func _freeze_preview_units() -> void:
 		if unit == null or not is_instance_valid(unit):
 			continue
 		unit.reset_state()
-		# 准备阶段的角色预览默认朝右；开局移动后由真实输入/AI 更新朝向。
-		unit.facing = Vector2.RIGHT
+		# 准备阶段的角色预览按队伍相向站位；开局移动后由真实输入/AI 更新朝向。
+		_face_opponent(unit)
 		unit.set_physics_process(false)
 
 
@@ -2356,6 +2442,7 @@ func _snap_entities_to_spawns() -> void:
 		if spawn != null:
 			unit.global_position = spawn.global_position
 		unit.reset_state()
+		_face_opponent(unit)
 		unit.set_physics_process(false)
 
 
@@ -2654,6 +2741,13 @@ func _play_intro_zoom() -> void:
 			duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
+## 开赛/开球前双方相向站位：我方在左半场朝右面向敌方，敌方在右半场朝左面向我方。
+func _face_opponent(unit: Unit) -> void:
+	if unit == null or not is_instance_valid(unit):
+		return
+	unit.facing = Vector2.RIGHT if unit.team == Unit.TEAM_OWN else Vector2.LEFT
+
+
 ## 冻结球与所有单位：停止物理处理并清空运动状态，开球回位与倒计时期间使用。
 func _freeze_entities() -> void:
 	ball.velocity = Vector2.ZERO
@@ -2661,6 +2755,7 @@ func _freeze_entities() -> void:
 
 	for unit in _units:
 		unit.reset_state()
+		_face_opponent(unit)
 		unit.set_physics_process(false)
 	_clear_skill_effects()
 	_reset_ai_state()
@@ -3235,6 +3330,8 @@ func _register_unit(
 ) -> void:
 	unit.position = spawn.position
 	unit.team = Unit.TEAM_OWN if is_own else Unit.TEAM_ENEMY
+	# 生成时的初始朝向：我方朝右面向敌方，敌方朝左面向我方。
+	unit.facing = Vector2.RIGHT if is_own else Vector2.LEFT
 	unit.terrain_map = _terrain_map
 	add_child(unit)
 	# 在准备阶段预热该体型的导航网格，避免首次被挡步行查询在 AI 帧内触发整图节点状态计算。

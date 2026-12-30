@@ -72,6 +72,55 @@ static func is_model_available() -> bool:
 	return _model_scene_cache != null
 
 
+## 开发期调试用：绕过资源缓存重新读取 GLB 模型与动作，确认包含预期网格与 AnimationPlayer 后才替换静态缓存并清空模型尺寸缓存；失败保留旧模型。
+static func reload_model_resource() -> bool:
+	_model_cache_checked = true
+	var loaded: Resource = ResourceLoader.load(
+		MODEL_PATH, "PackedScene", ResourceLoader.CACHE_MODE_REPLACE)
+	if not (loaded is PackedScene):
+		return false
+	var scene := loaded as PackedScene
+	var sample := scene.instantiate()
+	var valid := (
+		sample != null
+		and sample.find_child("Slime_Body", true, false) is MeshInstance3D
+		and sample.find_child("AnimationPlayer", true, false) is AnimationPlayer)
+	if sample != null:
+		sample.free()
+	if not valid:
+		return false
+	_model_scene_cache = scene
+	_source_size = Vector2.ZERO
+	return true
+
+
+## 开发期调试用：丢弃旧模型并用当前缓存的模型资源重建模型、材质与动作，保留 Unit 事件绑定、缩放与配色；失败返回 false。
+func reload_model() -> bool:
+	var unit := _unit()
+	if _model_root != null and is_instance_valid(_model_root):
+		if _model_root.get_parent() == self:
+			remove_child(_model_root)
+		_model_root.queue_free()
+	_model_root = null
+	_mesh = null
+	_animation_player = null
+	_body_material = null
+	_eye_material = null
+	_mode = MODE_LOOP
+	_loop_name = &""
+	_one_shot_name = &""
+	_action_facing = Vector2.ZERO
+	_jump_origin = Vector2.ZERO
+	_jump_target = Vector2.ZERO
+	_was_knocked_back = unit != null and unit.is_knocked_back()
+	if not _build_model():
+		return false
+	_play_loop(ANIM_IDLE, 1.0)
+	if unit != null:
+		_update_colors(unit)
+	return true
+
+
 ## 模型静止包围盒的（最大水平边长，高度），单位是导入后的模型单位。
 static func get_model_source_size() -> Vector2:
 	_ensure_model_cache()

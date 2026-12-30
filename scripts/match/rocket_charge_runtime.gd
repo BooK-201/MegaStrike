@@ -150,7 +150,7 @@ func start(
 	_wall_slam_knockback_speed = maxf(wall_slam_knockback_speed, 0.0)
 	_capture_scale = maxf(capture_area_scale, 0.01)
 	owner.move_direction = Vector2.ZERO
-	owner.facing = _direction
+	owner.set_motion_facing(_direction)
 	owner.velocity = _direction * _current_speed
 	owner.queue_redraw()
 	return true
@@ -286,7 +286,7 @@ func begin_carry(carrier) -> bool:
 	_carried_by = carrier
 	owner.move_direction = Vector2.ZERO
 	owner.velocity = Vector2.ZERO
-	owner.facing = carrier.get_rocket_charge_direction()
+	owner.set_motion_facing(carrier.get_rocket_charge_direction())
 	owner.queue_redraw()
 	return true
 

@@ -160,6 +160,19 @@ func get_icon_texture() -> Texture2D:
 	return _fallback_icon_texture
 
 
+## 开发期美术重载：按约定目录直接从磁盘源 PNG 重新生成图标贴图；检视面板引用或读取失败时保留原贴图，返回是否替换。
+func reload_fallback_icon_texture() -> bool:
+	if icon_texture != null:
+		return false
+	_fallback_icon_checked = true
+	var reloaded := PitchView.load_texture_from_source_image(
+		"res://assets/ui/skills/%s.png" % String(id))
+	if reloaded == null:
+		return false
+	_fallback_icon_texture = reloaded
+	return true
+
+
 ## 可调参数的界面显示名：优先读取当前技能脚本内的 `PARAM_LABELS` 常量，再退回基类公共参数名；未登记时返回空字符串。
 func get_param_label(param_name: String) -> String:
 	var label := get_resource_param_label(self, param_name)

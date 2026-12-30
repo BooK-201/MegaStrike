@@ -95,3 +95,16 @@ func get_portrait_texture() -> Texture2D:
 		if ResourceLoader.exists(path, "Texture2D"):
 			_fallback_portrait_texture = load(path) as Texture2D
 	return _fallback_portrait_texture
+
+
+## 开发期美术重载：按约定目录直接从磁盘源 PNG 重新生成头像贴图；检视面板引用或读取失败时保留原贴图，返回是否替换。
+func reload_fallback_portrait_texture() -> bool:
+	if portrait_texture != null:
+		return false
+	_fallback_portrait_checked = true
+	var reloaded := PitchView.load_texture_from_source_image(
+		"res://assets/ui/portraits/%s.png" % String(id))
+	if reloaded == null:
+		return false
+	_fallback_portrait_texture = reloaded
+	return true
