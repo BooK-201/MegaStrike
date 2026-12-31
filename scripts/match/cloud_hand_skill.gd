@@ -4,12 +4,13 @@ extends Skill
 ## 云手：朝瞄准方向在身前矩形范围内瞬间推出一掌，只结算一次。
 ## 敌方角色按轻攻击扣血，目标仍有生命值时不被击退；球沿施放方向击飞。
 ## 不包含持续掌风、多段命中、护体或额外状态。
+## 带“近战”词条：矩形长度与宽度都随施放者体型半径缩放。
 
 @export_group("云手")
-## 矩形从角色中心向前延伸的长度，单位：像素。
-@export var reach: float = 64.0
-## 矩形垂直于攻击方向的宽度，单位：像素。
-@export var width: float = 44.0
+## 矩形从角色中心向前延伸的长度相对施放者体型半径的倍率。
+@export var reach_multiplier: float = 3.2
+## 矩形垂直于攻击方向的宽度相对施放者体型半径的倍率。
+@export var width_multiplier: float = 3.2
 ## 命中后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.1
 
@@ -33,20 +34,36 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 		return false
 
 	unit.start_skill_cooldown(slot, cooldown)
-	_spawn_range_visual(unit, slot, attack_direction)
+	var body_radius := unit.get_body_radius()
+	var attack_reach := get_reach(body_radius)
+	var attack_width := get_width(body_radius)
+	_spawn_range_visual(unit, slot, attack_direction, attack_reach, attack_width)
 	unit.end_skill_action(token)
-	_apply_hit(unit, attack_direction)
+	_apply_hit(unit, attack_direction, attack_reach, attack_width)
 	return true
 
 
+## 矩形长度 = 施放者体型半径 × 体型范围倍率；供运行时、预览与 AI 共用。
+func get_reach(body_radius: float) -> float:
+	return maxf(body_radius, 0.0) * maxf(reach_multiplier, 0.0)
+
+
+## 矩形宽度 = 施放者体型半径 × 体型宽度倍率；供运行时、预览与 AI 共用。
+func get_width(body_radius: float) -> float:
+	return maxf(body_radius, 0.0) * maxf(width_multiplier, 0.0)
+
+
 ## 生成与命中矩形一致的通用覆盖层；云手没有前摇，生成后直接进入命中高亮。
-func _spawn_range_visual(unit: Unit, slot: int, attack_direction: Vector2) -> void:
+func _spawn_range_visual(
+	unit: Unit, slot: int, attack_direction: Vector2,
+	attack_reach: float, attack_width: float
+) -> void:
 	var visual := SkillTelegraphVisual.new()
 	visual.owner_unit = unit
 	visual.source_slot = slot
 	visual.shape = SkillTelegraphVisual.Shape.RECT
-	visual.rect_length = maxf(reach, 0.0)
-	visual.rect_width = maxf(width, 0.0)
+	visual.rect_length = maxf(attack_reach, 0.0)
+	visual.rect_width = maxf(attack_width, 0.0)
 	visual.windup_time = 0.0
 	visual.impact_duration = maxf(hit_visual_duration, 0.0)
 	unit.add_child(visual)
@@ -56,9 +73,10 @@ func _spawn_range_visual(unit: Unit, slot: int, attack_direction: Vector2) -> vo
 
 
 ## 对矩形内的敌方角色与炮台各结算一次轻攻击；球最多被击飞一次。
-func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
-	var attack_reach := maxf(reach, 0.0)
-	var half_width := maxf(width, 0.0) * 0.5
+func _apply_hit(
+	unit: Unit, attack_direction: Vector2, attack_reach: float, attack_width: float
+) -> void:
+	var half_width := maxf(attack_width, 0.0) * 0.5
 	var skill_damage := maxf(get_damage(unit), 0.0)
 	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
 	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
@@ -66,6 +84,8 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 	for node in unit.get_tree().get_nodes_in_group(Unit.GROUP_NAME):
 		var target := node as Unit
 		if target == null or target == unit or target.team == unit.team or target.is_invulnerable():
+			continue
+		if target.is_frozen_state():
 			continue
 		var offset := target.global_position - unit.global_position
 		if not _point_in_rect(offset, attack_direction, target.get_body_radius(), attack_reach, half_width):
@@ -86,9 +106,9 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 	if ball == null:
 		return
 	var ball_offset := ball.global_position - unit.global_position
-	if not _point_in_rect(ball_offset, attack_direction, ball.get_radius(), attack_reach, half_width):
+	if not _point_in_rect(ball_offset, attack_direction, BallLike.get_radius(ball), attack_reach, half_width):
 		return
-	ball.redirect(skill_ball_speed, attack_direction, unit)
+	BallLike.redirect(ball, skill_ball_speed, attack_direction, unit)
 
 
 ## 目标圆是否进入从施放者中心向前延伸的矩形；与重拳使用相同的体型边缘容差。

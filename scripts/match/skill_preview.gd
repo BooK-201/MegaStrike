@@ -4,7 +4,7 @@ extends Node2D
 ## 技能预览的半透明占位节点：玩家按住技能键时显示，AI 蓄力超新星时也用它显示范围。
 ## 只负责绘制，不参与判定、碰撞、冷却或输入映射；由 Player 或蓄力技能创建并驱动。
 
-## 预览填充与描边的透明度；就绪时使用技能资源上的 icon_color。
+## 预览填充与描边的透明度；就绪时统一使用队伍范围配色（我方蓝色、敌方红色，玩家预览为蓝色，D-242）。
 const FILL_ALPHA := 0.1
 const OUTLINE_ALPHA := 0.375
 const LINE_WIDTH := 1.5
@@ -136,11 +136,10 @@ func _draw() -> void:
 	if skill == null or owner_unit == null:
 		return
 
-	var base_color := skill.icon_color if available else UNAVAILABLE_COLOR
+	var base_color := SkillTelegraphVisual.get_team_range_color(owner_unit.team) if available else UNAVAILABLE_COLOR
 	var fill := base_color
 	var outline := base_color
 	if use_team_range_colors:
-		base_color = SkillTelegraphVisual.get_team_range_color(owner_unit.team)
 		fill = base_color
 		fill.a = SkillTelegraphVisual.get_windup_fill_alpha(owner_unit.team)
 		outline = base_color
@@ -227,17 +226,39 @@ func _draw() -> void:
 		_draw_shock_enchant(fill, outline)
 	elif skill is RollingLogSkill:
 		_draw_rolling_log(skill as RollingLogSkill, fill, outline)
+	elif skill is TractorBeamSkill:
+		_draw_tractor_beam(skill as TractorBeamSkill, fill, outline)
+	elif skill is CottonBombSkill:
+		_draw_cotton_bomb(skill as CottonBombSkill, fill, outline)
+	elif skill is GravityWellSkill:
+		_draw_gravity_well(skill as GravityWellSkill, fill, outline)
+	elif skill is BallChaseDashSkill:
+		_draw_ball_chase_dash(skill as BallChaseDashSkill, fill, outline)
+	elif skill is ReflectFieldSkill:
+		_draw_reflect_field(skill as ReflectFieldSkill, fill, outline)
+	elif skill is BlizzardSkill:
+		_draw_blizzard(skill as BlizzardSkill, fill, outline)
+	elif skill is DevourSkill:
+		_draw_devour(skill as DevourSkill, fill, outline)
 	else:
 		PitchDraw.arc(self, Vector2.ZERO, 18.0, 0.0, TAU, 32, outline, LINE_WIDTH, true)
 
 
-## 飞弹预览：从施放者沿瞄准方向的半透明射线与最大射程末端圈；遇到墙/屏障/斜面时截断。
+## 弹道类预览：从施放起点沿瞄准方向到射程终点、宽度等于射弹宽度的半透明矩形（D-242）。
+func _draw_projectile_lane(length: float, width: float, fill: Color, outline: Color) -> void:
+	if length <= 0.0 or width <= 0.0:
+		return
+	PitchDraw.set_transform(self, Vector2.ZERO, direction.angle(), Vector2.ONE)
+	var rect := Rect2(0.0, -width * 0.5, length, width)
+	PitchDraw.rect(self, rect, fill)
+	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
+	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 飞弹预览：沿瞄准方向到最大射程（遇墙/屏障/斜面截断）的弹道矩形，宽度为飞弹直径。
 func _draw_missile(missile: MissileSkill, fill: Color, outline: Color) -> void:
 	var reach := _clear_missile_distance(maxf(missile.max_distance, 0.0))
-	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
-	PitchDraw.circle(self, end, SkillMissile.RADIUS, fill)
-	PitchDraw.arc(self, end, SkillMissile.RADIUS, 0.0, TAU, 16, outline, LINE_WIDTH, true)
+	_draw_projectile_lane(reach, SkillMissile.RADIUS * 2.0, fill, outline)
 
 
 ## 飞弹可飞行的预览距离：地形阻挡时二分查找最近的可通行距离。
@@ -259,20 +280,22 @@ func _clear_missile_distance(max_distance: float) -> float:
 	return low
 
 
-## 重拳预览：与命中判定一致的半透明矩形，起点在玩家中心。
+## 重拳预览：与命中判定一致的半透明矩形，起点在玩家中心；长宽随施放者体型换算。
 func _draw_heavy_punch(punch: HeavyPunchSkill, fill: Color, outline: Color) -> void:
-	var width := maxf(punch.width, 0.0)
-	var rect := Rect2(0.0, -width * 0.5, maxf(punch.reach, 0.0), width)
+	var body_radius := owner_unit.get_body_radius()
+	var width := maxf(punch.get_width(body_radius), 0.0)
+	var rect := Rect2(0.0, -width * 0.5, maxf(punch.get_reach(body_radius), 0.0), width)
 	PitchDraw.set_transform(self, Vector2.ZERO, direction.angle(), Vector2.ONE)
 	PitchDraw.rect(self, rect, fill)
 	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-## 云手预览：与命中判定一致的矩形，起点在玩家中心。
+## 云手预览：与命中判定一致的矩形，起点在玩家中心；长宽随施放者体型换算。
 func _draw_cloud_hand(cloud: CloudHandSkill, fill: Color, outline: Color) -> void:
-	var width := maxf(cloud.width, 0.0)
-	var rect := Rect2(0.0, -width * 0.5, maxf(cloud.reach, 0.0), width)
+	var body_radius := owner_unit.get_body_radius()
+	var width := maxf(cloud.get_width(body_radius), 0.0)
+	var rect := Rect2(0.0, -width * 0.5, maxf(cloud.get_reach(body_radius), 0.0), width)
 	PitchDraw.set_transform(self, Vector2.ZERO, direction.angle(), Vector2.ONE)
 	PitchDraw.rect(self, rect, fill)
 	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
@@ -309,18 +332,19 @@ func _draw_laser(laser: LaserSkill, fill: Color, outline: Color) -> void:
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-## 闪电冲击预览：到地形阻挡前的最大飞行路径与长方形弹体占位。
+## 牵引光束预览：撞墙截断、忽略屏障的矩形（D-245），宽度为光束宽度。
+func _draw_tractor_beam(beam_skill: TractorBeamSkill, fill: Color, outline: Color) -> void:
+	if owner_unit == null:
+		return
+	var reach := SkillRollingLog.clear_wall_distance(
+		owner_unit.terrain_map, owner_unit.global_position, direction, beam_skill.get_max_reach())
+	_draw_projectile_lane(reach, maxf(beam_skill.beam_width, 1.0), fill, outline)
+
+
+## 闪电冲击预览：到地形阻挡前的弹道矩形，宽度为投射物宽度。
 func _draw_lightning_strike(strike: LightningStrikeSkill, fill: Color, outline: Color) -> void:
 	var reach := _clear_missile_distance(strike.get_max_travel_distance())
-	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
-	var length := maxf(strike.projectile_length, 2.0)
-	var width := maxf(strike.projectile_width, 2.0)
-	var rect := Rect2(-length * 0.5, -width * 0.5, length, width)
-	PitchDraw.set_transform(self, end, direction.angle(), Vector2.ONE)
-	PitchDraw.rect(self, rect, fill)
-	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
-	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
+	_draw_projectile_lane(reach, maxf(strike.projectile_width, 2.0), fill, outline)
 
 
 ## 召唤狗狗预览：在施放者原位显示狗狗体型的占位圈。
@@ -330,22 +354,14 @@ func _draw_summon_dog(dog_skill: SummonDogSkill, fill: Color, outline: Color) ->
 	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 24, outline, LINE_WIDTH, true)
 
 
-## 蝙蝠群预览：沿瞄准方向不被墙体与屏障截断的最大飞行虚线，末端为穿透矩形占位。
+## 蝙蝠群预览：不被墙体与屏障截断的弹道矩形，宽度为穿透投射物宽度。
 func _draw_bat_swarm(bat: BatSwarmSkill, fill: Color, outline: Color) -> void:
 	var reach := bat.get_max_travel_distance()
-	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
-	var length := maxf(bat.projectile_length, 2.0)
-	var width := maxf(bat.projectile_width, 2.0)
-	var rect := Rect2(-length * 0.5, -width * 0.5, length, width)
-	PitchDraw.set_transform(self, end, direction.angle(), Vector2.ONE)
-	PitchDraw.rect(self, rect, fill)
-	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
-	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
+	_draw_projectile_lane(reach, maxf(bat.projectile_width, 2.0), fill, outline)
 
 
-## 星坠预览：固定张角、不被墙体与屏障截断的弧带飞行走廊；
-## 远端为消失时的弧带轮廓，近处一道细弧标出施放者恢复行动时的位置。
+## 星坠预览：固定张角、不被墙体与屏障截断的弧带飞行走廊（从施放者体型边缘到最远外缘的填充弧带），
+## 另用一道细弧标出施放者恢复行动时弧带外缘所在的位置；不绘制虚线边线（D-242）。
 func _draw_star_fall(skill: StarFallSkill, fill: Color, outline: Color) -> void:
 	if owner_unit == null:
 		return
@@ -356,19 +372,11 @@ func _draw_star_fall(skill: StarFallSkill, fill: Color, outline: Color) -> void:
 		return
 	var start_radius := maxf(owner_unit.get_body_radius(), 0.0)
 	PitchDraw.set_transform(self, Vector2.ZERO, direction.angle(), Vector2.ONE)
-	# 走廊两条边线：从施放者体型边缘到弧带外缘的最远位置。
-	var outermost := start_radius + thickness + travel
-	for side in [-1.0, 1.0]:
-		var edge := Vector2.RIGHT.rotated(half_angle * side)
-		PitchDraw.dashed_line(
-			self, edge * start_radius, edge * outermost, outline, LINE_WIDTH, DASH_LENGTH, true)
-	# 消失时的弧带轮廓。
-	var far_inner := start_radius + travel
-	var outline_points := SkillStarFall.build_arc_polygon(half_angle, far_inner, far_inner + thickness)
-	outline_points.append(outline_points[0])
+	var corridor := SkillStarFall.build_arc_polygon(half_angle, start_radius, start_radius + thickness + travel)
+	PitchDraw.colored_polygon(self, corridor, fill)
+	var outline_points := PackedVector2Array(corridor)
+	outline_points.append(corridor[0])
 	PitchDraw.polyline(self, outline_points, outline, LINE_WIDTH, true)
-	PitchDraw.colored_polygon(
-		self, SkillStarFall.build_arc_polygon(half_angle, far_inner, far_inner + thickness), fill)
 	# 施放者恢复行动时弧带外缘所在的位置。
 	var release_outer := start_radius + skill.get_release_distance() + thickness
 	PitchDraw.arc(
@@ -377,32 +385,25 @@ func _draw_star_fall(skill: StarFallSkill, fill: Color, outline: Color) -> void:
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-## 滚木预览：从身前到当前蓄力射程（被墙面截断、忽略屏障）的虚线、匀速段终点刻度、
-## 末端滚木占位与蓄力进度环。
+## 滚木预览：从身前到当前蓄力射程（被墙面截断、忽略屏障）的弹道矩形，宽度为滚木直径；
+## 另显示匀速段终点刻度与蓄力进度环（D-234、D-242）。
 func _draw_rolling_log(log_skill: RollingLogSkill, fill: Color, outline: Color) -> void:
 	if owner_unit == null:
 		return
 	var total := log_skill.get_total_distance(charge_elapsed)
 	var constant := log_skill.get_constant_distance(charge_elapsed)
 	var radius := maxf(log_skill.log_radius, 1.0)
-	var length := maxf(log_skill.log_length, radius * 2.0)
 	var spawn_offset := owner_unit.get_body_radius() + radius + 2.0
 	var spawn_point := owner_unit.global_position + direction * spawn_offset
 	var wall_travel := SkillRollingLog.clear_wall_distance(
 		owner_unit.terrain_map, spawn_point, direction, maxf(total, 0.0))
 	var reach := spawn_offset + wall_travel
-	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
+	_draw_projectile_lane(reach, radius * 2.0, fill, outline)
 	var constant_end := minf(spawn_offset + constant, reach)
 	if constant_end > 0.5 and constant > 0.0:
 		var side := Vector2(-direction.y, direction.x) * (radius * 0.5)
 		var mark := direction * constant_end
 		PitchDraw.line(self, mark - side, mark + side, Color(outline, outline.a * 0.7), LINE_WIDTH, true)
-	PitchDraw.set_transform(self, end, direction.angle(), Vector2.ONE)
-	var rect := Rect2(-radius, -length * 0.5, radius * 2.0, length)
-	PitchDraw.rect(self, rect, fill)
-	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
-	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 	if charge_elapsed > 0.0 or not available:
 		var ratio := clampf(charge_elapsed / maxf(log_skill.charge_time, 0.001), 0.0, 1.0)
 		var ring_radius := owner_unit.get_body_radius() + 9.0
@@ -411,18 +412,106 @@ func _draw_rolling_log(log_skill: RollingLogSkill, fill: Color, outline: Color) 
 			PitchDraw.arc(self, Vector2.ZERO, ring_radius, -PI * 0.5, -PI * 0.5 + TAU * ratio, 32, outline, 3.5, true)
 
 
-## 风弹预览：到首个墙壁或屏障阻挡的最大飞行虚线、圆形投射物占位与命中后的圆形范围。
+## 棉花炸弹预览：钳制在球场范围内的落点爆炸范围圈；投掷可越过地形与屏障，不画轨迹（D-242）。
+func _draw_cotton_bomb(bomb: CottonBombSkill, fill: Color, outline: Color) -> void:
+	if owner_unit == null:
+		return
+	var explosion_radius := bomb.get_explosion_radius()
+	if explosion_radius <= 0.0:
+		return
+	var aim_offset := direction * aim_distance
+	if aim_offset.is_zero_approx():
+		aim_offset = direction
+	var field_bounds := Rect2()
+	var field := owner_unit.get_parent()
+	if field != null:
+		var bounds_value: Variant = field.get("field_bounds")
+		if bounds_value is Rect2:
+			field_bounds = bounds_value
+	var origin := owner_unit.global_position
+	var target := CottonBombSkill.resolve_target_position(origin, aim_offset, field_bounds)
+	var local_target := target - origin
+	PitchDraw.circle(self, local_target, explosion_radius, fill)
+	PitchDraw.arc(self, local_target, explosion_radius, 0.0, TAU, 40, outline, LINE_WIDTH, true)
+
+
+## 引力井预览：施放射程圈与钳制在球场内的落点引力范围圈；投掷越过地形与屏障，不画轨迹（D-242）。
+func _draw_gravity_well(well: GravityWellSkill, fill: Color, outline: Color) -> void:
+	if owner_unit == null:
+		return
+	var cast_range := maxf(well.cast_range, 0.0)
+	var pull_radius := maxf(well.radius, 0.0)
+	if cast_range <= 0.0 or pull_radius <= 0.0:
+		return
+	var distance := clampf(aim_distance, 0.0, cast_range)
+	if distance <= 0.5:
+		distance = cast_range
+	var aim_offset := direction * distance
+	var field_bounds := Rect2()
+	var field := owner_unit.get_parent()
+	if field != null:
+		var bounds_value: Variant = field.get("field_bounds")
+		if bounds_value is Rect2:
+			field_bounds = bounds_value
+	var origin := owner_unit.global_position
+	var target := GravityWellSkill.resolve_target_position(origin, aim_offset, field_bounds)
+	var local_target := target - origin
+	PitchDraw.arc(self, Vector2.ZERO, cast_range, 0.0, TAU, 48, Color(outline, outline.a * 0.65), LINE_WIDTH, true)
+	PitchDraw.circle(self, local_target, pull_radius, fill)
+	PitchDraw.arc(self, local_target, pull_radius, 0.0, TAU, 40, outline, LINE_WIDTH, true)
+	PitchDraw.arc(self, local_target, maxf(pull_radius - 5.0, 0.0), 0.0, TAU, 36, Color(outline, outline.a * 0.45), 1.0, true)
+	PitchDraw.circle(self, local_target, 4.0, outline)
+
+
+## 追球冲刺预览：冲刺停点（球身旁的停止圈）；方向自动朝球，不画轨迹线（D-242）。
+func _draw_ball_chase_dash(dash: BallChaseDashSkill, fill: Color, outline: Color) -> void:
+	if owner_unit == null or owner_unit.get_tree() == null:
+		return
+	var ball := BallChaseDashSkill.find_ball_from(owner_unit.get_tree())
+	if ball == null:
+		return
+	var stop_distance := BallChaseDashSkill.get_stop_distance(
+		ball.get_radius(), owner_unit.get_body_radius(), maxf(dash.stop_gap, 0.0))
+	var origin := owner_unit.global_position
+	var to_ball := ball.global_position - origin
+	var distance := to_ball.length()
+	var stop_offset := Vector2.ZERO
+	if distance > 0.001:
+		stop_offset = to_ball / distance * maxf(distance - stop_distance, 0.0)
+	var stop_radius := owner_unit.get_body_radius() + 3.0
+	PitchDraw.circle(self, stop_offset, stop_radius, fill)
+	PitchDraw.arc(self, stop_offset, stop_radius, 0.0, TAU, 28, outline, LINE_WIDTH, true)
+
+
+## 反射力场预览：以自身为圆心的力场圈。
+func _draw_reflect_field(field_skill: ReflectFieldSkill, fill: Color, outline: Color) -> void:
+	var field_radius := maxf(field_skill.radius, 0.0)
+	if field_radius <= 0.0:
+		return
+	PitchDraw.circle(self, Vector2.ZERO, field_radius, fill)
+	PitchDraw.arc(self, Vector2.ZERO, field_radius, 0.0, TAU, 40, outline, LINE_WIDTH, true)
+	PitchDraw.arc(self, Vector2.ZERO, maxf(field_radius - 6.0, 0.0), 0.0, TAU, 36, Color(outline, outline.a * 0.45), 1.0, true)
+
+
+## 暴风雪预览：以自身为大圆心的暴风雪范围圈。
+func _draw_blizzard(blizzard: BlizzardSkill, fill: Color, outline: Color) -> void:
+	var effect_radius := maxf(blizzard.radius, 0.0)
+	if effect_radius <= 0.0:
+		return
+	PitchDraw.circle(self, Vector2.ZERO, effect_radius, fill)
+	PitchDraw.arc(self, Vector2.ZERO, effect_radius, 0.0, TAU, 48, outline, LINE_WIDTH, true)
+	PitchDraw.arc(self, Vector2.ZERO, effect_radius * 0.6, 0.0, TAU, 36, Color(outline, outline.a * 0.45), 1.0, true)
+
+
+## 风弹预览：到首个墙壁或屏障阻挡的弹道矩形（宽度为投射物直径）与命中后的爆炸范围圈（D-242）。
 func _draw_wind_bomb(bomb: WindBombSkill, fill: Color, outline: Color) -> void:
 	var reach := _clear_missile_distance(bomb.get_max_travel_distance())
-	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
+	_draw_projectile_lane(reach, maxf(bomb.projectile_radius, 1.0) * 2.0, fill, outline)
 	var blast_radius := maxf(bomb.explosion_radius, 0.0)
 	if blast_radius > 0.0:
+		var end := direction * reach
 		PitchDraw.circle(self, end, blast_radius, fill)
 		PitchDraw.arc(self, end, blast_radius, 0.0, TAU, 40, outline, LINE_WIDTH, true)
-	var projectile_radius := maxf(bomb.projectile_radius, 1.0)
-	PitchDraw.circle(self, end, projectile_radius, fill)
-	PitchDraw.arc(self, end, projectile_radius, 0.0, TAU, 18, outline, LINE_WIDTH, true)
 
 
 ## 加速预览：玩家身边的半透明自身范围圈。
@@ -439,7 +528,7 @@ func _draw_shock_enchant(fill: Color, outline: Color) -> void:
 	PitchDraw.arc(self, Vector2.ZERO, radius, 0.0, TAU, 32, outline, LINE_WIDTH, true)
 
 
-## 跳跃预览：最大落点范围圈、到鼠标所选落点的虚线轨迹与地形校验后的落点圈。
+## 跳跃预览：最大落点范围圈与地形校验后的落点圈（不绘制轨迹虚线，D-242）。
 func _draw_jump(jump: JumpSkill, fill: Color, outline: Color) -> void:
 	var cast_range := maxf(jump.cast_range, 0.0)
 	if cast_range <= 0.0:
@@ -455,12 +544,11 @@ func _draw_jump(jump: JumpSkill, fill: Color, outline: Color) -> void:
 
 	var local_landing := landing - global_start
 	var landing_radius := owner_unit.get_body_radius() + 2.0
-	PitchDraw.dashed_line(self, Vector2.ZERO, local_landing, outline, LINE_WIDTH, DASH_LENGTH, true)
 	PitchDraw.circle(self, local_landing, landing_radius, fill)
 	PitchDraw.arc(self, local_landing, landing_radius, 0.0, TAU, 24, outline, LINE_WIDTH, true)
 
 
-## 弹簧跳跃预览：每次起跳只显示当前这一段跳跃的最大距离圈、到落点的轨迹与落地轻攻击范围。
+## 弹簧跳跃预览：每次起跳只显示当前这一段跳跃的最大距离圈、落点与落地轻攻击范围（不绘制轨迹虚线，D-242）。
 func _draw_spring_jump(spring: SpringJumpSkill, fill: Color, outline: Color) -> void:
 	var cast_range := maxf(spring.cast_range, 0.0)
 	if cast_range <= 0.0:
@@ -473,25 +561,23 @@ func _draw_spring_jump(spring: SpringJumpSkill, fill: Color, outline: Color) -> 
 		landing = owner_unit.terrain_map.find_jump_landing(
 			global_start, direction, jump_distance, owner_unit.get_body_radius(), cast_range)
 	var local_landing := landing - global_start
-	var landing_radius := owner_unit.get_body_radius() + 2.0
-	PitchDraw.dashed_line(self, Vector2.ZERO, local_landing, outline, LINE_WIDTH, DASH_LENGTH, true)
-	PitchDraw.circle(self, local_landing, maxf(spring.landing_radius, 0.0), Color(fill, fill.a * 0.85))
-	PitchDraw.arc(self, local_landing, maxf(spring.landing_radius, 0.0), 0.0, TAU, 40, outline, LINE_WIDTH, true)
-	PitchDraw.circle(self, local_landing, landing_radius, fill)
-	PitchDraw.arc(self, local_landing, landing_radius, 0.0, TAU, 24, outline, LINE_WIDTH, true)
+	var landing_marker_radius := owner_unit.get_body_radius() + 2.0
+	var attack_radius := spring.get_landing_radius(owner_unit.get_body_radius())
+	PitchDraw.circle(self, local_landing, maxf(attack_radius, 0.0), Color(fill, fill.a * 0.85))
+	PitchDraw.arc(self, local_landing, maxf(attack_radius, 0.0), 0.0, TAU, 40, outline, LINE_WIDTH, true)
+	PitchDraw.circle(self, local_landing, landing_marker_radius, fill)
+	PitchDraw.arc(self, local_landing, landing_marker_radius, 0.0, TAU, 24, outline, LINE_WIDTH, true)
 
 
-## 礼花气球预览：到首个墙面或气球寿命终点的飘行轨迹，以及预计爆点的最大爆炸范围。
+## 礼花气球预览：到首个墙面或气球寿命终点的弹道矩形（宽度为初始气球直径），以及预计爆点的最大爆炸范围（D-242）。
 ## 屏障不阻挡气球，因此用忽略屏障的地形墙线判断；球门不计入这条直线预览的截断。
 func _draw_balloon(balloon: BalloonSkill, fill: Color, outline: Color) -> void:
 	var travel := maxf(balloon.flight_speed, 0.0) * maxf(balloon.lifetime, 0.0)
 	var reach := _clear_balloon_wall_distance(travel)
+	_draw_projectile_lane(reach, maxf(balloon.start_radius, 1.0) * 2.0, fill, outline)
 	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
 	PitchDraw.circle(self, end, maxf(balloon.max_radius, 0.0), Color(fill, fill.a * 0.55))
 	PitchDraw.arc(self, end, maxf(balloon.max_radius, 0.0), 0.0, TAU, 40, Color(outline, outline.a * 0.75), LINE_WIDTH, true)
-	PitchDraw.circle(self, end, maxf(balloon.start_radius, 1.0), fill)
-	PitchDraw.arc(self, end, maxf(balloon.start_radius, 1.0), 0.0, TAU, 24, outline, LINE_WIDTH, true)
 
 
 ## 气球沿瞄准方向到首个墙面的距离；只查墙与弹力墙，忽略屏障，二分查找。
@@ -513,12 +599,10 @@ func _clear_balloon_wall_distance(max_distance: float) -> float:
 	return low
 
 
-## 回旋彩圈预览：去程最大距离、首个地形/球门阻挡截断与彩圈圆形范围。
+## 回旋彩圈预览：去程最大距离（首个地形/球门阻挡截断）末端的彩圈圆形范围（不绘制轨迹线，D-242）。
 func _draw_boomerang_ring(ring: BoomerangRingSkill, fill: Color, outline: Color) -> void:
 	var reach := _clear_missile_distance(maxf(ring.max_distance, 0.0))
 	var end := direction * reach
-	PitchDraw.line(self, Vector2.ZERO, end, Color(outline, outline.a * 0.45), LINE_WIDTH, true)
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
 	var radius := maxf(ring.ring_radius, 1.0)
 	PitchDraw.circle(self, end, radius, fill)
 	PitchDraw.arc(self, end, radius, 0.0, TAU, 36, outline, LINE_WIDTH, true)
@@ -536,7 +620,7 @@ func _draw_barrier(barrier: BarrierSkill, fill: Color, outline: Color) -> void:
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-## 超新星预览：按当前蓄力时间绘制会炸开的范围圈，并标出最大范围。
+## 超新星预览：按当前蓄力时间绘制会炸开的范围圈，并标出最大范围；半径固定，不随体型缩放。
 func _draw_supernova(supernova: SupernovaSkill, fill: Color, outline: Color) -> void:
 	var radius := supernova.get_radius(charge_elapsed)
 	PitchDraw.circle(self, Vector2.ZERO, radius, fill)
@@ -547,59 +631,29 @@ func _draw_supernova(supernova: SupernovaSkill, fill: Color, outline: Color) -> 
 		PitchDraw.arc(self, Vector2.ZERO, max_circle, 0.0, TAU, 48, outline, LINE_WIDTH * 0.7, true)
 
 
-## 爆裂飞弹预览：沿瞄准方向的虚线、命中点与爆炸范围圈；遇地形截断。
+## 爆裂飞弹预览：沿瞄准方向到命中点（遇地形截断）的弹道矩形，宽度为飞弹直径，末端叠加爆炸范围圈（D-242）。
 func _draw_burst_missile(missile: BurstMissileSkill, fill: Color, outline: Color) -> void:
 	var reach := _clear_missile_distance(maxf(missile.max_distance, 0.0))
-	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
-	PitchDraw.circle(self, end, SkillBurstMissile.RADIUS, fill)
-	PitchDraw.arc(self, end, SkillBurstMissile.RADIUS, 0.0, TAU, 16, outline, LINE_WIDTH, true)
-
+	_draw_projectile_lane(reach, SkillBurstMissile.RADIUS * 2.0, fill, outline)
 	var blast_radius := maxf(missile.explosion_radius, 0.0)
 	if blast_radius > 0.0:
+		var end := direction * reach
 		PitchDraw.circle(self, end, blast_radius, fill)
 		PitchDraw.arc(self, end, blast_radius, 0.0, TAU, 32, outline, LINE_WIDTH, true)
 
 
-## 钩子预览：沿瞄准方向到最大可达距离的虚线与末端的椭圆投射物轮廓。
+## 钩子预览：沿瞄准方向到最大可达距离的弹道矩形，宽度为钩子投射物宽度（D-242）。
 func _draw_hook(hook: HookSkill, fill: Color, outline: Color) -> void:
 	var reach := hook.get_max_reach()
 	if reach <= 0.0:
 		return
-	PitchDraw.dashed_line(self, Vector2.ZERO, direction * reach, outline, LINE_WIDTH, DASH_LENGTH, true)
-	PitchDraw.set_transform(self, direction * reach, direction.angle(), Vector2.ONE)
-	_draw_ellipse(
-		maxf(hook.projectile_length, 1.0) * 0.5,
-		maxf(hook.projectile_width, 1.0) * 0.5,
-		fill, outline)
-	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
+	_draw_projectile_lane(reach, maxf(hook.projectile_width, 1.0), fill, outline)
 
 
-## 本地坐标下沿 x 轴的半透明椭圆轮廓；供钩子预览使用。
-func _draw_ellipse(half_length: float, half_width: float, fill: Color, outline: Color) -> void:
-	var points := PackedVector2Array()
-	for index in range(24):
-		var angle := TAU * float(index) / 24.0
-		points.append(Vector2(cos(angle) * half_length, sin(angle) * half_width))
-	PitchDraw.colored_polygon(self, points, fill)
-	var outline_points := PackedVector2Array(points)
-	outline_points.append(points[0])
-	PitchDraw.polyline(self, outline_points, outline, LINE_WIDTH, true)
-
-
-## 连射预览：沿瞄准方向的虚线、地形截断后的射程与依次排列的小飞弹占位圈。
+## 连射预览：沿瞄准方向到截断射程的弹道矩形，宽度为单枚飞弹直径（D-242）。
 func _draw_volley(volley: VolleySkill, fill: Color, outline: Color) -> void:
 	var reach := _clear_missile_distance(maxf(volley.max_distance, 0.0))
-	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
-	var count := maxi(volley.shot_count, 0)
-	for index in range(count):
-		var ratio := 1.0
-		if count > 1:
-			ratio = lerpf(0.25, 1.0, float(index) / float(count - 1))
-		var point := direction * reach * ratio
-		PitchDraw.circle(self, point, SkillMissile.RADIUS, fill)
-		PitchDraw.arc(self, point, SkillMissile.RADIUS, 0.0, TAU, 16, outline, LINE_WIDTH, true)
+	_draw_projectile_lane(reach, SkillMissile.RADIUS * 2.0, fill, outline)
 
 
 ## 飞踢预览：沿瞄准方向、按可通行路径截断的矩形命中区域，与冲刺中的矩形判定一致。
@@ -616,7 +670,23 @@ func _draw_flying_kick(kick: FlyingKickSkill, fill: Color, outline: Color) -> vo
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-## 火箭冲撞预览：前方整条可通行路径的矩形预警区、中心虚线与地形截断后的终点。
+## 吞噬预览（D-256）：沿瞄准方向到地形/屏障阻挡处的冲刺矩形，宽度为施放者体型直径；
+## 末端补一个与体型同半径的圆形落点，短冲刺距离也清晰可见（不绘制方向箭头与中心线）。
+func _draw_devour(devour: DevourSkill, fill: Color, outline: Color) -> void:
+	if owner_unit == null:
+		return
+	var distance := devour.get_dash_distance()
+	if distance <= 0.0:
+		return
+	var travel := _clear_missile_distance(distance)
+	var radius := maxf(owner_unit.get_body_radius(), 1.0)
+	_draw_projectile_lane(travel, radius * 2.0, fill, outline)
+	var end := direction * travel
+	PitchDraw.circle(self, end, radius, fill)
+	PitchDraw.arc(self, end, radius, 0.0, TAU, 28, outline, LINE_WIDTH, true)
+
+
+## 火箭冲撞预览：前方整条可通行路径的矩形预警区与地形截断后的终点，不绘制中心虚线与箭头（D-242）。
 func _draw_rocket_charge(charge: RocketChargeSkill, fill: Color, outline: Color) -> void:
 	var travel := _clear_walkable_distance(maxf(charge.get_charge_distance(), 0.0))
 	var half_width := owner_unit.get_body_radius() * maxf(charge.capture_area_scale, 0.01)
@@ -626,15 +696,8 @@ func _draw_rocket_charge(charge: RocketChargeSkill, fill: Color, outline: Color)
 	PitchDraw.rect(self, path_rect, outline, false, LINE_WIDTH, true)
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 	var end := direction * travel
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
 	PitchDraw.circle(self, end, owner_unit.get_body_radius(), fill)
 	PitchDraw.arc(self, end, owner_unit.get_body_radius(), 0.0, TAU, 24, outline, LINE_WIDTH, true)
-	var arrow_start := end - direction * 10.0
-	PitchDraw.colored_polygon(self, PackedVector2Array([
-		end + direction * 5.0,
-		arrow_start + direction.orthogonal() * 4.5,
-		arrow_start - direction.orthogonal() * 4.5,
-	]), outline)
 
 
 ## 滚动出击预览：沿瞄准方向从起点到地形或最大滚动距离终点的矩形，宽度为施放者体型（滚动碰撞宽度）。
@@ -693,10 +756,10 @@ func _clear_walkable_distance(max_distance: float) -> float:
 	return low
 
 
-## 重锤挥击预览：与命中判定一致的扇形覆盖。
+## 重锤挥击预览：与命中判定一致的扇形覆盖；半径随施放者体型换算，张角不变。
 func _draw_hammer_swing(swing: HammerSwingSkill, fill: Color, outline: Color) -> void:
 	var half_angle := swing.get_half_angle()
-	var fan_reach := maxf(swing.reach, 0.0)
+	var fan_reach := maxf(swing.get_reach(owner_unit.get_body_radius()), 0.0)
 	if fan_reach <= 0.0 or half_angle <= 0.0:
 		return
 	var points := PackedVector2Array()
@@ -728,7 +791,7 @@ func _draw_overdrive(fill: Color, outline: Color) -> void:
 			32, Unit.OVERDRIVE_HEAT_COLOR, 2.0, true)
 
 
-## 召唤炮台预览：最大召唤范围圈与沿瞄准方向解析出的实际落点圈。
+## 召唤炮台预览：最大召唤范围圈与沿瞄准方向解析出的实际落点圈（不绘制到落点的虚线，D-242）。
 func _draw_deploy_turret(deploy: DeployTurretSkill, fill: Color, outline: Color) -> void:
 	var max_distance := maxf(deploy.deploy_distance, 0.0)
 	PitchDraw.arc(self, Vector2.ZERO, max_distance, 0.0, TAU, 40, outline, LINE_WIDTH * 0.7, true)
@@ -736,29 +799,31 @@ func _draw_deploy_turret(deploy: DeployTurretSkill, fill: Color, outline: Color)
 	if placement.is_empty():
 		return
 	var local_point: Vector2 = placement["position"] - owner_unit.global_position
-	PitchDraw.dashed_line(self, Vector2.ZERO, local_point, outline, LINE_WIDTH, DASH_LENGTH, true)
 	PitchDraw.circle(self, local_point, maxf(deploy.placement_radius, 4.0), fill)
 	PitchDraw.arc(self, local_point, maxf(deploy.placement_radius, 4.0), 0.0, TAU, 24, outline, LINE_WIDTH, true)
 
 
-## 史莱姆弹射预览：沿瞄准方向到首个地形阻挡或最大射程的虚线，末端为预计生成的召唤物占位圈。
+## 史莱姆弹射预览：沿瞄准方向到首个地形阻挡或最大射程的弹道矩形（宽度为投射物直径），
+## 末端为预计生成的召唤物占位圈（D-242）。
 func _draw_slime_launch(launch: SlimeLaunchSkill, fill: Color, outline: Color) -> void:
 	var reach := _clear_missile_distance(maxf(launch.max_distance, 0.0))
+	_draw_projectile_lane(reach, maxf(launch.projectile_radius, 1.0) * 2.0, fill, outline)
 	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
 	PitchDraw.circle(self, end, SlimeSummon.RADIUS, fill)
 	PitchDraw.arc(self, end, SlimeSummon.RADIUS, 0.0, TAU, 24, outline, LINE_WIDTH, true)
 
 
-## 摆锤击预览：指定方向前方固定距离的圆形范围与连接角色和圆形的长条，不绘制方向小箭头。
+## 摆锤击预览：指定方向前方的圆形范围与连接角色和圆形的长条，不绘制方向小箭头；距离、半径与条宽随施放者体型换算。
 func _draw_flail_smash(flail: FlailSmashSkill, fill: Color, outline: Color) -> void:
 	# 以下在按瞄准方向旋转后的局部坐标中绘制，圆形中心沿本地 +x 轴偏移。
-	var center := Vector2(maxf(flail.offset_distance, 0.0), 0.0)
-	var hit_radius := maxf(flail.radius, 0.0)
+	var body_radius := owner_unit.get_body_radius()
+	var attack_offset := maxf(flail.get_offset(body_radius), 0.0)
+	var center := Vector2(attack_offset, 0.0)
+	var hit_radius := maxf(flail.get_hit_radius(body_radius), 0.0)
 	PitchDraw.set_transform(self, Vector2.ZERO, direction.angle(), Vector2.ONE)
-	var strip_width := maxf(flail.strip_width, 0.0)
+	var strip_width := maxf(flail.get_strip_width(body_radius), 0.0)
 	if strip_width > 0.0:
-		var strip_rect := Rect2(0.0, -strip_width * 0.5, maxf(flail.offset_distance, 0.0), strip_width)
+		var strip_rect := Rect2(0.0, -strip_width * 0.5, attack_offset, strip_width)
 		PitchDraw.rect(self, strip_rect, fill)
 		PitchDraw.rect(self, strip_rect, outline, false, LINE_WIDTH, true)
 	PitchDraw.circle(self, center, hit_radius, fill)
@@ -766,17 +831,11 @@ func _draw_flail_smash(flail: FlailSmashSkill, fill: Color, outline: Color) -> v
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-## 盾击预览：紧贴自身的屏障轮廓与沿瞄准方向的短突进轨迹。
+## 盾击预览：紧贴自身的屏障轮廓（不绘制突进轨迹虚线，D-242）。
 func _draw_shield_bash(bash: ShieldBashSkill, fill: Color, outline: Color) -> void:
 	var distance := bash.get_dash_distance()
 	if distance <= 0.0:
 		return
-	var global_start := owner_unit.global_position
-	var landing := global_start + direction * distance
-	if owner_unit.terrain_map != null:
-		landing = owner_unit.terrain_map.find_jump_landing(
-			global_start, direction, distance, owner_unit.get_body_radius())
-	PitchDraw.dashed_line(self, Vector2.ZERO, landing - global_start, outline, LINE_WIDTH, DASH_LENGTH, true)
 	PitchDraw.set_transform(self, Vector2.ZERO, direction.angle(), Vector2.ONE)
 	var size := Vector2(maxf(bash.barrier_thickness, 1.0), maxf(bash.barrier_length, 1.0))
 	var center := Vector2(maxf(bash.barrier_spawn_distance, 0.0), 0.0)
@@ -797,6 +856,7 @@ func _find_skill_slot() -> int:
 
 
 ## 冰锥预览：最大射程、靠近施放者紧凑排列的冰锥占位（已蓄出高亮、未蓄出仅保留淡占位）与总蓄力进度环。
+## 冰锥有特殊射弹占位，按用户规定保留虚线瞄准（D-242）。
 func _draw_ice_spike(spike: IceSpikeSkill, fill: Color, outline: Color) -> void:
 	var reach := _clear_missile_distance(spike.get_max_travel_distance())
 	var end := direction * reach
@@ -844,23 +904,23 @@ func _draw_ice_ring(ring: IceRingSkill, fill: Color, outline: Color) -> void:
 	var landing := direction * distance
 	var ring_radius := maxf(ring.ring_radius, 0.0)
 	PitchDraw.arc(self, Vector2.ZERO, cast_range, 0.0, TAU, 48, Color(outline, outline.a * 0.65), LINE_WIDTH, true)
-	PitchDraw.dashed_line(self, Vector2.ZERO, landing, Color(outline, outline.a * 0.65), LINE_WIDTH, DASH_LENGTH, true)
 	PitchDraw.circle(self, landing, ring_radius, fill)
 	PitchDraw.arc(self, landing, ring_radius, 0.0, TAU, 40, outline, LINE_WIDTH, true)
 	PitchDraw.arc(self, landing, maxf(ring_radius - 5.0, 0.0), 0.0, TAU, 36, Color(outline, outline.a * 0.45), 1.0, true)
 	PitchDraw.circle(self, landing, 4.0, outline)
 
 
-## 风刃预览：到首个地形/屏障阻挡前的最远距离，以及宽月牙形风刃占位。
+## 风刃预览：到首个地形/屏障阻挡前的弹道矩形（宽度取月牙横向跨度），以及末端宽月牙形风刃占位（D-242）。
 func _draw_wind_blade(blade: WindBladeSkill, fill: Color, outline: Color) -> void:
 	var reach := _clear_missile_distance(blade.get_max_travel_distance())
 	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
+	var crescent_width := 2.0 * SkillWindBlade.CRESCENT_OUTER_RADIUS * sin(SkillWindBlade.CRESCENT_ARC_HALF_ANGLE)
+	_draw_projectile_lane(reach, crescent_width, fill, outline)
 	SkillWindBlade.draw_crescent(
 		self, end, direction.angle(), Color(fill, minf(fill.a + 0.15, 0.45)), outline, LINE_WIDTH)
 
 
-## 治疗弹预览：到距鼠标最近队友的虚线轨迹与目标选择环。
+## 治疗弹预览：距鼠标最近队友的目标选择环（不绘制追踪虚线，D-242）。
 func _draw_heal_bomb(bomb: HealBombSkill, fill: Color, outline: Color) -> void:
 	if owner_unit == null:
 		return
@@ -869,7 +929,6 @@ func _draw_heal_bomb(bomb: HealBombSkill, fill: Color, outline: Color) -> void:
 	if target == null:
 		return
 	var target_local := target.global_position - owner_unit.global_position
-	PitchDraw.dashed_line(self, Vector2.ZERO, target_local, outline, LINE_WIDTH, DASH_LENGTH, true)
 	var select_radius := target.get_body_radius() + 8.0
 	PitchDraw.arc(self, target_local, select_radius, 0.0, TAU, 32, outline, LINE_WIDTH + 1.0, true)
 	PitchDraw.arc(self, target_local, select_radius + 4.0, 0.0, TAU, 32, Color(outline, outline.a * 0.45), 1.2, true)
@@ -878,22 +937,15 @@ func _draw_heal_bomb(bomb: HealBombSkill, fill: Color, outline: Color) -> void:
 	PitchDraw.line(self, target_local + Vector2(0.0, -cross), target_local + Vector2(0.0, cross), outline, LINE_WIDTH, true)
 
 
-## 点火预览：按初速与减速估算的最大射程虚线、逐渐变小的圆形弹体占位。
+## 点火预览：按初速与减速估算的最大射程弹道矩形（宽度为射弹直径），以及施放者身边的小范围环（D-242）。
 func _draw_ignite(ignite: IgniteSkill, fill: Color, outline: Color) -> void:
 	var reach := _clear_missile_distance(ignite.get_max_travel_distance())
-	var end := direction * reach
-	PitchDraw.dashed_line(self, Vector2.ZERO, end, outline, LINE_WIDTH, DASH_LENGTH, true)
-	for index in range(3):
-		var ratio := float(index + 1) / 3.0
-		var point := end * ratio
-		var radius := maxf(ignite.projectile_radius * lerpf(1.1, 0.7, ratio), 2.0)
-		PitchDraw.circle(self, point, radius, fill)
-		PitchDraw.arc(self, point, radius, 0.0, TAU, 16, outline, LINE_WIDTH, true)
+	_draw_projectile_lane(reach, maxf(ignite.projectile_radius, 1.0) * 2.0, fill, outline)
 	PitchDraw.arc(self, Vector2.ZERO, owner_unit.get_body_radius() + 7.0, 0.0, TAU, 28, Color(outline, outline.a * 0.45), 1.5, true)
 
 
 ## 光之刃预览：无视中间地形但受地图边界与落点可站立性约束的矩形路径，
-## 并在实际瞬移尽头绘制施放者落点圈。
+## 并在实际瞬移尽头绘制施放者落点圈；矩形内不叠加中心轨迹线与末端横线（D-242）。
 func _draw_light_blade(blade: LightBladeSkill, fill: Color, outline: Color) -> void:
 	var destination := blade.get_teleport_destination(owner_unit, direction)
 	var length := owner_unit.global_position.distance_to(destination)
@@ -902,8 +954,6 @@ func _draw_light_blade(blade: LightBladeSkill, fill: Color, outline: Color) -> v
 	var rect := Rect2(0.0, -width * 0.5, length, width)
 	PitchDraw.rect(self, rect, fill)
 	PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
-	PitchDraw.line(self, Vector2.ZERO, Vector2(length, 0.0), outline, LINE_WIDTH, true)
-	PitchDraw.line(self, Vector2(length, -width * 0.5), Vector2(length, width * 0.5), outline, LINE_WIDTH, true)
 	PitchDraw.circle(self, Vector2(length, 0.0), owner_unit.get_body_radius(), fill)
 	PitchDraw.arc(self, Vector2(length, 0.0), owner_unit.get_body_radius(), 0.0, TAU, 24, outline, LINE_WIDTH, true)
 	PitchDraw.set_transform(self, Vector2.ZERO, 0.0, Vector2.ONE)

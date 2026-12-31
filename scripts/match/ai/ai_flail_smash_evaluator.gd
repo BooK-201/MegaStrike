@@ -48,12 +48,13 @@ func has_melee_skill(self_state: WorldView.UnitSnapshot) -> bool:
 	return false
 
 
-## 选择摆锤击方向：圆形中心固定在自身前方 offset_distance 处；每个方向完整结算圆形内的球与敌人。
+## 选择摆锤击方向：圆形中心固定在自身前方 体型半径 × 体型距离倍率 处；每个方向完整结算圆形内的球与敌人。
 ## 候选方向先叠加一次瞄准误差，命中判定、球路判断与最终提交都用这一份方向。
 func _choose_flail_smash_option(
 	world: WorldView, self_state: WorldView.UnitSnapshot, flail: FlailSmashSkill
 ) -> Dictionary:
-	var hit_radius := maxf(flail.radius, 0.0)
+	var body_radius := self_state.body_radius
+	var hit_radius := flail.get_hit_radius(body_radius)
 	if hit_radius <= 0.0:
 		return {"reason_code": "no_range", "reason_text": "摆锤击没有有效范围"}
 	var lead := maxf(flail.windup_time, 0.0) * clampf(1.0 - ai.prediction_error, 0.0, 1.0)
@@ -67,11 +68,11 @@ func _choose_flail_smash_option(
 	var ball_offset := predicted_ball - self_state.position
 	if ball_offset.length() > 0.001:
 		var ball_direction := ball_offset.normalized()
-		var ball_center := flail.get_hit_center(self_state.position, ball_direction)
+		var ball_center := flail.get_hit_center(self_state.position, ball_direction, body_radius)
 		if predicted_ball.distance_to(ball_center) <= hit_radius + world.ball_radius:
 			saw_target = true
 			var heading := ai._apply_aim_error(world, ball_direction, 1.0)
-			var hit_center := flail.get_hit_center(self_state.position, heading)
+			var hit_center := flail.get_hit_center(self_state.position, heading, body_radius)
 			if predicted_ball.distance_to(hit_center) <= hit_radius + world.ball_radius:
 				var route := ai._evaluate_ball_skill_route(world, predicted_ball, heading)
 				var route_value := float(route["value"])
@@ -124,12 +125,12 @@ func _choose_flail_smash_option(
 		if offset.length() <= 0.001:
 			continue
 		var direction := offset.normalized()
-		var center := flail.get_hit_center(self_state.position, direction)
+		var center := flail.get_hit_center(self_state.position, direction, body_radius)
 		if predicted.distance_to(center) > hit_radius + other.body_radius:
 			continue
 		saw_target = true
 		var heading := ai._apply_aim_error(world, direction, 1.0)
-		var hit_center := flail.get_hit_center(self_state.position, heading)
+		var hit_center := flail.get_hit_center(self_state.position, heading, body_radius)
 		if predicted.distance_to(hit_center) > hit_radius + other.body_radius:
 			continue
 		var advantage := ai._evaluate_enemy_skill_advantage(

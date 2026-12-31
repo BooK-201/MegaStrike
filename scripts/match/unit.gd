@@ -47,14 +47,26 @@ const FLY_KICK_AREA_COLOR := Color(1.0, 0.65, 0.35, 0.7)
 ## 过载热量条的填充色与底色。
 const OVERDRIVE_HEAT_COLOR := Color(1.0, 0.68, 0.2, 0.95)
 const OVERDRIVE_HEAT_BACK_COLOR := Color(0.25, 0.2, 0.12, 0.85)
-const FREEZE_STATUS_COLOR := Color(0.55, 0.88, 1.0, 0.95)
+const CHILL_STATUS_COLOR := Color(0.55, 0.88, 1.0, 0.95)
+const FROZEN_STATUS_COLOR := Color(0.82, 0.96, 1.0, 0.95)
 const BURN_STATUS_COLOR := Color(1.0, 0.48, 0.16, 0.95)
-## 冰冻剩余时长上限（秒）：重复施加只累加时长，不超过该上限。
-const MAX_FREEZE_DURATION: float = 20.0
-## 冰冻条：位于血条下方，比血条更窄；填充按剩余冰冻时长占上限的比例显示。
-const FREEZE_BAR_HEIGHT: float = 2.0
-const FREEZE_BAR_GAP: float = 1.0
-const FREEZE_BAR_BACK_COLOR := Color(0.08, 0.14, 0.22, 0.9)
+## 寒冷剩余时长上限（秒）：达到该值时寒冷条填满，角色陷入冰冻状态。
+const MAX_CHILL_DURATION: float = 15.0
+## 寒冷状态统一的移动减速比例。
+const CHILL_SLOW_FRACTION: float = 0.35
+## 冰冻状态下寒冷条的自然下降倍率；在寒冰环或暴风雪范围内不自然下降。
+const FROZEN_CHILL_DECAY_MULTIPLIER: float = 3.0
+## 寒冷条：位于血条下方，比血条更窄；填充按剩余寒冷时长占上限的比例显示。
+const CHILL_BAR_HEIGHT: float = 2.0
+const CHILL_BAR_GAP: float = 1.0
+const CHILL_BAR_BACK_COLOR := Color(0.08, 0.14, 0.22, 0.9)
+## 冰冻状态作为球滑行时，场地球体不可用时的固定减速度回退值。
+const FROZEN_FALLBACK_DECELERATION: float = 50.0
+## 冰冻状态作为球时的碰撞层与碰撞掩码（与 Ball 相同）：被球类查询命中，并与墙、球门和屏障碰撞。
+const FROZEN_BALL_COLLISION_LAYER: int = 2
+const FROZEN_BALL_COLLISION_MASK: int = 9
+## 冰冻球状滑行每物理帧最多处理的连续碰撞次数，避免墙角处死循环。
+const FROZEN_BALL_MAX_COLLISIONS_PER_FRAME: int = 4
 
 ## 临时技能效果分组；调试切换技能时按来源栏位清理对应飞弹与屏障。
 const SKILL_EFFECT_GROUP: StringName = &"skill_effects"
@@ -236,6 +248,14 @@ var _roll_attack: RollingAttackRuntime
 ## 盾击等短距离突进的专属运行时。
 var _dash: DashRuntime
 
+## 吞噬的专属运行时；冲刺、接触吞入、包球与吞敌的持续状态都在其中。
+var _devour: DevourRuntime
+
+## 被吞噬吞下期间的状态：隐藏、关闭碰撞并不可行动/受伤；由持有者运行时释放。
+var _devour_held := false
+var _devour_holder: Unit = null
+var _devour_saved_collision_layer := 4
+
 ## 技能动作的专属运行时；行动锁、蓄力、按住与松开、延迟释放都在其中。
 var _skill_action: SkillActionRuntime
 
@@ -273,16 +293,19 @@ var _imbalanced := false
 
 ## 退出失衡后的快速恢复阶段；回满或再次受击时结束。
 var _fast_recovering := false
-## 冰冻：同一个状态只保留一份；重复施加只累加剩余时间，减速比例取已有效果与新施加中的较大值，不叠加。
-var _freeze_time_left := 0.0
-var _freeze_slow := 0.0
-## 灼伤：期间按间隔扣血并禁止自动恢复；与冰冻相互排斥。
-var _burn_time_left := 0.0
-var _burn_total_duration := 0.0
+## 冷热抵消值：正数为剩余寒冷时长（秒），负数为剩余灼伤时长（秒）；两种效果按时长互相抵消。
+var _thermal_offset := 0.0
+## 灼伤：按固定间隔扣血并禁止自动恢复；与寒冷共用 _thermal_offset（负值一侧）。
+var _burn_visual_total := 0.0
 var _burn_tick_interval := 0.5
 var _burn_tick_timer := 0.0
 var _burn_damage := 0.0
 var _burn_source: Unit
+## 冰冻状态：寒冷条填满后进入，无法行动并作为球滑动、反弹、破门；寒冷归零时解除。
+var _frozen_solid := false
+var _frozen_saved_layer := 4
+var _frozen_saved_mask := 1
+var _frozen_last_attacker: Unit
 
 @onready var body_shape: CollisionShape2D = $CollisionShape2D
 @onready var visual: Polygon2D = $Visual
@@ -298,6 +321,8 @@ func _init() -> void:
 	_jump.bind(self)
 	_dash = DashRuntime.new()
 	_dash.bind(self)
+	_devour = DevourRuntime.new()
+	_devour.bind(self)
 	_fly_kick = FlyKickRuntime.new()
 	_fly_kick.bind(self)
 	_speed_boost = SpeedBoostRuntime.new()
@@ -316,6 +341,14 @@ func _ready() -> void:
 	_body_color = visual.color
 	_sync_attack_range()
 	reset_health()
+
+
+## 离开场景树时释放被本单位吞下的敌人或包住的球，避免残留隐藏或失去碰撞的单位。
+func _exit_tree() -> void:
+	if _devour != null:
+		_devour.finish_all()
+	if _devour_held:
+		end_devour_hold(_devour_holder)
 
 ## 普通 2D 模式下依次绘制地面反馈与头顶状态；透视模式由覆盖层分别重放。
 func _draw() -> void:
@@ -349,8 +382,8 @@ func _draw_status_bars() -> void:
 	var ratio := clampf(health / max_health, 0.0, 1.0)
 	if ratio > 0.0:
 		PitchDraw.rect(self, Rect2(bar_rect.position, Vector2(bar_rect.size.x * ratio, bar_rect.size.y)), health_bar_color)
-	if is_frozen():
-		_draw_freeze_bar()
+	if is_chilled():
+		_draw_chill_bar()
 
 
 ## 正式比赛名字与准备页使用同样的深色底白字，并跟随血条的屏幕锚点与跳跃高度。
@@ -378,15 +411,16 @@ func _draw_overhead_name() -> void:
 		OVERHEAD_NAME_FONT_SIZE, OVERHEAD_NAME_COLOR)
 
 
-## 冰冻期间在血条下方画一条更窄的冰冻条，填充比例按剩余时长占冰冻上限的比例。
-func _draw_freeze_bar() -> void:
+## 寒冷期间在血条下方画一条更窄的寒冷条，填充比例按剩余寒冷时长占上限的比例；条满即进入冰冻状态。
+func _draw_chill_bar() -> void:
 	var width := health_bar_size.x
-	var top := health_bar_offset.y + health_bar_size.y * 0.5 + FREEZE_BAR_GAP
-	var rect := Rect2(Vector2(health_bar_offset.x - width * 0.5, top), Vector2(width, FREEZE_BAR_HEIGHT))
-	PitchDraw.rect(self, rect, FREEZE_BAR_BACK_COLOR)
-	var ratio := clampf(_freeze_time_left / MAX_FREEZE_DURATION, 0.0, 1.0)
+	var top := health_bar_offset.y + health_bar_size.y * 0.5 + CHILL_BAR_GAP
+	var rect := Rect2(Vector2(health_bar_offset.x - width * 0.5, top), Vector2(width, CHILL_BAR_HEIGHT))
+	PitchDraw.rect(self, rect, CHILL_BAR_BACK_COLOR)
+	var ratio := clampf(_thermal_offset / MAX_CHILL_DURATION, 0.0, 1.0)
 	if ratio > 0.0:
-		PitchDraw.rect(self, Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), FREEZE_STATUS_COLOR)
+		var color := FROZEN_STATUS_COLOR if is_frozen_state() else CHILL_STATUS_COLOR
+		PitchDraw.rect(self, Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), color)
 
 ## 在角色周围绘制攻击范围：半透明填充加一圈描边，半径与实际攻击范围一致。
 ## 透视模式下改由 PitchView 生成贴地 3D 贴花（地面之上、角色之下，角色与墙体按深度遮挡），覆盖层录制时跳过 2D 圆。
@@ -423,11 +457,11 @@ func _draw_strike_enchant_indicator() -> void:
 		var point := Vector2(cos(angle), sin(angle)) * (ring_radius + 2.5)
 		PitchDraw.circle(self, point, 1.6, color)
 
-## 在体型外绘制当前冰冻状态或灼伤剩余时间；只作状态提示，不参与判定。
+## 在体型外绘制当前寒冷/冰冻状态或灼伤剩余时间；只作状态提示，不参与判定。
 func _draw_status_feedback() -> void:
 	var ring_radius := get_body_radius() + 8.5
 	if is_burning():
-		var ratio := clampf(_burn_time_left / maxf(_burn_total_duration, 0.001), 0.0, 1.0)
+		var ratio := clampf(-_thermal_offset / maxf(_burn_visual_total, 0.001), 0.0, 1.0)
 		PitchDraw.arc(self,
 			Vector2.ZERO, ring_radius, -PI * 0.5, -PI * 0.5 + TAU * ratio,
 			32, BURN_STATUS_COLOR, 2.5, true)
@@ -436,10 +470,17 @@ func _draw_status_feedback() -> void:
 			var point := Vector2(cos(angle), sin(angle)) * (ring_radius + 3.0)
 			PitchDraw.circle(self, point, 2.2, BURN_STATUS_COLOR)
 		return
-	if not is_frozen():
+	if not is_chilled():
 		return
-	PitchDraw.arc(self, Vector2.ZERO, ring_radius, 0.0, TAU, 32, Color(FREEZE_STATUS_COLOR, 0.45), 2.0, true)
-	PitchDraw.circle(self, Vector2(0.0, -(ring_radius + 3.0)), 2.6, FREEZE_STATUS_COLOR)
+	if is_frozen_state():
+		PitchDraw.arc(self, Vector2.ZERO, ring_radius, 0.0, TAU, 32, FROZEN_STATUS_COLOR, 2.8, true)
+		for index in range(3):
+			var angle := -PI * 0.5 + TAU * float(index) / 3.0
+			var point := Vector2(cos(angle), sin(angle)) * (ring_radius + 3.0)
+			PitchDraw.circle(self, point, 2.6, FROZEN_STATUS_COLOR)
+		return
+	PitchDraw.arc(self, Vector2.ZERO, ring_radius, 0.0, TAU, 32, Color(CHILL_STATUS_COLOR, 0.45), 2.0, true)
+	PitchDraw.circle(self, Vector2(0.0, -(ring_radius + 3.0)), 2.6, CHILL_STATUS_COLOR)
 
 ## 跳跃空中画起点到当前位置的轨迹与落点圈；仅占位表现，不参与判定。
 func _draw_jump_feedback() -> void:
@@ -491,7 +532,11 @@ func _physics_process(delta: float) -> void:
 	_tick_skill_charge(delta)
 	_tick_status_effects(delta)
 	_tick_health_recovery(delta)
+	_devour.tick(delta)
 
+	if is_frozen_state():
+		_update_frozen_ball_motion(delta)
+		return
 	if _rocket_charge.is_carried():
 		velocity = Vector2.ZERO
 		return
@@ -514,6 +559,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if is_dashing():
 		_update_dash(delta)
+		return
+	if _devour.is_dashing():
+		_devour.update_dash(delta)
 		return
 	if is_knocked_back():
 		velocity = _knockback_velocity
@@ -789,6 +837,97 @@ func start_dash(direction: Vector2, speed: float, duration: float, slot: int = -
 func _finish_dash() -> void:
 	_dash.finish()
 
+## 开始吞噬冲刺：沿指定方向移动，碰到首个敌人或球后停下并吞入（D-255）。
+func start_devour(
+	direction: Vector2, speed: float, duration: float, skill_slot: int,
+	light_damage: float, light_knockback: float, size_scale: float, drain_attack_multiplier: float,
+	spit_range: float, spit_duration: float, ball_hold_duration: float,
+	shot_speed: float, pass_speed: float, clear_speed: float
+) -> bool:
+	return _devour.start(
+		direction, speed, duration, skill_slot,
+		light_damage, light_knockback, size_scale, drain_attack_multiplier,
+		spit_range, spit_duration, ball_hold_duration,
+		shot_speed, pass_speed, clear_speed)
+
+## 只结束吞噬冲刺位移，不影响已包住的球或吞下的敌人。
+func _finish_devour_dash() -> void:
+	_devour.finish_dash()
+
+## 是否正处于吞噬冲刺中。
+func is_devour_dashing() -> bool:
+	return _devour.is_dashing()
+
+## 是否处于吞噬冲刺或吞入后的持续状态；期间不能再次施放吞噬。
+func is_devour_busy() -> bool:
+	return _devour.is_busy()
+
+## 被吞噬吞下：清理行动与状态、关闭碰撞并隐藏，期间无法行动且不受伤害。
+func begin_devour_hold(holder: Unit) -> bool:
+	if _devour_held or holder == null or not is_instance_valid(holder):
+		return false
+	_devour.finish_all()
+	clear_status_effects()
+	_cancel_skill_action()
+	_clear_knockback_state()
+	_stun_remaining = 0.0
+	_finish_jump()
+	_finish_fly_kick()
+	_finish_roll_attack()
+	_finish_dash()
+	_finish_rocket_charge()
+	_rocket_charge.clear_carrier()
+	move_direction = Vector2.ZERO
+	velocity = Vector2.ZERO
+	_devour_held = true
+	_devour_holder = holder
+	_devour_saved_collision_layer = collision_layer
+	collision_layer = 0
+	visible = false
+	queue_redraw()
+	return true
+
+## 解除被吞噬状态：恢复显示与碰撞层；holder 为空表示强制释放。
+func end_devour_hold(holder: Unit = null) -> void:
+	if not _devour_held:
+		return
+	if holder != null and _devour_holder != holder:
+		return
+	_devour_held = false
+	_devour_holder = null
+	collision_layer = _devour_saved_collision_layer
+	visible = true
+	queue_redraw()
+
+## 当前是否被吞噬吞下；被吞下的单位不可行动也不受伤害。
+func is_devour_held() -> bool:
+	return _devour_held
+
+## 当前是否由指定持有者吞下。
+func is_devour_held_by(holder: Unit) -> bool:
+	return _devour_held and _devour_holder == holder
+
+## 吞噬吐出包住的球时是否改用当前瞄准方向；玩家键鼠操控时由 Player 覆盖为真。
+func uses_aimed_devour_spit() -> bool:
+	return false
+
+## 持续效果读取的当前瞄准方向；默认沿用朝向，玩家覆盖为指向鼠标的方向。
+func get_current_aim_direction() -> Vector2:
+	return facing.normalized() if not facing.is_zero_approx() else Vector2.RIGHT
+
+## 位置交换前清理当前位移、击退与行动锁，避免交换后继续残余运动。
+func clear_motion_for_swap() -> void:
+	move_direction = Vector2.ZERO
+	velocity = Vector2.ZERO
+	_cancel_skill_action()
+	_clear_knockback_state()
+	_finish_jump()
+	_finish_fly_kick()
+	_finish_roll_attack()
+	_finish_dash()
+	_finish_devour_dash()
+	_finish_rocket_charge()
+
 ## 当前是否处于盾击等技能的短距离突进中。
 func is_dashing() -> bool:
 	return _dash.is_active()
@@ -818,8 +957,10 @@ func _allows_action_lock_movement() -> bool:
 		or is_knocked_back()
 		or _fly_kick.is_active()
 		or is_dashing()
+		or _devour.is_dashing()
 		or is_roll_attack_active()
 		or is_rocket_charge_active()
+		or is_frozen_state()
 	)
 
 ## 碰撞体是否属于敌方且仍存活的炮台；用分组与公开方法判断，避免与炮台脚本形成类型循环依赖。
@@ -921,6 +1062,7 @@ func is_action_locked() -> bool:
 		is_strike_locked()
 		or is_stunned()
 		or is_invulnerable()
+		or is_frozen_state()
 		or is_rocket_carried()
 		or is_roll_attack_active()
 	)
@@ -933,9 +1075,11 @@ func is_skill_use_locked() -> bool:
 		or is_knocked_back()
 		or _fly_kick.is_active()
 		or is_dashing()
+		or _devour.is_dashing()
 		or is_roll_attack_active()
 		or is_invulnerable()
 		or is_stunned()
+		or is_frozen_state()
 		or is_rocket_carried()
 	)
 
@@ -946,10 +1090,13 @@ func is_strike_locked() -> bool:
 		or is_knocked_back()
 		or _fly_kick.is_active()
 		or is_dashing()
+		or _devour.is_dashing()
 		or is_roll_attack_active()
 		or is_rocket_charge_active()
 		or is_stunned()
+		or is_frozen_state()
 		or is_rocket_carried()
+		or _devour_held
 	)
 
 
@@ -958,13 +1105,13 @@ func is_stunned() -> bool:
 	return _stun_remaining > 0.0
 
 
-## 当前是否处于眩晕、硬直或被火箭冲撞顶住等强控状态；外观在这些状态下灰显。
+## 当前是否处于眩晕、硬直、冰冻或被火箭冲撞顶住等强控状态；外观在这些状态下灰显。
 func is_hard_controlled() -> bool:
-	return is_stunned() or is_rocket_carried()
+	return is_stunned() or is_rocket_carried() or is_frozen_state()
 
-## 当前是否处于不会受到攻击的跳跃空中阶段。
+## 当前是否处于不会受到攻击的跳跃空中阶段，或被吞噬吞下期间。
 func is_invulnerable() -> bool:
-	return _jump.is_active()
+	return _jump.is_active() or _devour_held
 
 ## 向射程内的指定落点开始一次跳跃；期间无法移动或释放其他技能、不会受到攻击、仍可击打，并可越过墙体。
 ## target_offset 是相对起点的落点向量；地形修正不会超出 cast_range，滞空时间恒为 duration。
@@ -1015,11 +1162,13 @@ func take_heavy_hit(
 	if is_invulnerable() or debug_invulnerable:
 		return false
 
+	if _devour.is_holding():
+		_devour.on_caster_heavy_hit()
 	if damage > 0.0:
 		take_damage(damage, source)
 	# 即使伤害为 0，这次重攻击仍算“受到攻击”，会打断恢复与解除失衡的等待。
 	_register_hit()
-	_apply_hit_knockback(direction, knockback_speed)
+	_apply_hit_knockback(direction, knockback_speed, source)
 	_notify_source_attack_landed(source, true)
 	return true
 
@@ -1039,7 +1188,7 @@ func take_light_hit(
 	if health > 0.0:
 		_notify_source_attack_landed(source, false)
 		return true
-	_apply_hit_knockback(direction, knockback_speed)
+	_apply_hit_knockback(direction, knockback_speed, source)
 	_notify_source_attack_landed(source, false)
 	return true
 
@@ -1054,7 +1203,7 @@ func _notify_source_attack_landed(source: Unit, is_heavy: bool) -> void:
 ## 重攻击与“目标没有生命值时的轻攻击”共用的击退流程：火箭冲撞的前摇、冲撞与惯性阶段
 ## 以及被顶住的目标都不会被击退打断；其余情况打断当前行动并进入击退。
 ## 击退初速度按当前生命值倍率放大（失衡时取失衡倍率），之后按全局指数衰减与停止速度结束。
-func _apply_hit_knockback(direction: Vector2, knockback_speed: float) -> void:
+func _apply_hit_knockback(direction: Vector2, knockback_speed: float, source: Unit = null) -> void:
 	if (
 		is_rocket_charge_windup_active()
 		or is_rocket_charge_active()
@@ -1062,15 +1211,20 @@ func _apply_hit_knockback(direction: Vector2, knockback_speed: float) -> void:
 	):
 		return
 
+	# 使生命值归零的那次攻击已经在调用前结算过，因此这里能同时覆盖“进入失衡的那一下”。
+	var effective_knockback_speed := knockback_speed * get_hit_knockback_multiplier()
+	if is_frozen_state():
+		# 冰冻状态被视为球：受到的击退改写为球状速度，并记录来源用于破门归属。
+		redirect_as_ball(effective_knockback_speed, direction, source)
+		return
+
 	_cancel_skill_action()
 	_finish_jump()
 	_finish_fly_kick()
 	_finish_roll_attack()
 	_finish_dash()
+	_finish_devour_dash()
 	move_direction = Vector2.ZERO
-
-	# 使生命值归零的那次攻击已经在调用前结算过，因此这里能同时覆盖“进入失衡的那一下”。
-	var effective_knockback_speed := knockback_speed * get_hit_knockback_multiplier()
 	_start_knockback(direction, effective_knockback_speed)
 
 
@@ -1082,11 +1236,15 @@ func apply_knockback(direction: Vector2, speed: float) -> bool:
 		return false
 	if direction.is_zero_approx() or speed <= 0.0:
 		return false
+	if is_frozen_state():
+		redirect_as_ball(speed, direction)
+		return true
 
 	_cancel_skill_action()
 	_finish_jump()
 	_finish_fly_kick()
 	_finish_dash()
+	_finish_devour_dash()
 	move_direction = Vector2.ZERO
 	return _start_knockback(direction, speed)
 
@@ -1110,101 +1268,129 @@ func apply_stun(duration: float) -> void:
 	if duration <= 0.0 or debug_invulnerable:
 		return
 	_stun_remaining = maxf(_stun_remaining, duration)
+	if is_frozen_state():
+		# 冰冻状态按球状滑行；眩晕只记录剩余时间，不打断滑行。
+		return
 	move_direction = Vector2.ZERO
 	velocity = Vector2.ZERO
 	_cancel_skill_action()
 	_sync_hard_control_visual()
 
 
-## 施加冰冻：只维护同一个冰冻效果；再次施加不新增效果，只把 duration 累加到剩余时间上，
-## 减速比例取已有与新施加中的较大值而不叠加；剩余时长不超过 MAX_FREEZE_DURATION。
-## 若目标正在灼伤，则立即清除灼伤，本次冰冻不生效；返回是否真正施加。
-func apply_freeze(duration: float, slow_fraction: float) -> bool:
-	if duration <= 0.0 or slow_fraction <= 0.0 or is_invulnerable() or debug_invulnerable:
+## 施加寒冷：与灼伤共用同一个按时长抵消的冷热值；先抵消现有灼伤时长，剩余部分累加为寒冷时长，
+## 寒冷时长不超过 MAX_CHILL_DURATION；达到上限（寒冷条填满）时进入冰冻状态。
+## 寒冷期间统一减速 35%；返回是否施加。
+func apply_chill(duration: float) -> bool:
+	if duration <= 0.0 or is_invulnerable() or debug_invulnerable:
 		return false
-	if is_burning():
-		_clear_burn()
-		return false
-	var slow := clampf(slow_fraction, 0.0, 0.9)
-	if is_frozen():
-		_freeze_time_left = minf(_freeze_time_left + duration, MAX_FREEZE_DURATION)
-		_freeze_slow = maxf(_freeze_slow, slow)
-	else:
-		_freeze_time_left = minf(duration, MAX_FREEZE_DURATION)
-		_freeze_slow = slow
+	var remaining := duration
+	if _thermal_offset < 0.0:
+		var burn_left := -_thermal_offset
+		var cancelled := minf(remaining, burn_left)
+		_thermal_offset += cancelled
+		remaining -= cancelled
+		_burn_visual_total = maxf(burn_left - cancelled, 0.0)
+		if _thermal_offset >= 0.0:
+			_thermal_offset = 0.0
+			_reset_burn_params()
+	if remaining > 0.0:
+		_thermal_offset = minf(_thermal_offset + remaining, MAX_CHILL_DURATION)
+		if _thermal_offset >= MAX_CHILL_DURATION:
+			_enter_frozen_state()
 	queue_redraw()
 	return true
 
 
-## 施加灼伤：期间按固定间隔小额扣血，并禁止呼吸回血与失衡后的自动恢复。
-## 若目标正在冰冻，则立即清除冰冻，本次灼伤不生效；返回是否真正施加。
+## 施加灼伤：先抵消现有寒冷时长，剩余部分累加为灼伤时长；灼伤期间按固定间隔小额扣血，
+## 并禁止呼吸回血与失衡后的自动恢复。返回是否施加。
 func apply_burn(
 	duration: float, tick_interval: float, tick_damage: float, source: Unit = null
 ) -> bool:
 	if duration <= 0.0 or tick_damage <= 0.0 or is_invulnerable() or debug_invulnerable:
 		return false
-	if is_frozen():
-		_clear_freeze()
-		return false
-	_burn_time_left = maxf(duration, 0.0)
-	_burn_total_duration = _burn_time_left
-	_burn_tick_interval = maxf(tick_interval, 0.05)
-	_burn_tick_timer = minf(_burn_tick_interval, _burn_time_left)
-	_burn_damage = maxf(tick_damage, 0.0)
-	_burn_source = source
+	var remaining := duration
+	if _thermal_offset > 0.0:
+		var chill_left := _thermal_offset
+		var cancelled := minf(remaining, chill_left)
+		_thermal_offset -= cancelled
+		remaining -= cancelled
+		if _thermal_offset <= 0.0:
+			_thermal_offset = 0.0
+			_exit_frozen_state()
+	if remaining > 0.0:
+		var burn_left := -_thermal_offset + remaining
+		_thermal_offset = -burn_left
+		_burn_visual_total = burn_left
+		_burn_tick_interval = maxf(tick_interval, 0.05)
+		_burn_tick_timer = minf(_burn_tick_interval, burn_left)
+		_burn_damage = maxf(tick_damage, 0.0)
+		_burn_source = source
 	queue_redraw()
 	return true
 
 
-func is_frozen() -> bool:
-	return _freeze_time_left > 0.0
+## 当前是否处于寒冷状态（含冰冻状态）；寒冷期间移动速度统一降低 35%。
+func is_chilled() -> bool:
+	return _thermal_offset > 0.0
+
+
+## 当前是否已陷入冰冻状态（寒冷条填满）；冰冻状态无法行动并被视为球。
+func is_frozen_state() -> bool:
+	return _frozen_solid
 
 
 func is_burning() -> bool:
-	return _burn_time_left > 0.0
+	return _thermal_offset < 0.0
 
 
-## 当前同一个冰冻效果的剩余时间（秒）；没有冰冻时返回 0。
-func get_freeze_time_left() -> float:
-	return _freeze_time_left
+## 当前剩余寒冷时长（秒）；没有寒冷时返回 0。
+func get_chill_time_left() -> float:
+	return maxf(_thermal_offset, 0.0)
 
 
-## 当前冰冻导致的移动速度倍率：只使用同一个冰冻效果的减速比例，最多降低到基准速度的 10%。
-func get_freeze_multiplier() -> float:
-	if not is_frozen():
+## 当前寒冷导致的移动速度倍率：寒冷期间统一为 1 - CHILL_SLOW_FRACTION。
+func get_chill_multiplier() -> float:
+	if not is_chilled():
 		return 1.0
-	return 1.0 - clampf(_freeze_slow, 0.0, 0.9)
+	return 1.0 - CHILL_SLOW_FRACTION
 
 
 func get_burn_time_left() -> float:
-	return _burn_time_left
+	return maxf(-_thermal_offset, 0.0)
 
 
-## 推进冰冻与灼伤计时；灼伤到点结算伤害，冰冻仅影响移动速度。
-## 停留在已落地的寒冰环内时，环内敌人的冰冻剩余时间暂停减少，离开环或环消失后继续计时。
+## 当前冷热抵消值：正数为寒冷剩余时长，负数为灼伤剩余时长，0 表示两者均无。
+func get_thermal_offset() -> float:
+	return _thermal_offset
+
+
+## 推进冷热抵消值：寒冷到点解除并退出冰冻；灼伤到点结算持续伤害。
+## 停留在已落地的寒冰环或暴风雪内时，寒冷剩余时间暂停自然减少；
+## 否则普通寒冷按正常速度下降，冰冻状态下寒冷条以 FROZEN_CHILL_DECAY_MULTIPLIER 倍速度下降。
 func _tick_status_effects(delta: float) -> void:
-	if is_frozen() and not _is_in_freeze_field():
-		_freeze_time_left = maxf(_freeze_time_left - delta, 0.0)
-		if _freeze_time_left <= 0.0:
-			_freeze_time_left = 0.0
-			_freeze_slow = 0.0
-		queue_redraw()
-
-	if _burn_time_left <= 0.0:
+	if _thermal_offset > 0.0:
+		if not _is_in_freeze_field() and not _is_in_blizzard_field():
+			var decay_scale := FROZEN_CHILL_DECAY_MULTIPLIER if _frozen_solid else 1.0
+			_thermal_offset = maxf(_thermal_offset - delta * decay_scale, 0.0)
+			if _thermal_offset <= 0.0:
+				_thermal_offset = 0.0
+				_exit_frozen_state()
+			queue_redraw()
 		return
-	_burn_time_left = maxf(_burn_time_left - delta, 0.0)
+	if _thermal_offset >= 0.0:
+		return
+	_thermal_offset = minf(_thermal_offset + delta, 0.0)
 	_burn_tick_timer -= delta
-	while _burn_tick_timer <= 0.0 and _burn_time_left > 0.0 and _burn_damage > 0.0:
+	while _thermal_offset < 0.0 and _burn_tick_timer <= 0.0 and _burn_damage > 0.0:
 		_burn_tick_timer += maxf(_burn_tick_interval, 0.05)
 		take_damage(_burn_damage, _burn_source)
-	if _burn_time_left <= 0.0:
-		_burn_time_left = 0.0
-		_burn_damage = 0.0
-		_burn_source = null
+	if _thermal_offset >= 0.0:
+		_thermal_offset = 0.0
+		_reset_burn_params()
 	queue_redraw()
 
 
-## 当前位置是否处于仍存在的寒冰环内；只读查询，不改变冰冻层数。
+## 当前位置是否处于仍存在的寒冰环内；只读查询，不改变状态。
 func _is_in_freeze_field() -> bool:
 	if get_tree() == null:
 		return false
@@ -1215,35 +1401,184 @@ func _is_in_freeze_field() -> bool:
 	return false
 
 
-func _clear_freeze() -> void:
-	if _freeze_time_left <= 0.0 and _freeze_slow <= 0.0:
-		return
-	_freeze_time_left = 0.0
-	_freeze_slow = 0.0
-	queue_redraw()
+## 当前位置是否处于仍存在的暴风雪范围内；只读查询，暴风雪内寒冷值不会自然下降。
+func _is_in_blizzard_field() -> bool:
+	if get_tree() == null:
+		return false
+	for node in get_tree().get_nodes_in_group(SkillBlizzard.BLIZZARD_FIELD_GROUP):
+		var blizzard := node as SkillBlizzard
+		if blizzard != null and blizzard.is_chill_holding(global_position, get_body_radius()):
+			return true
+	return false
 
 
-func _clear_burn() -> void:
-	if _burn_time_left <= 0.0 and _burn_source == null:
-		return
-	_burn_time_left = 0.0
-	_burn_total_duration = 0.0
-	_burn_tick_timer = 0.0
-	_burn_damage = 0.0
-	_burn_source = null
-	queue_redraw()
-
-
-## 清除全部冰冻与灼伤状态；重新开球时调用，不触发两者间的抵消结算。
-func clear_status_effects() -> void:
-	_freeze_time_left = 0.0
-	_freeze_slow = 0.0
-	_burn_time_left = 0.0
-	_burn_total_duration = 0.0
+## 清空灼伤计时参数；不改变冷热抵消值正负。
+func _reset_burn_params() -> void:
+	_burn_visual_total = 0.0
 	_burn_tick_interval = 0.5
 	_burn_tick_timer = 0.0
 	_burn_damage = 0.0
 	_burn_source = null
+
+
+## 寒冷条填满时进入冰冻状态：继承进入瞬间的移动/击退速度作为球状滑行初速（走路被冻住时从走路速度开始），
+## 打断并清空当前行动，切换为与球相同的碰撞层/掩码并开始球状滑行。
+func _enter_frozen_state() -> void:
+	if _frozen_solid:
+		return
+	var carry_velocity := _resolve_pre_freeze_velocity()
+	_frozen_solid = true
+	_cancel_skill_action()
+	_finish_jump()
+	_finish_fly_kick()
+	_finish_roll_attack()
+	_finish_dash()
+	_finish_rocket_charge()
+	_rocket_charge.clear_carrier()
+	move_direction = Vector2.ZERO
+	_clear_knockback_state()
+	_frozen_saved_layer = collision_layer
+	_frozen_saved_mask = collision_mask
+	# 状态可能在技能碰撞信号中切换，延迟改层避免在物理查询刷新期间直接改碰撞属性。
+	set_deferred("collision_layer", FROZEN_BALL_COLLISION_LAYER)
+	set_deferred("collision_mask", FROZEN_BALL_COLLISION_MASK)
+	velocity = carry_velocity
+	_frozen_last_attacker = null
+	_sync_hard_control_visual()
+	queue_redraw()
+
+
+## 进入冰冻前一刻的实际移动速度：优先取当前物理速度与击退速度中的较快者；
+## 物理帧尚未写入速度但正处于普通行走时按当前行走速度（含寒冷减速与加速倍率）补齐。
+func _resolve_pre_freeze_velocity() -> Vector2:
+	var carry := velocity
+	if not _knockback_velocity.is_zero_approx() and (
+		carry.is_zero_approx()
+		or _knockback_velocity.length_squared() >= carry.length_squared()
+	):
+		carry = _knockback_velocity
+	if (
+		carry.is_zero_approx()
+		and not move_direction.is_zero_approx()
+		and not is_action_locked()
+		and not is_stunned()
+		and not is_invulnerable()
+		and not _rocket_charge.is_carried()
+	):
+		carry = move_direction * move_speed * get_move_speed_multiplier()
+	return carry
+
+
+## 寒冷归零或重新开球时退出冰冻状态：恢复原碰撞层/掩码并停止球状速度。
+func _exit_frozen_state() -> void:
+	if not _frozen_solid:
+		return
+	_frozen_solid = false
+	set_deferred("collision_layer", _frozen_saved_layer)
+	set_deferred("collision_mask", _frozen_saved_mask)
+	velocity = Vector2.ZERO
+	_frozen_last_attacker = null
+	_sync_hard_control_visual()
+	queue_redraw()
+
+
+## 冰冻状态作为球被攻击重定向：设置球状速度并记录最后攻击者，供破门归属；普通击打与技能共用。
+func redirect_as_ball(
+	speed: float, direction: Vector2, attacker: Unit = null, _normal_strike: bool = false
+) -> void:
+	if not _frozen_solid:
+		return
+	if attacker != null and is_instance_valid(attacker):
+		_frozen_last_attacker = attacker
+	var resolved_speed := maxf(speed, 0.0)
+	if resolved_speed > 0.0 and attacker != null:
+		var ball_ref := _get_ball_reference()
+		if ball_ref != null:
+			resolved_speed *= maxf(ball_ref.attack_speed_multiplier, 0.0)
+	if resolved_speed <= 0.0 or direction.is_zero_approx():
+		velocity = Vector2.ZERO
+	else:
+		velocity = direction.normalized() * resolved_speed
+	queue_redraw()
+
+
+## 冰冻状态作为球时的最后攻击者；没有时返回 null。
+func get_frozen_last_attacker() -> Unit:
+	if _frozen_last_attacker != null and is_instance_valid(_frozen_last_attacker):
+		return _frozen_last_attacker
+	return null
+
+
+## 场地球体；用于沿用球的高速减速度、弹力墙加速与加时赛倍率。找不到时返回 null。
+func _get_ball_reference() -> Ball:
+	if not is_inside_tree():
+		return null
+	return get_tree().get_first_node_in_group(Ball.GROUP_NAME) as Ball
+
+
+## 冰冻状态的球状物理：按球的减速规则滑行，撞墙/屏障按法线反弹，撞球门按当前球门规则结算破门。
+func _update_frozen_ball_motion(delta: float) -> void:
+	var speed := velocity.length()
+	if speed <= 0.0:
+		velocity = Vector2.ZERO
+		return
+	var ball_ref := _get_ball_reference()
+	var deceleration := FROZEN_FALLBACK_DECELERATION
+	if ball_ref != null:
+		deceleration = ball_ref.get_deceleration_for_speed(speed)
+	speed = maxf(speed - maxf(deceleration, 0.0) * delta, 0.0)
+	if speed <= 0.0:
+		velocity = Vector2.ZERO
+		return
+	velocity = velocity.normalized() * speed
+	var motion := velocity * delta
+	for _collision_index in range(FROZEN_BALL_MAX_COLLISIONS_PER_FRAME):
+		if motion.is_zero_approx():
+			return
+		var collision := move_and_collide(motion)
+		if collision == null:
+			return
+		var collider := collision.get_collider()
+		if collider is Goal:
+			# 破门那一下球门不再阻挡，冰冻角色保持速度继续前进，不反弹。
+			if (collider as Goal).take_hit(false, _frozen_last_attacker):
+				return
+		if collider is SkillBarrier:
+			var speed_before := velocity.length()
+			if _receive_frozen_barrier_push((collider as SkillBarrier).get_push_velocity()):
+				# 被运动屏障推着走：用推动后的速度走完本帧剩余位移，不再按慢速反射。
+				var remaining_time := collision.get_remainder().length() / maxf(speed_before, 0.001)
+				motion = velocity * remaining_time
+				continue
+		var normal := collision.get_normal()
+		velocity = velocity.bounce(normal)
+		motion = collision.get_remainder().bounce(normal)
+		if _is_frozen_bounce_wall(collider):
+			var reflected_speed := velocity.length()
+			if reflected_speed > 0.0:
+				var bonus := ball_ref.bounce_wall_speed_bonus if ball_ref != null else 0.0
+				velocity = velocity.normalized() * (reflected_speed + maxf(bonus, 0.0))
+
+
+## 运动屏障推挤冰冻球：与球相同，冰冻球速度低于屏障推动速度时直接取推动速度，否则按反射处理。
+func _receive_frozen_barrier_push(push_velocity: Vector2) -> bool:
+	var push_speed := push_velocity.length()
+	if push_speed <= 0.0 or velocity.length() >= push_speed:
+		return false
+	velocity = push_velocity
+	return true
+
+
+## 碰撞体是否属于弹力墙；由 MapTerrain 在弹力墙碰撞体上标记。
+func _is_frozen_bounce_wall(collider: Object) -> bool:
+	return collider != null and collider.has_meta("bounce_wall") and bool(collider.get_meta("bounce_wall"))
+
+
+## 清除全部寒冷、冰冻与灼伤状态；重新开球时调用，不触发抵消结算。
+func clear_status_effects() -> void:
+	_exit_frozen_state()
+	_thermal_offset = 0.0
+	_reset_burn_params()
 	queue_redraw()
 
 
@@ -1458,9 +1793,9 @@ func start_overdrive_speed_boost(
 ) -> bool:
 	return _speed_boost.start_overdrive(multiplier, drain_per_second, slot, cooldown_after)
 
-## 当前移动速度倍率：加速效果、冰冻减速与失衡特质实时共同生效；多个加速取最大值，冰冻使用同一状态的一份减速比例。
+## 当前移动速度倍率：加速效果、寒冷减速与失衡特质实时共同生效；多个加速取最大值，寒冷统一减速 35%。
 func get_move_speed_multiplier() -> float:
-	return _speed_boost.get_multiplier() * get_freeze_multiplier() * _trait.get_move_speed_multiplier(is_imbalanced())
+	return _speed_boost.get_multiplier() * get_chill_multiplier() * _trait.get_move_speed_multiplier(is_imbalanced())
 
 ## 当前体型碰撞半径；供技能按体型判断矩形命中范围。
 func get_body_radius() -> float:
@@ -1487,6 +1822,7 @@ func replace_skill_slot(slot: int, skill: Skill) -> void:
 	if is_rocket_charge_active() and _rocket_charge.slot == slot:
 		_finish_rocket_charge()
 	_dash.finish_for_slot(slot)
+	_devour.finish_for_slot(slot)
 
 	_remove_speed_boosts_for_slot(slot)
 	if _strike_enchant_active and _strike_enchant_slot == slot:
@@ -1531,12 +1867,32 @@ func try_player_strike(direction: Vector2 = Vector2.ZERO, power_scale: float = 1
 	return _begin_strike(direction, power_scale, true)
 
 
+## 当前按住技能是否可被普通攻击打断（D-252，当前为牵引光束）。
+func can_strike_interrupt_charge() -> bool:
+	if not _skill_action.has_charge():
+		return false
+	for index in range(get_skill_slot_count()):
+		if is_skill_charging(index):
+			var skill := get_skill(index)
+			return skill != null and skill.can_be_interrupted_by_strike()
+	return false
+
+
+## 普通攻击按下时取消可打断的按住技能（不释放、不开始冷却）；返回是否执行了打断。
+func _interrupt_charge_for_strike() -> bool:
+	if not can_strike_interrupt_charge():
+		return false
+	_skill_action.cancel()
+	return true
+
+
 ## 普攻共用入口；player_lenient 为真时（仅 Player 的键鼠输入）启用额外半径与宽容补判窗口。
 func _begin_strike(direction: Vector2, power_scale: float, player_lenient: bool) -> bool:
-	if is_stunned():
+	if is_stunned() or is_frozen_state():
 		return false
-	# 可移动蓄力仍占用攻击动作：可走位，但蓄力完成前不能普通击打。
-	if _skill_action.has_charge():
+	# 可移动蓄力仍占用攻击动作：可走位，但蓄力完成前不能普通击打；
+	# 可被普通攻击打断的按住技能（牵引光束）先取消蓄力与效果，本次普攻照常结算（D-252）。
+	if _skill_action.has_charge() and not _interrupt_charge_for_strike():
 		return false
 	# 冲锋中普通攻击：先主动停止冲锋（进入惯性减速），本次不进行击打。
 	if is_rocket_charge_active():
@@ -1565,14 +1921,24 @@ func _begin_strike(direction: Vector2, power_scale: float, player_lenient: bool)
 
 
 ## 收集本次普攻可踢的球：先取 AttackRange 当前重叠体（显示半径内，AI 与旧行为走这里）；
-## radius_bonus > 0 时再以“显示攻击半径 + 额外外扩”做圆形物理查询（仅玩家宽松判定），不改变显示圈。
-## 外扩只对正在移动的球生效：静止球严格按显示攻击圈判定，避免玩家在静止球旁看出实际范围比显示圈大。
-func _collect_strike_balls(radius_bonus: float) -> Array[Ball]:
-	var balls: Array[Ball] = []
+## 冰冻状态的角色被视为球，与球一样可被普通击打踢飞。
+func _is_strike_ball_target(body: Object) -> bool:
+	if body is Ball:
+		return not (body as Ball).is_attack_protected()
+	if body is Unit:
+		var unit := body as Unit
+		return unit != self and unit.is_frozen_state()
+	return false
+
+
+## 冰冻状态角色与球共用普攻收集；radius_bonus > 0 时再以“显示攻击半径 + 额外外扩”做圆形物理查询（仅玩家宽松判定），不改变显示圈。
+## 外扩量按目标当前速度取连续宽松系数（0..1）：低速或静止目标系数为 0，严格按显示攻击圈判定，避免静止时看出实际范围比显示圈大。
+func _collect_strike_balls(radius_bonus: float) -> Array[Node2D]:
+	var balls: Array[Node2D] = []
 	var base_overlap_ids: Dictionary = {}
 	for body in attack_range.get_overlapping_bodies():
-		var overlap_ball := body as Ball
-		if overlap_ball == null or overlap_ball.is_attack_protected():
+		var overlap_ball := body as Node2D
+		if overlap_ball == null or not _is_strike_ball_target(overlap_ball):
 			continue
 		balls.append(overlap_ball)
 		base_overlap_ids[overlap_ball.get_instance_id()] = true
@@ -1592,19 +1958,43 @@ func _collect_strike_balls(radius_bonus: float) -> Array[Ball]:
 	query.collide_with_areas = false
 	query.exclude = [get_rid()]
 	for result in world.direct_space_state.intersect_shape(query, 32):
-		var ball := result.get("collider") as Ball
-		if ball == null or ball.is_attack_protected() or balls.has(ball):
+		var ball := result.get("collider") as Node2D
+		if ball == null or not _is_strike_ball_target(ball) or balls.has(ball):
 			continue
-		# 显示圈外、外扩圈内的球只有在移动时才算命中；静止球不享受外扩。
-		if base_overlap_ids.has(ball.get_instance_id()) or ball.velocity.is_zero_approx():
+		if base_overlap_ids.has(ball.get_instance_id()):
+			continue
+		var leniency := _get_player_strike_leniency(_get_strike_target_speed(ball))
+		if leniency <= 0.0:
+			continue
+		# 外扩圈只是粗筛；实际命中半径按目标当前速度折算后的外扩量，保持“圆心距 ≤ 攻击半径 + 目标半径”的圆重叠口径。
+		var reach := get_attack_radius() + _get_strike_target_radius(ball) + radius_bonus * leniency
+		if global_position.distance_squared_to(ball.global_position) > reach * reach:
 			continue
 		balls.append(ball)
 	return balls
 
 
-## 结算一次普攻实际踢中的一批球：逐球踢出、积攒热量并在附魔待发时消耗一次震荡附魔。
+## 普攻可击目标（球或冰冻角色）当前速度大小，用于计算连续宽松系数。
+func _get_strike_target_speed(target: Node2D) -> float:
+	if target is Ball:
+		return (target as Ball).velocity.length()
+	if target is Unit:
+		return (target as Unit).velocity.length()
+	return 0.0
+
+
+## 普攻可击目标（球或冰冻角色）自身碰撞半径，与圆心距一起组成圆重叠判定。
+func _get_strike_target_radius(target: Node2D) -> float:
+	if target is Ball:
+		return (target as Ball).get_radius()
+	if target is Unit:
+		return (target as Unit).get_body_radius()
+	return 0.0
+
+
+## 结算一次普攻实际踢中的一批球/冰冻角色：逐个踢出、积攒热量并在附魔待发时消耗一次震荡附魔。
 func _resolve_strike_ball_hits(
-	hit_balls: Array[Ball], direction: Vector2, power_scale: float
+	hit_balls: Array[Node2D], direction: Vector2, power_scale: float
 ) -> void:
 	if hit_balls.is_empty():
 		return
@@ -1644,13 +2034,18 @@ func _get_player_strike_radius_bonus() -> float:
 	return 0.0
 
 
+## 玩家普攻外扩的连续宽松系数（0..1）：由 Player 按目标当前速度线性映射；基类与 AI 恒为 0。
+func _get_player_strike_leniency(target_speed: float) -> float:
+	return 0.0
+
+
 ## 玩家普攻空挥后的宽容补判时长（秒）；基类与 AI 为 0，由 Player 覆盖为“前几帧”窗口。
 func _get_player_strike_grace_duration() -> float:
 	return 0.0
 
 
 ## 强化击球命中球后：先按施放者队伍结算一次球心重攻击冲击（不算球的震荡冲击），再给球叠一层震荡状态。
-func _apply_strike_enchant_to_balls(struck_balls: Array[Ball]) -> void:
+func _apply_strike_enchant_to_balls(struck_balls: Array[Node2D]) -> void:
 	if not _strike_enchant_active:
 		return
 	var slot := _strike_enchant_slot
@@ -1660,15 +2055,16 @@ func _apply_strike_enchant_to_balls(struck_balls: Array[Ball]) -> void:
 	var visual_duration := _strike_enchant_shock_visual_duration
 	_finish_strike_enchant()
 	for ball in struck_balls:
-		if ball == null or not is_instance_valid(ball):
+		if ball == null or not is_instance_valid(ball) or not (ball is Ball):
 			continue
+		var real_ball := ball as Ball
 		ShockStatus.resolve_shock(
-			ball, radius, damage, knockback_speed, team, self,
+			real_ball, radius, damage, knockback_speed, team, self,
 			visual_duration, self, slot)
-		var status := ball.get_status(ShockStatus.STATUS_ID) as ShockStatus
+		var status := real_ball.get_status(ShockStatus.STATUS_ID) as ShockStatus
 		if status == null:
 			status = ShockStatus.new()
-			ball.add_status(status)
+			real_ball.add_status(status)
 		status.add_stack({
 			"damage": damage,
 			"knockback_speed": knockback_speed,
@@ -1678,7 +2074,7 @@ func _apply_strike_enchant_to_balls(struck_balls: Array[Ball]) -> void:
 			"source_slot": slot,
 			"source_team": team,
 		})
-		ball.notify_status_changed()
+		real_ball.notify_status_changed()
 
 
 ## 普通击打命中球时为已装备且未生效的过载类技能积攒热量。
@@ -1895,7 +2291,7 @@ func set_level_progress(new_level: int, new_experience: int, new_experience_to_n
 ## 攻击范围内当前是否有球；供外部控制器判断是否击打，避免空挥进入冷却。
 func has_ball_in_attack_range() -> bool:
 	for body in attack_range.get_overlapping_bodies():
-		if body is Ball and not (body as Ball).is_attack_protected():
+		if _is_strike_ball_target(body):
 			return true
 	return false
 
@@ -1988,7 +2384,7 @@ func set_health(value: float) -> void:
 ## 扣除生命值；负数或零不生效，生命值不会低于 0；归零时进入失衡。
 ## source 只用于受击归属与统计；实际扣血时发出 damaged（不含被生命值下限截掉的溢出部分）。
 func take_damage(amount: float, source: Unit = null) -> void:
-	if amount <= 0.0 or debug_invulnerable:
+	if amount <= 0.0 or debug_invulnerable or _devour_held:
 		return
 	_register_hit()
 	var final_amount := amount * _trait.get_damage_taken_multiplier()
@@ -1999,6 +2395,18 @@ func take_damage(amount: float, source: Unit = null) -> void:
 		damaged.emit(actual_damage, source)
 	if health <= 0.0:
 		_imbalanced = true
+		_devour.on_caster_health_empty()
+
+## 持续生命流失（吞噬吞敌期间）：只扣血并重置恢复等待，不发出受击信号、不播放受击动画、不计入受击统计；
+## 生命归零时同样先吐出吞下的敌人再进入失衡。
+func apply_health_drain(amount: float) -> void:
+	if amount <= 0.0 or debug_invulnerable or _devour_held:
+		return
+	_register_hit()
+	set_health(health - amount)
+	if health <= 0.0:
+		_imbalanced = true
+		_devour.on_caster_health_empty()
 
 ## 恢复生命值；负数或零不生效，生命值不会超过 max_health。
 func heal(amount: float) -> void:
@@ -2029,6 +2437,9 @@ func set_debug_imbalanced(enabled: bool) -> void:
 ## 清空移动、速度、击打冷却与临时行动状态；由球场控制器在重新开球时调用。
 ## 技能冷却不在此处重置，开球或进球不会清掉它；正在生效的加速会结束并按规则开始冷却。
 func reset_state() -> void:
+	if _devour_held:
+		end_devour_hold(_devour_holder)
+	_devour.finish_all()
 	move_direction = Vector2.ZERO
 	velocity = Vector2.ZERO
 	_visual_aim_direction = Vector2.ZERO
@@ -2084,7 +2495,7 @@ func _sync_attack_range() -> void:
 ## 把球沿击球方向踢出；初速由攻击力、触球力量倍率与绝对球速下限共同决定。显式传入的方向优先于模板默认方向。
 ## speed_multiplier 供强化击球放大换算后的初速；普通击球保持 1。
 func _kick(
-	ball: Ball, direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0,
+	ball: Node2D, direction: Vector2 = Vector2.ZERO, power_scale: float = 1.0,
 	speed_multiplier: float = 1.0
 ) -> void:
 	var kick_direction := direction
@@ -2093,7 +2504,10 @@ func _kick(
 	if kick_direction.is_zero_approx():
 		kick_direction = facing
 	var kick_speed := get_kick_speed(power_scale) * maxf(speed_multiplier, 0.0)
-	ball.redirect(kick_speed, kick_direction, self, true)
+	if ball is Ball:
+		(ball as Ball).redirect(kick_speed, kick_direction, self, true)
+	elif ball is Unit:
+		(ball as Unit).redirect_as_ball(kick_speed, kick_direction, self, true)
 
 ## 把指定攻击力按当前攻击力—球速规则换算为击球初速；普通击打与技能对球共用。
 ## 攻击力相对 base_attack_power 的比例先按 attack_power_speed_influence 向 1 收缩，
@@ -2143,5 +2557,5 @@ func _enhancement_multiplier(multipliers: PackedFloat32Array, slot: int) -> floa
 	return maxf(multipliers[slot], 0.0)
 
 ## 击球方向；默认从自身指向球，子类可覆盖（如玩家改为指向鼠标）。
-func _get_kick_direction(ball: Ball) -> Vector2:
+func _get_kick_direction(ball: Node2D) -> Vector2:
 	return ball.global_position - global_position

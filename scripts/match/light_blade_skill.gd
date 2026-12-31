@@ -3,6 +3,7 @@ extends Skill
 
 ## 光之刃：短暂蓄力，沿前方路径显现一道无视地形的矩形重攻击斩击，
 ## 同时施放者无视中间墙体瞬移到路径尽头（不超出地图边界）；路径宽度随体型缩放。
+## 特别注明（D-258）：虽带“近战”词条，斩击长度（也是瞬移位移长度）按固定值，不由体型决定。
 
 ## 瞬移落点沿路径回退搜索可站立位置的步长，单位：像素。
 const TELEPORT_LANDING_STEP := 4.0
@@ -10,7 +11,7 @@ const TELEPORT_LANDING_STEP := 4.0
 @export_group("光之刃")
 ## 蓄力与前摇时长；期间施放者站定并显示矩形范围预告。
 @export var windup_time: float = 0.35
-## 光之刃路径从施放者中心向前延伸的长度。
+## 光之刃路径从施放者中心向前延伸的长度，单位：像素；特别注明为固定值，不随体型缩放。
 @export var reach: float = 300.0
 ## 光之刃命中并结算后，施放者是否瞬移到路径尽头。
 @export var teleport_to_path_end: bool = true
@@ -153,6 +154,8 @@ func _apply_hit(unit: Unit, origin: Vector2, attack_direction: Vector2, path_len
 		var target := node as Unit
 		if target == null or target == unit or target.team == unit.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		var offset := target.global_position - origin
 		var radius := target.get_body_radius()
 		var forward := offset.dot(attack_direction)
@@ -173,16 +176,12 @@ func _apply_hit(unit: Unit, origin: Vector2, attack_direction: Vector2, path_len
 		if absf(offset.dot(side)) - radius > half_width:
 			continue
 		turret.take_heavy_hit(skill_damage, attack_direction, skill_knockback)
-	var ball: Ball = null
-	var field := unit.get_parent()
-	if field != null:
-		ball = field.get("ball") as Ball
-	if ball == null:
-		return
-	var ball_offset := ball.global_position - origin
-	if (
-		ball_offset.dot(attack_direction) + ball.get_radius() >= 0.0
-		and ball_offset.dot(attack_direction) - ball.get_radius() <= attack_reach
-		and absf(ball_offset.dot(side)) - ball.get_radius() <= half_width
-	):
-		ball.redirect(skill_ball_speed, attack_direction, unit)
+	for ball in BallLike.collect(unit.get_tree()):
+		var ball_offset := ball.global_position - origin
+		var ball_radius := BallLike.get_radius(ball)
+		if (
+			ball_offset.dot(attack_direction) + ball_radius >= 0.0
+			and ball_offset.dot(attack_direction) - ball_radius <= attack_reach
+			and absf(ball_offset.dot(side)) - ball_radius <= half_width
+		):
+			BallLike.redirect(ball, skill_ball_speed, attack_direction, unit)

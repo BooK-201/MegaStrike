@@ -27,6 +27,7 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	add_to_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
 	PitchDraw.register(self)
 	collision_layer = 0
 	collision_mask = 15
@@ -95,6 +96,21 @@ func _impact() -> void:
 		field.add_child(visual)
 		visual.global_position = impact_position
 	_consume()
+
+
+## 反射力场判定力场范围时附加的投射物半径。
+func get_reflect_radius() -> float:
+	return maxf(radius, 1.0)
+
+
+## 被反射力场反弹（D-250）：沿原路反向、改为新施放者的投射物，并改为追踪新施放者。
+func reflect_projectile(new_owner: Unit) -> void:
+	if _consumed or new_owner == null or not is_instance_valid(new_owner):
+		return
+	owner_unit = new_owner
+	target_unit = new_owner
+	source_slot = -1
+	direction = -direction if not direction.is_zero_approx() else Vector2.RIGHT
 
 
 func _consume() -> void:

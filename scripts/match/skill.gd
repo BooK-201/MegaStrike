@@ -74,16 +74,19 @@ const TAG_BARRIER: StringName = &"屏障"
 const TAG_SPEED_UP: StringName = &"加速"
 ## 词条：施放者自身产生位移（跳跃、史莱姆弹跳、飞踢、火箭冲撞、盾击）；拉拽目标不算。
 const TAG_MOVEMENT: StringName = &"位移"
-## 词条：在近身范围发动的攻击（重拳、超新星、飞踢、火箭冲撞、重锤挥击、摆锤击、云手、扫堂腿）。
+## 词条：在近身范围发动的攻击（重拳、超新星、飞踢、火箭冲撞、重锤挥击、摆锤击、云手、扫堂腿、弹簧跳跃、吞噬、光之刃、滚动出击等）。
+## 近战词条特点（D-258）：攻击范围随施放者体型半径缩放；光之刃长度、超新星半径与位移长度不由体型决定。
 const TAG_MELEE: StringName = &"近战"
 ## 词条：以拳脚发动的近身攻击（重拳、飞踢、云手、扫堂腿）；可被“减免拳脚词条冷却”的角色特质识别。
 const TAG_FISTS_FEET: StringName = &"拳脚"
 ## 词条：技能包含至少一个对角色造成伤害并击退的重攻击部分；不代表整个技能都是重攻击。
 ## 重攻击默认对角色与球同时生效。归属：重拳、超新星、爆裂飞弹、钩子、飞踢、重锤挥击、
-## 摆锤击、扫堂腿、冰锥、治疗弹、光之刃、激光、闪电冲击、星坠、震荡附魔；飞弹、连射与云手现为轻攻击。
+## 摆锤击、扫堂腿、冰锥、治疗弹、光之刃、激光、闪电冲击、星坠、震荡附魔、棉花炸弹；飞弹、连射与云手现为轻攻击。
 const TAG_HEAVY_ATTACK: StringName = &"重攻击"
 ## 词条：技能造成伤害时可按比例回复施放者生命（蝙蝠群）；比例由蝙蝠群自己的 lifesteal_ratio 控制。
 const TAG_LIFESTEAL: StringName = &"吸血"
+## 词条：回复自身或队友的生命值（治疗弹、替身术）。
+const TAG_HEAL: StringName = &"治疗"
 ## 词条：攻击形态可穿过墙壁或屏障，不被阻挡。
 const TAG_PIERCE: StringName = &"穿透"
 ## 词条：命中或结束时产生范围爆炸。
@@ -104,15 +107,24 @@ const TAG_TRACKING: StringName = &"追踪"
 const TAG_PRECISE: StringName = &"精准"
 ## 词条：与进球、破门直接相关的效果。
 const TAG_SCORE: StringName = &"得分"
+## 词条：持续改变球的运动方向，分吸引（朝来源）与排斥（背离来源），如牵引光束。
+const TAG_OFFSET: StringName = &"偏移"
+## 词条：把物体抛向指定落点并在落地时触发效果，可越过墙壁与屏障，如棉花炸弹。
+const TAG_THROW: StringName = &"投掷"
+
+## 可被反射力场反射的投射物分组名（D-250）；投射物运行时在 _ready 加入该组，
+## 并实现 get_reflect_radius() 与 reflect_projectile(new_owner)。
+const REFLECTABLE_PROJECTILE_GROUP: StringName = &"reflectable_projectiles"
 
 ## 词条释义表：玩家界面显示的一句话说明；按词条名查表，新增词条时在这里补释义。
 const TAG_GLOSSARY := {
 	TAG_PROJECTILE: "向瞄准方向发射独立飞行的弹体，会被屏障阻挡。",
 	TAG_PIERCE: "攻击可穿过墙壁或屏障，不被阻挡。",
-	TAG_MELEE: "在近身或前方范围内发动的攻击。",
+	TAG_MELEE: "在近身或前方范围内发动的攻击；攻击范围随施放者体型缩放（光之刃长度与超新星半径除外），位移长度不随体型变化。",
 	TAG_FISTS_FEET: "以拳脚发动的近身攻击，可被“减免拳脚词条冷却”的角色特质识别。",
 	TAG_HEAVY_ATTACK: "技能包含对角色造成伤害并击退的攻击部分，对角色与球同时生效。",
 	TAG_LIFESTEAL: "造成伤害时按比例回复施放者生命。",
+	TAG_HEAL: "回复自身或队友的生命值。",
 	TAG_SUMMON: "生成可持续存在、自主行动的召唤物。",
 	TAG_CONSTRUCT: "生成持续存在、不自行移动的造物（如炮台）。",
 	TAG_BARRIER: "生成可阻挡球与投射物的屏障类产物。",
@@ -126,6 +138,8 @@ const TAG_GLOSSARY := {
 	TAG_TRACKING: "弹体会自动追踪目标。",
 	TAG_PRECISE: "弹体速度快、落点集中，适合远距离瞄准。",
 	TAG_SCORE: "与进球、破门直接相关的效果。",
+	TAG_OFFSET: "持续改变球的运动方向：吸引把球拉向效果来源，排斥把球推离来源。",
+	TAG_THROW: "抛向指定落点并在落地时触发效果，可越过墙壁与屏障。",
 }
 
 ## 词条释义：优先查释义表，未登记时返回空字符串。
@@ -222,6 +236,11 @@ func get_knockback_speed(caster: Unit) -> float:
 
 ## 产物是否为屏障（供特质按产物类别识别屏障技能，不依赖具体技能名）；基类默认 false。
 func produces_barrier() -> bool:
+	return false
+
+
+## 按住引导/蓄力期间是否可被普通攻击打断（D-252）；基类默认 false。
+func can_be_interrupted_by_strike() -> bool:
 	return false
 
 

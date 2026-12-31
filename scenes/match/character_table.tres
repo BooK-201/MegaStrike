@@ -1,9 +1,9 @@
-[gd_resource type="Resource" script_class="CharacterTable" format=3 uid="uid://7m77l8w6a1n7"]
+[gd_resource type="Resource" script_class="CharacterTable" format=3]
 
-[ext_resource type="Script" uid="uid://6n84e1jhwjk4" path="res://scripts/match/character_table.gd" id="1_table"]
-[ext_resource type="Script" uid="uid://8rpxcjndas21" path="res://scripts/match/character_template.gd" id="2_template"]
-[ext_resource type="Script" uid="uid://cuodbvfmt0161" path="res://scripts/match/trait_config.gd" id="3_trait_config"]
-[ext_resource type="Texture2D" uid="uid://c3fl4l82oilj6" path="res://assets/ui/portraits/juliet.png" id="4_juliet_portrait"]
+[ext_resource type="Script" path="res://scripts/match/character_table.gd" id="1_table"]
+[ext_resource type="Script" path="res://scripts/match/character_template.gd" id="2_template"]
+[ext_resource type="Script" path="res://scripts/match/trait_config.gd" id="3_trait_config"]
+[ext_resource type="Texture2D" path="res://assets/ui/portraits/juliet.png" id="4_juliet_portrait"]
 
 [sub_resource type="Resource" id="Resource_alex"]
 resource_name = "艾力克斯"
@@ -17,7 +17,7 @@ ai_teamwork = 0.5
 ai_composure = 1.5
 move_speed = 50.0
 attack_power = 70.0
-skill_ids = Array[StringName]([&"star_fall", &"shock_enchant"])
+skill_ids = Array[StringName]([&"devour", &"shock_enchant"])
 
 [sub_resource type="Resource" id="Resource_f2kfw"]
 script = ExtResource("3_trait_config")
@@ -533,7 +533,7 @@ move_speed = 50.0
 attack_power = 5.0
 max_health = 550.0
 body_scale = 1.5
-skill_ids = Array[StringName]([&"ignite", &"cloud_hand"])
+skill_ids = Array[StringName]([&"reflect_field", &"substitute"])
 
 [sub_resource type="Resource" id="Resource_wpihg"]
 resource_name = "谢科"
@@ -547,6 +547,35 @@ ai_composure = 3.4000000000000004
 attack_power = 70.0
 skill_ids = Array[StringName]([&"laser", &"shock_enchant"])
 
+[sub_resource type="Resource" id="Resource_iughp"]
+resource_name = "格罗"
+script = ExtResource("2_template")
+id = &"gro"
+name = "格罗"
+tag = &"大胃王"
+description = "格洛是一个美食家，他的目标是品尝世间万物"
+ai_aggression = 1.0
+ai_showmanship = 2.5
+ai_teamwork = -2.5
+ai_composure = -3.5
+move_speed = 50.0
+max_health = 300.0
+body_scale = 1.2000000000000002
+skill_ids = Array[StringName]([&"cotton_bomb", &"devour"])
+
+[sub_resource type="Resource" id="Resource_ie27l"]
+resource_name = "杰瑞"
+script = ExtResource("2_template")
+id = &"jerry"
+name = "杰瑞"
+ai_aggression = -1.5
+ai_showmanship = 4.0
+ai_teamwork = -2.5
+ai_composure = 4.0
+ai_initiative = 1.0
+move_speed = 50.0
+skill_ids = Array[StringName]([&"ball_chase_dash", &"ball_chase_dash"])
+
 [resource]
 script = ExtResource("1_table")
-characters = Array[ExtResource("2_template")]([SubResource("Resource_alex"), SubResource("Resource_ben"), SubResource("Resource_chris"), SubResource("Resource_david"), SubResource("Resource_emma"), SubResource("Resource_frank"), SubResource("Resource_grace"), SubResource("Resource_henry"), SubResource("Resource_ivy"), SubResource("Resource_jack"), SubResource("Resource_reinhardt"), SubResource("Resource_torbjorn"), SubResource("Resource_brigitte"), SubResource("Resource_ice_mage"), SubResource("Resource_wind_mage"), SubResource("Resource_spellblade"), SubResource("Resource_slime"), SubResource("Resource_5ygnw"), SubResource("Resource_balloon_clown"), SubResource("Resource_spring_acrobat"), SubResource("Resource_juggler"), SubResource("Resource_dubu"), SubResource("Resource_juliet"), SubResource("Resource_grandma"), SubResource("Resource_wpprh"), SubResource("Resource_r3vvk"), SubResource("Resource_8vrup"), SubResource("Resource_ok5o7"), SubResource("Resource_7wjj5"), SubResource("Resource_ca17a"), SubResource("Resource_wpihg")])
+characters = Array[ExtResource("2_template")]([SubResource("Resource_alex"), SubResource("Resource_ben"), SubResource("Resource_chris"), SubResource("Resource_david"), SubResource("Resource_emma"), SubResource("Resource_frank"), SubResource("Resource_grace"), SubResource("Resource_henry"), SubResource("Resource_ivy"), SubResource("Resource_jack"), SubResource("Resource_reinhardt"), SubResource("Resource_torbjorn"), SubResource("Resource_brigitte"), SubResource("Resource_ice_mage"), SubResource("Resource_wind_mage"), SubResource("Resource_spellblade"), SubResource("Resource_slime"), SubResource("Resource_5ygnw"), SubResource("Resource_balloon_clown"), SubResource("Resource_spring_acrobat"), SubResource("Resource_juggler"), SubResource("Resource_dubu"), SubResource("Resource_juliet"), SubResource("Resource_grandma"), SubResource("Resource_wpprh"), SubResource("Resource_r3vvk"), SubResource("Resource_8vrup"), SubResource("Resource_ok5o7"), SubResource("Resource_7wjj5"), SubResource("Resource_ca17a"), SubResource("Resource_wpihg"), SubResource("Resource_iughp"), SubResource("Resource_ie27l")])

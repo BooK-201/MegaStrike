@@ -26,6 +26,9 @@ var skill_direction := Vector2.ZERO
 ## 本次技能意图是否为“松开蓄力技能”；true 时由 Pitch 调用 Unit.release_skill_hold()。
 var skill_release := false
 
+## 本帧是否取消当前按住蓄力（不释放、不开始冷却）；true 时由 Pitch 在施加击打前调用 Unit.cancel_held_skill_charge()。
+var cancel_skill_charge := false
+
 ## 蓄力期间的瞄准目标方向；非零时由 Pitch 交给 Unit 按技能角速度逐步转向。
 ## 与 skill_slot/skill_direction 相互独立：只更新瞄准，不会重新蓄力或开始冷却。
 var charge_aim_direction := Vector2.ZERO
@@ -43,5 +46,6 @@ func reset() -> void:
 	skill_slot = -1
 	skill_direction = Vector2.ZERO
 	skill_release = false
+	cancel_skill_charge = false
 	charge_aim_direction = Vector2.ZERO
 	stop_charge = false

@@ -51,8 +51,8 @@ func has_melee_skill(self_state: WorldView.UnitSnapshot) -> bool:
 func _choose_heavy_punch_option(
 	world: WorldView, self_state: WorldView.UnitSnapshot, punch: HeavyPunchSkill
 ) -> Dictionary:
-	var reach := maxf(punch.reach, 0.0)
-	var width := maxf(punch.width, 0.0)
+	var reach := punch.get_reach(self_state.body_radius)
+	var width := punch.get_width(self_state.body_radius)
 	if reach <= 0.0 or width <= 0.0:
 		return {"reason_code": "no_range", "reason_text": "重拳没有有效范围"}
 	var lead := maxf(punch.windup_time, 0.0) * clampf(1.0 - ai.prediction_error, 0.0, 1.0)

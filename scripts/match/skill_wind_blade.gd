@@ -33,6 +33,7 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	add_to_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
 	collision_layer = 0
 	collision_mask = 15
 	monitoring = true
@@ -59,6 +60,12 @@ func _on_body_entered(body: Node) -> void:
 		return
 	if body is Unit:
 		var target := body as Unit
+		if target.is_frozen_state():
+			if _hit_targets.has(target.get_instance_id()):
+				return
+			_hit_targets[target.get_instance_id()] = true
+			target.redirect_as_ball(maxf(ball_kick_speed, 0.0), direction, owner_unit)
+			return
 		if owner_unit == null or target.team == owner_unit.team or target.is_invulnerable():
 			return
 		if _hit_targets.has(target.get_instance_id()):
@@ -84,6 +91,23 @@ func _on_body_entered(body: Node) -> void:
 		ball.redirect(maxf(ball_kick_speed, 0.0), direction, owner_unit)
 		return
 	_consume()
+
+
+## 反射力场判定力场范围时附加的投射物半径。
+func get_reflect_radius() -> float:
+	return maxf(radius, 1.0)
+
+
+## 被反射力场反弹（D-250）：沿原路反向、改为新施放者的投射物，并重置飞行与命中记录。
+func reflect_projectile(new_owner: Unit) -> void:
+	if _consumed or new_owner == null or not is_instance_valid(new_owner):
+		return
+	owner_unit = new_owner
+	source_slot = -1
+	direction = -direction if not direction.is_zero_approx() else Vector2.RIGHT
+	_travelled = 0.0
+	_hit_targets.clear()
+	rotation = direction.angle()
 
 
 func _consume() -> void:

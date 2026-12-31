@@ -175,18 +175,21 @@ func _explode() -> void:
 				var target := node as Unit
 				if target == null or target.team == owner_unit.team or target.is_invulnerable():
 					continue
+				if target.is_frozen_state():
+					continue
 				if target.global_position.distance_to(global_position) > radius + target.get_body_radius():
 					continue
 				var knock_direction := target.global_position - global_position
 				if knock_direction.is_zero_approx():
 					knock_direction = direction
 				target.take_light_hit(hit_damage, knock_direction, hit_knockback, owner_unit)
-			var ball := owner_unit.get_tree().get_first_node_in_group(Ball.GROUP_NAME) as Ball
-			if ball != null and ball.global_position.distance_to(global_position) <= radius + ball.get_radius():
+			for ball in BallLike.collect(owner_unit.get_tree()):
+				if ball.global_position.distance_to(global_position) > radius + BallLike.get_radius(ball):
+					continue
 				var kick_direction := ball.global_position - global_position
 				if kick_direction.is_zero_approx():
 					kick_direction = direction
-				ball.redirect(hit_ball_kick, kick_direction, owner_unit)
+				BallLike.redirect(ball, hit_ball_kick, kick_direction, owner_unit)
 		_spawn_explosion_visual(radius)
 	dismiss()
 

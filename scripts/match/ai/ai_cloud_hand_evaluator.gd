@@ -51,8 +51,8 @@ func has_melee_skill(self_state: WorldView.UnitSnapshot) -> bool:
 func _choose_cloud_hand_option(
 	world: WorldView, self_state: WorldView.UnitSnapshot, cloud: CloudHandSkill
 ) -> Dictionary:
-	var reach := maxf(cloud.reach, 0.0)
-	var width := maxf(cloud.width, 0.0)
+	var reach := cloud.get_reach(self_state.body_radius)
+	var width := cloud.get_width(self_state.body_radius)
 	if reach <= 0.0 or width <= 0.0:
 		return {"reason_code": "no_range", "reason_text": "云手没有有效范围"}
 	var velocity_scale := clampf(1.0 - ai.prediction_error, 0.0, 1.0)

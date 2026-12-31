@@ -20,8 +20,8 @@ const SKILL_KEY_STATS := {
 	],
 	"heavy_punch": [
 		["windup_time", "前摇", UNIT_SECONDS],
-		["reach", "攻击距离", ""],
-		["width", "攻击宽度", ""],
+		["reach_multiplier", "攻击距离倍率", UNIT_MULTIPLIER],
+		["width_multiplier", "攻击宽度倍率", UNIT_MULTIPLIER],
 	],
 	"speed_boost": [
 		["duration", "持续时间", UNIT_SECONDS],
@@ -66,7 +66,7 @@ const SKILL_KEY_STATS := {
 	],
 	"hammer_swing": [
 		["windup_time", "前摇", UNIT_SECONDS],
-		["reach", "攻击距离", ""],
+		["reach_multiplier", "攻击距离倍率", UNIT_MULTIPLIER],
 		["arc_degrees", "扇形角度", UNIT_DEGREE],
 	],
 	"overdrive": [
@@ -83,8 +83,8 @@ const SKILL_KEY_STATS := {
 	],
 	"flail_smash": [
 		["windup_time", "前摇", UNIT_SECONDS],
-		["offset_distance", "攻击距离", ""],
-		["radius", "范围半径", ""],
+		["offset_multiplier", "攻击距离倍率", UNIT_MULTIPLIER],
+		["radius_multiplier", "范围半径倍率", UNIT_MULTIPLIER],
 	],
 	"shield_bash": [
 		["dash_speed", "冲刺速度", ""],
@@ -94,14 +94,13 @@ const SKILL_KEY_STATS := {
 	"ice_spike": [
 		["charge_time", "蓄力时间", UNIT_SECONDS],
 		["spike_count", "冰锥数量", "枚"],
-		["freeze_duration", "冰冻时长", UNIT_SECONDS],
-		["freeze_slow", "冰冻减速", UNIT_PERCENT],
+		["freeze_duration", "寒冷时长", UNIT_SECONDS],
 	],
 	"ice_ring": [
 		["cast_range", "施放距离", ""],
 		["ring_duration", "圆环持续时间", UNIT_SECONDS],
 		["pulse_count", "脉冲次数", "次"],
-		["freeze_duration", "冰冻时长", UNIT_SECONDS],
+		["freeze_duration", "寒冷时长", UNIT_SECONDS],
 	],
 	"wind_blade": [
 		["projectile_speed", "飞行速度", ""],
@@ -137,7 +136,7 @@ const SKILL_KEY_STATS := {
 	"spring_jump": [
 		["hop_count", "连跳次数", "次"],
 		["cast_range", "跳跃距离", ""],
-		["landing_radius", "落地范围半径", ""],
+		["landing_radius_multiplier", "落地范围倍率", UNIT_MULTIPLIER],
 		["hop_duration", "单跳滞空时间", UNIT_SECONDS],
 	],
 	"boomerang_ring": [
@@ -157,8 +156,8 @@ const SKILL_KEY_STATS := {
 		["lifetime", "存在时间", UNIT_SECONDS],
 	],
 	"cloud_hand": [
-		["reach", "攻击距离", ""],
-		["width", "攻击宽度", ""],
+		["reach_multiplier", "攻击距离倍率", UNIT_MULTIPLIER],
+		["width_multiplier", "攻击宽度倍率", UNIT_MULTIPLIER],
 	],
 	"sweep_leg": [
 		["windup_time", "前摇", UNIT_SECONDS],
@@ -210,6 +209,10 @@ const SKILL_KEY_STATS := {
 		["min_distance", "最小射程", ""],
 		["max_distance", "最大射程", ""],
 		["roll_speed", "滚木速度", ""],
+	],
+	"cotton_bomb": [
+		["landing_time", "落地时间", UNIT_SECONDS],
+		["explosion_radius", "爆炸半径", ""],
 	],
 }
 

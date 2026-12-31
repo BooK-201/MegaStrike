@@ -343,6 +343,14 @@ const SKILL_EVALUATOR_SCRIPTS := [
 	preload("res://scripts/match/ai/ai_star_fall_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_shock_enchant_evaluator.gd"),
 	preload("res://scripts/match/ai/ai_rolling_log_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_tractor_beam_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_cotton_bomb_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_gravity_well_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_ball_chase_dash_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_reflect_field_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_blizzard_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_substitute_evaluator.gd"),
+	preload("res://scripts/match/ai/ai_devour_evaluator.gd"),
 ]
 
 ## 球被踢出后的个人反应计时。
@@ -668,6 +676,9 @@ func update(world: WorldView, delta: float) -> void:
 		return
 
 	_update_reaction(world, delta)
+	# 取消蓄力通常是为了当帧让普通击打接管（例如球滚到脚边或逼近本方球门），此时不让反应延迟再拦住出脚。
+	if hold_controlled and intent.cancel_skill_charge:
+		_reaction_left = 0.0
 	if _reaction_left > 0.0:
 		# 仅沿已有路径继续推进并校验安全，不为新局面重新选择目标。
 		_move_policy.update_held(world, self_state, delta, true)

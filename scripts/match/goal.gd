@@ -3,7 +3,7 @@ extends StaticBody2D
 
 ## 球场两侧的球门：长度与最大生命值由当前地图预设传入，并在球门矩形内绘制剩余生命值数字。
 ## 被球撞击时扣 1 点生命值；每次被击中发出 hit，生命值归零时发出 depleted，由球场控制器计分并重新开球。
-## 火箭冲撞顶着目标撞到球门时同样扣除 1 点生命值，并发出 hit（by_ball 为 false）。
+## 火箭冲撞顶着目标撞到球门，以及冰冻状态角色作为球撞到球门时同样扣除 1 点生命值，并发出 hit（by_ball 为 false）。
 ## 生命值归零期间球门视为暂时被击碎：碰撞关闭、不再阻挡球；重新开球时恢复伤害与碰撞。
 ## 本节点只负责自身生命值与命中信号，不直接改比分或移动实体。
 
@@ -16,8 +16,8 @@ const HEALTH_FONT_SIZE := 22
 const HEALTH_OUTLINE_SIZE := 4
 const HEALTH_TEXT_MIN_FONT_SIZE := 8
 
-## 球门每次被击中（未归零的命中也会发出）；by_ball 区分球撞门与火箭冲撞带人撞门，
-## attacker 为直接攻击者（火箭冲撞的冲撞者）；球撞门时由球场按最后攻击球者归属。
+## 球门每次被击中（未归零的命中也会发出）；by_ball 区分球撞门与其他撞击（火箭冲撞带人、冰冻角色撞门），
+## attacker 为直接攻击者或最后攻击者；球撞门时由球场按最后攻击球者归属。
 signal hit(by_ball: bool, attacker: Unit)
 
 ## 球门生命值归零时发出。
@@ -60,7 +60,7 @@ func _apply_geometry() -> void:
 	collision_shape.disabled = _depleted
 
 
-## 被球或火箭冲撞顶着的目标撞击一次调用一次；by_ball 为假时不计入球撞门经验。
+## 被球、火箭冲撞顶着的目标或冰冻状态角色撞击一次调用一次；by_ball 为假时不计入球撞门经验。
 ## attacker 供球场记录破门数据；已归零时忽略后续命中。
 ## 返回 true 表示这一下把球门击破（生命值归零）。
 func take_hit(by_ball: bool = true, attacker: Unit = null) -> bool:

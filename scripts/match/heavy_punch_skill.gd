@@ -5,14 +5,15 @@ extends Skill
 ## 同时把矩形内的球沿施放方向击飞。重攻击默认对角色与球都生效。
 ## 前摇期间被击退（受到重攻击）时打断，但不会重置已经开始的冷却。
 ## 范围用半透明纯色矩形覆盖显示，前摇为较淡的预告，命中时短暂变亮。
+## 带“近战”词条：矩形长度与宽度都随施放者体型半径缩放。
 
 @export_group("重拳")
 ## 前摇时长，单位：秒；期间角色站定且无法行动。
 @export var windup_time: float = 0.25
-## 矩形从角色中心向前延伸的长度，单位：像素。
-@export var reach: float = 72.0
-## 矩形垂直于攻击方向的宽度，单位：像素。
-@export var width: float = 46.0
+## 矩形从角色中心向前延伸的长度相对施放者体型半径的倍率。
+@export var reach_multiplier: float = 4.8
+## 矩形垂直于攻击方向的宽度相对施放者体型半径的倍率。
+@export var width_multiplier: float = 3.2
 ## 命中生效后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.12
 
@@ -36,21 +37,37 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 		return false
 
 	unit.start_skill_cooldown(slot, cooldown)
-	_spawn_range_visual(unit, slot, token, attack_direction)
-	_resolve_after_windup(unit, token, attack_direction)
+	var body_radius := unit.get_body_radius()
+	var attack_reach := get_reach(body_radius)
+	var attack_width := get_width(body_radius)
+	_spawn_range_visual(unit, slot, token, attack_direction, attack_reach, attack_width)
+	_resolve_after_windup(unit, token, attack_direction, attack_reach, attack_width)
 	return true
+
+
+## 矩形长度 = 施放者体型半径 × 体型范围倍率；供运行时、预览与 AI 共用。
+func get_reach(body_radius: float) -> float:
+	return maxf(body_radius, 0.0) * maxf(reach_multiplier, 0.0)
+
+
+## 矩形宽度 = 施放者体型半径 × 体型宽度倍率；供运行时、预览与 AI 共用。
+func get_width(body_radius: float) -> float:
+	return maxf(body_radius, 0.0) * maxf(width_multiplier, 0.0)
 
 
 ## 在施放者身上生成与判定矩形一致的半透明范围覆盖；作为子节点随角色移动，
 ## 并绑定本次行动锁以便打断时同步消失。
-func _spawn_range_visual(unit: Unit, slot: int, token: int, attack_direction: Vector2) -> void:
+func _spawn_range_visual(
+	unit: Unit, slot: int, token: int, attack_direction: Vector2,
+	attack_reach: float, attack_width: float
+) -> void:
 	var visual := HeavyPunchVisual.new()
 	visual.owner_unit = unit
 	visual.source_slot = slot
 	visual.caster = unit
 	visual.action_token = token
-	visual.punch_length = maxf(reach, 0.0)
-	visual.punch_width = maxf(width, 0.0)
+	visual.punch_length = maxf(attack_reach, 0.0)
+	visual.punch_width = maxf(attack_width, 0.0)
 	visual.windup_time = maxf(windup_time, 0.0)
 	visual.impact_duration = maxf(hit_visual_duration, 0.0)
 	unit.add_child(visual)
@@ -59,7 +76,10 @@ func _spawn_range_visual(unit: Unit, slot: int, token: int, attack_direction: Ve
 
 
 ## 等待前摇结束；若角色失效、行动锁定被打断或已被重新开球取消，则不会结算命中。
-func _resolve_after_windup(unit: Unit, token: int, attack_direction: Vector2) -> void:
+func _resolve_after_windup(
+	unit: Unit, token: int, attack_direction: Vector2,
+	attack_reach: float, attack_width: float
+) -> void:
 	var tree := unit.get_tree()
 	if tree == null:
 		return
@@ -68,15 +88,16 @@ func _resolve_after_windup(unit: Unit, token: int, attack_direction: Vector2) ->
 		return
 
 	unit.end_skill_action(token)
-	_apply_hit(unit, attack_direction)
+	_apply_hit(unit, attack_direction, attack_reach, attack_width)
 
 
 ## 对前方矩形内的敌方目标（除施放者、队友与跳跃空中目标外）施加伤害与击退，
 ## 并把矩形内的球沿施放方向击飞。
-func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
+func _apply_hit(
+	unit: Unit, attack_direction: Vector2, attack_reach: float, attack_width: float
+) -> void:
 	var side := attack_direction.orthogonal()
-	var half_width := maxf(width, 0.0) * 0.5
-	var attack_reach := maxf(reach, 0.0)
+	var half_width := maxf(attack_width, 0.0) * 0.5
 	var skill_damage := maxf(get_damage(unit), 0.0)
 	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
 	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
@@ -84,6 +105,8 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 	for node in unit.get_tree().get_nodes_in_group(Unit.GROUP_NAME):
 		var target := node as Unit
 		if target == null or target == unit or target.team == unit.team or target.is_invulnerable():
+			continue
+		if target.is_frozen_state():
 			continue
 
 		var offset := target.global_position - unit.global_position
@@ -114,10 +137,10 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 	if ball == null:
 		return
 	var ball_offset := ball.global_position - unit.global_position
-	var ball_radius := ball.get_radius()
+	var ball_radius := BallLike.get_radius(ball)
 	var ball_forward := ball_offset.dot(attack_direction)
 	if ball_forward + ball_radius < 0.0 or ball_forward - ball_radius > attack_reach:
 		return
 	if absf(ball_offset.dot(side)) - ball_radius > half_width:
 		return
-	ball.redirect(skill_ball_speed, attack_direction, unit)
+	BallLike.redirect(ball, skill_ball_speed, attack_direction, unit)

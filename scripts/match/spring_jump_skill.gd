@@ -4,14 +4,15 @@ extends Skill
 ## 弹簧跳跃：连续短跳三次，每次起跳后空中免伤、可越过墙体；
 ## 后续两跳在上一跳落地时重新读取瞄准（玩家为鼠标位置，AI 为当帧给出的目标），每跳射程相同。
 ## 每次正常落地造成一次以落点为中心的小范围轻攻击，可同时击球，并显示落地攻击范围与爆闪。
+## 带“近战”词条：落地攻击范围随施放者体型半径缩放；跳跃位移长度（cast_range）不由体型决定。
 
 @export_group("弹簧跳跃")
-## 单跳最大距离、单跳滞空时间与连续跳跃次数。
+## 单跳最大距离、单跳滞空时间与连续跳跃次数；跳跃距离为位移长度，不随体型缩放。
 @export var cast_range: float = 78.0
 @export var hop_duration: float = 0.27
 @export var hop_count: int = 3
-## 每次落地轻攻击的范围。
-@export var landing_radius: float = 44.0
+## 每次落地轻攻击的范围相对施放者体型半径的倍率。
+@export var landing_radius_multiplier: float = 2.4
 
 
 func _init() -> void:
@@ -24,12 +25,18 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	if unit == null or cast_range <= 0.0 or hop_duration <= 0.0 or hop_count <= 0:
 		return false
 	var target_offset := direction if not direction.is_zero_approx() else unit.facing.normalized() * cast_range
+	# 跳跃距离是位移长度，直接使用 cast_range，不随体型缩放。
 	if target_offset.is_zero_approx():
 		return false
 	if not unit.start_spring_jump(target_offset, cast_range, hop_duration, hop_count, slot, self):
 		return false
 	unit.start_skill_cooldown(slot, cooldown)
 	return true
+
+
+## 落地攻击范围 = 施放者体型半径 × 体型范围倍率；供运行时、预览与 AI 共用。
+func get_landing_radius(body_radius: float) -> float:
+	return maxf(body_radius, 0.0) * maxf(landing_radius_multiplier, 0.0)
 
 
 ## 由 JumpRuntime 在每次落地时刻调用：读取下一跳的瞄准向量。
@@ -55,6 +62,7 @@ func on_hop_started(
 	var field := unit.get_parent()
 	if field == null:
 		return
+	var landing_radius := get_landing_radius(unit.get_body_radius())
 	if _uses_player_preview(unit):
 		# 玩家自己的跳跃规划预览：最后一跳没有下一落点，不再生成。
 		if unit.get_chained_jump_hops_left() <= 0:
@@ -103,6 +111,7 @@ func on_hop_landed(unit: Unit, slot: int) -> void:
 	if unit == null or not is_instance_valid(unit) or unit.get_tree() == null:
 		return
 	var center := unit.global_position
+	var landing_radius := get_landing_radius(unit.get_body_radius())
 	var skill_damage := maxf(get_damage(unit), 0.0)
 	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
 	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
@@ -110,18 +119,21 @@ func on_hop_landed(unit: Unit, slot: int) -> void:
 		var target := node as Unit
 		if target == null or target.team == unit.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		if target.global_position.distance_to(center) > landing_radius + target.get_body_radius():
 			continue
 		var knock_direction := target.global_position - center
 		if knock_direction.is_zero_approx():
 			knock_direction = unit.facing
 		target.take_light_hit(skill_damage, knock_direction, skill_knockback, unit)
-	var ball := unit.get_tree().get_first_node_in_group(Ball.GROUP_NAME) as Ball
-	if ball != null and ball.global_position.distance_to(center) <= landing_radius + ball.get_radius():
+	for ball in BallLike.collect(unit.get_tree()):
+		if ball.global_position.distance_to(center) > landing_radius + BallLike.get_radius(ball):
+			continue
 		var kick_direction := ball.global_position - center
 		if kick_direction.is_zero_approx():
 			kick_direction = unit.facing
-		ball.redirect(skill_ball_speed, kick_direction, unit)
+		BallLike.redirect(ball, skill_ball_speed, kick_direction, unit)
 	var field := unit.get_parent()
 	if field != null:
 		var impact := SkillSpringJumpImpact.new()

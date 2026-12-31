@@ -10,6 +10,8 @@ const EFFECT_GROUP_NAME: StringName = &"skill_effects"
 const FREEZE_FIELD_GROUP: StringName = &"ice_ring_freeze_fields"
 const THROW_COLOR := Color(0.46, 0.8, 1.0, 0.95)
 const RING_COLOR := Color(0.45, 0.8, 1.0, 1.0)
+## 飞行中 3D 投掷圆球半径与抛物线视觉参数（只影响透视表现，D-257）。
+const THROW_ORB_RADIUS := 6.0
 
 var owner_unit: Unit
 var source_slot := -1
@@ -21,11 +23,13 @@ var pulse_interval := 1.0
 var landing_damage := 16.0
 var landing_knockback_speed := 180.0
 var freeze_duration := 2.0
-var freeze_slow := 0.25
 var landing_ball_kick_speed := 220.0
 var flight_time := 0.0
+## 3D 投掷物抛物线的峰值视觉高度，单位：逻辑像素；只影响表现（D-260）。
+var throw_height := 0.0
 
 var _flight_left := 0.0
+var _flight_progress := 0.0
 var _ring_left := 0.0
 var _pulse_timer := 0.0
 var _pulses_left := 0
@@ -36,6 +40,7 @@ var _dismissed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	add_to_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
 	PitchDraw.register(self)
 	_flight_left = maxf(flight_time, 0.0)
 	_ring_left = maxf(ring_duration, 0.0)
@@ -53,6 +58,7 @@ func _physics_process(delta: float) -> void:
 		if _flight_left > 0.0:
 			var total_time := maxf(flight_time, 0.001)
 			var ratio := clampf(1.0 - _flight_left / total_time, 0.0, 1.0)
+			_flight_progress = ratio
 			# 飞行轨迹按总位移线性推进；target_position 存在 meta 中，避免每帧访问施放者位置。
 			var target: Vector2 = get_meta("landing_position", global_position)
 			var origin: Vector2 = get_meta("throw_origin", global_position)
@@ -74,6 +80,8 @@ func _physics_process(delta: float) -> void:
 
 func _land() -> void:
 	_landed = true
+	_flight_progress = 1.0
+	remove_from_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
 	add_to_group(FREEZE_FIELD_GROUP)
 	global_position = get_meta("landing_position", global_position)
 	_pulse_timer = maxf(pulse_interval, 0.01)
@@ -95,6 +103,8 @@ func _pulse() -> void:
 		var target := node as Unit
 		if target == null or target.team == owner_unit.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		if target.global_position.distance_to(global_position) > maxf(ring_radius, 0.0) + target.get_body_radius():
 			continue
 		var hit_direction := target.global_position - global_position
@@ -102,15 +112,20 @@ func _pulse() -> void:
 			hit_direction = owner_unit.facing
 		target.take_light_hit(
 			landing_damage, hit_direction, landing_knockback_speed, owner_unit)
-		target.apply_freeze(freeze_duration, freeze_slow)
+		target.apply_chill(freeze_duration)
 	var radius := maxf(ring_radius, 0.0)
-	var ball := SkillArea._find_ball_in_region(owner_unit, global_position, radius + 32.0)
-	if ball != null and ball.global_position.distance_to(global_position) <= radius + ball.get_radius():
-		var ball_offset := ball.global_position - global_position
+	var ball_like := SkillArea._find_ball_in_region(owner_unit, global_position, radius + 32.0)
+	if (
+		ball_like != null
+		and ball_like.global_position.distance_to(global_position)
+			<= radius + BallLike.get_radius(ball_like)
+	):
+		var ball_offset := ball_like.global_position - global_position
 		var kick_direction := ball_offset.normalized() if not ball_offset.is_zero_approx() else owner_unit.facing
 		if kick_direction.is_zero_approx():
 			kick_direction = Vector2.RIGHT
-		ball.redirect(maxf(landing_ball_kick_speed, 0.0), kick_direction, owner_unit)
+		BallLike.redirect(
+			ball_like, maxf(landing_ball_kick_speed, 0.0), kick_direction, owner_unit)
 
 
 ## 环已落地且仍存在时，环内的单位冰冻剩余时间暂停减少；离开环或环消失后继续计时。
@@ -128,6 +143,38 @@ func _finish() -> void:
 	remove_from_group(FREEZE_FIELD_GROUP)
 	set_physics_process(false)
 	queue_free()
+
+
+## 反射力场判定力场范围时附加的冰环半径。
+func get_reflect_radius() -> float:
+	return maxf(ring_radius, 0.0)
+
+
+## 被反射力场反弹（D-250）：仍处于投掷飞行中时沿原路反向飞回，落地后以新施放者队伍结算脉冲；
+## 已落地或已结束时不可反射。
+func reflect_projectile(new_owner: Unit) -> void:
+	if _dismissed or _landed or new_owner == null or not is_instance_valid(new_owner):
+		return
+	var origin: Vector2 = get_meta("throw_origin", global_position)
+	var target: Vector2 = get_meta("landing_position", global_position)
+	var travel := target - origin
+	if travel.is_zero_approx():
+		return
+	var total := maxf(flight_time, 0.001)
+	var ratio := clampf(1.0 - _flight_left / total, 0.0, 1.0)
+	var reverse_direction := -travel.normalized()
+	var remaining_distance := travel.length() * clampf(1.0 - ratio, 0.0, 1.0)
+	var current := global_position
+	var new_landing := current + reverse_direction * remaining_distance
+	var remaining_time := maxf(_flight_left, 0.0)
+	owner_unit = new_owner
+	source_slot = -1
+	flight_time = remaining_time
+	_flight_left = remaining_time
+	_flight_progress = 0.0
+	set_meta("throw_origin", current)
+	set_meta("landing_position", new_landing)
+	queue_redraw()
 
 
 ## 重新开球或调试替换技能栏位时立即清理。
@@ -175,6 +222,7 @@ func _draw_ground_feedback() -> void:
 
 func get_perspective_visual_state() -> Dictionary:
 	var target: Vector2 = get_meta("landing_position", global_position)
+	var origin: Vector2 = get_meta("throw_origin", target)
 	var flight_direction := target - global_position
 	if flight_direction.length_squared() <= 0.0001:
 		flight_direction = Vector2.RIGHT
@@ -182,8 +230,10 @@ func get_perspective_visual_state() -> Dictionary:
 		flight_direction = flight_direction.normalized()
 	return {
 		"kind": "orb",
-		"radius": 6.0,
+		"radius": THROW_ORB_RADIUS,
 		"body_color": THROW_COLOR,
 		"direction": flight_direction,
 		"body_visible": not _landed,
+		"flight_progress": _flight_progress,
+		"arc_height": maxf(throw_height, 0.0),
 	}

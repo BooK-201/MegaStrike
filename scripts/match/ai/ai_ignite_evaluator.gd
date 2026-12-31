@@ -53,7 +53,7 @@ func _choose_ignite_target(
 	for other in world.units:
 		if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
 			continue
-		if other.frozen or other.burning:
+		if other.chilled or other.burning:
 			continue
 		var initial_distance := self_state.position.distance_to(other.position)
 		if initial_distance > max_travel:
@@ -76,7 +76,7 @@ func _choose_ignite_target(
 		var advantage := ai._evaluate_enemy_skill_advantage(
 			world, other, gross_damage, true, ai.heavy_punch_ball_range)
 		var gross := float(advantage["value"])
-		if not other.frozen:
+		if not other.chilled:
 			gross += 0.22
 		var assessment := ai._assess_projectile_shot(
 			world, self_state, "点火|%d|%d" % [slot, other.unit.get_instance_id()],

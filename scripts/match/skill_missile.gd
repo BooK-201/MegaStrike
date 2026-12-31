@@ -32,6 +32,7 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	add_to_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
 	body_entered.connect(_on_body_entered)
 
 func _physics_process(delta: float) -> void:
@@ -51,6 +52,10 @@ func _on_body_entered(body: Node) -> void:
 
 	if body is Unit:
 		var target := body as Unit
+		if target.is_frozen_state():
+			BallLike.redirect(target, ball_kick_speed, direction, owner_unit)
+			_consume()
+			return
 		if owner_unit != null and target.team == owner_unit.team:
 			return
 		if target.is_invulnerable():
@@ -74,6 +79,21 @@ func _on_body_entered(body: Node) -> void:
 		_consume()
 		return
 	_consume()
+
+
+## 反射力场判定力场范围时附加的投射物半径。
+func get_reflect_radius() -> float:
+	return RADIUS
+
+
+## 被反射力场反弹（D-250）：沿原路反向、改为新施放者的投射物，并重置已飞行距离。
+func reflect_projectile(new_owner: Unit) -> void:
+	if _consumed or new_owner == null or not is_instance_valid(new_owner):
+		return
+	owner_unit = new_owner
+	source_slot = -1
+	direction = -direction if not direction.is_zero_approx() else Vector2.RIGHT
+	_travelled = 0.0
 
 
 ## 命中或到达最大距离后消失。

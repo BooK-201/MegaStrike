@@ -146,6 +146,8 @@ func _nearest_enemy_in_range() -> Unit:
 		var candidate := node as Unit
 		if candidate == null or candidate.team == team or candidate.is_invulnerable():
 			continue
+		if candidate.is_frozen_state():
+			continue
 		var distance := candidate.global_position.distance_to(global_position)
 		if distance <= best_distance:
 			best = candidate
@@ -153,8 +155,8 @@ func _nearest_enemy_in_range() -> Unit:
 	return best
 
 
-## 射程内最近的球；没有时返回 null。
-func _nearest_ball_in_range() -> Ball:
+## 射程内最近的球或冰冻角色；没有时返回 null。
+func _nearest_ball_in_range() -> Node2D:
 	if fire_range <= 0.0:
 		return null
 	var world := get_world_2d()
@@ -167,11 +169,11 @@ func _nearest_ball_in_range() -> Ball:
 	query.transform = Transform2D(0.0, global_position)
 	query.collision_mask = 2
 	query.collide_with_bodies = true
-	var best: Ball = null
+	var best: Node2D = null
 	var best_distance := INF
 	for result in world.direct_space_state.intersect_shape(query, 16):
-		var ball := result.get("collider") as Ball
-		if ball == null:
+		var ball := BallLike.from_collider(result.get("collider"))
+		if ball == null or BallLike.is_attack_protected(ball):
 			continue
 		var distance := ball.global_position.distance_to(global_position)
 		if distance < best_distance:

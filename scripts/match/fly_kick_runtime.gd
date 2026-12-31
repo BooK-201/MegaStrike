@@ -71,9 +71,9 @@ func _apply_hits() -> void:
 		if _hit_ids.has(target_id):
 			continue
 
-		if body is Ball:
+		if body is Ball or (body is Unit and (body as Unit).is_frozen_state()):
 			_hit_ids[target_id] = true
-			(body as Ball).redirect(_ball_kick_speed, _direction, owner)
+			BallLike.redirect(body as Node2D, _ball_kick_speed, _direction, owner)
 			continue
 
 		if owner._is_enemy_turret(body):

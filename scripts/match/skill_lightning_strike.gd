@@ -32,6 +32,7 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	add_to_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
 	collision_layer = 0
 	collision_mask = 15
 	monitoring = true
@@ -59,6 +60,13 @@ func _on_body_entered(body: Node) -> void:
 
 	if body is Unit:
 		var target := body as Unit
+		if target.is_frozen_state():
+			var frozen_source := owner_unit if is_instance_valid(owner_unit) else null
+			target.redirect_as_ball(maxf(ball_kick_speed, 0.0), direction, frozen_source)
+			_apply_chain(target.global_position, target)
+			_spawn_chain_visual(target.global_position)
+			_consume()
+			return
 		if not is_instance_valid(owner_unit) or target.team == owner_unit.team or target.is_invulnerable():
 			return
 		var source := owner_unit if is_instance_valid(owner_unit) else null
@@ -103,6 +111,8 @@ func _apply_chain(origin: Vector2, primary: Node) -> void:
 			var target := node as Unit
 			if target == null or target == primary or target.team == source_team or target.is_invulnerable():
 				continue
+			if target.is_frozen_state():
+				continue
 			var offset := target.global_position - origin
 			if offset.length() > chain_radius + target.get_body_radius():
 				continue
@@ -119,17 +129,15 @@ func _apply_chain(origin: Vector2, primary: Node) -> void:
 			var turret_direction := turret_offset.normalized() if not turret_offset.is_zero_approx() else direction
 			turret.take_light_hit(chain_damage, turret_direction, chain_knockback_speed)
 
-	var balls := get_tree().get_nodes_in_group(Ball.GROUP_NAME)
-	for node in balls:
-		var ball := node as Ball
-		if ball == null or ball == primary:
+	for ball in BallLike.collect(get_tree()):
+		if ball == primary:
 			continue
 		var ball_offset := ball.global_position - origin
-		if ball_offset.length() > chain_radius + ball.get_radius():
+		if ball_offset.length() > chain_radius + BallLike.get_radius(ball):
 			continue
 		var ball_direction := ball_offset.normalized() if not ball_offset.is_zero_approx() else direction
 		if chain_ball_kick_speed > 0.0:
-			ball.redirect(chain_ball_kick_speed, ball_direction, source)
+			BallLike.redirect(ball, chain_ball_kick_speed, ball_direction, source)
 
 
 ## 在球场层生成固定于命中点的连锁范围亮显，不跟随投射物消失。
@@ -147,6 +155,22 @@ func _spawn_chain_visual(origin: Vector2) -> void:
 	field.add_child(visual)
 	visual.global_position = origin
 	visual.begin_impact()
+
+
+## 反射力场判定力场范围时附加的投射物半长。
+func get_reflect_radius() -> float:
+	return maxf(maxf(projectile_length, projectile_width) * 0.5, 1.0)
+
+
+## 被反射力场反弹（D-250）：沿原路反向、改为新施放者的投射物，并重置已飞行距离。
+func reflect_projectile(new_owner: Unit) -> void:
+	if _consumed or new_owner == null or not is_instance_valid(new_owner):
+		return
+	owner_unit = new_owner
+	source_slot = -1
+	direction = -direction if not direction.is_zero_approx() else Vector2.RIGHT
+	_travelled = 0.0
+	rotation = direction.angle()
 
 
 func _consume() -> void:

@@ -20,7 +20,6 @@ var knockback_speed := 220.0
 ## 重攻击命中球时赋予球的击飞速度，方向沿飞行方向。
 var ball_kick_speed := 0.0
 var freeze_duration := 1.0
-var freeze_slow := 0.28
 
 var _travelled := 0.0
 var _consumed := false
@@ -28,6 +27,7 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	add_to_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
 	collision_layer = 0
 	collision_mask = 15
 	monitoring = true
@@ -54,12 +54,17 @@ func _on_body_entered(body: Node) -> void:
 		return
 	if body is Unit:
 		var target := body as Unit
+		if target.is_frozen_state():
+			# 冰冻状态被视为球：沿飞行方向击飞并消耗冰锥。
+			target.redirect_as_ball(maxf(ball_kick_speed, 0.0), direction, owner_unit)
+			_consume()
+			return
 		if owner_unit != null and target.team == owner_unit.team:
 			return
 		if target.is_invulnerable():
 			return
 		target.take_heavy_hit(damage, direction, knockback_speed, owner_unit)
-		target.apply_freeze(freeze_duration, freeze_slow)
+		target.apply_chill(freeze_duration)
 		_consume()
 		return
 	if body is SkillTurret:
@@ -77,6 +82,22 @@ func _on_body_entered(body: Node) -> void:
 		return
 	# 冰锥无法穿透：墙、球门与屏障都会让它消失。
 	_consume()
+
+
+## 反射力场判定力场范围时附加的投射物半径。
+func get_reflect_radius() -> float:
+	return maxf(radius, 1.0)
+
+
+## 被反射力场反弹（D-250）：沿原路反向、改为新施放者的投射物，并重置已飞行距离。
+func reflect_projectile(new_owner: Unit) -> void:
+	if _consumed or new_owner == null or not is_instance_valid(new_owner):
+		return
+	owner_unit = new_owner
+	source_slot = -1
+	direction = -direction if not direction.is_zero_approx() else Vector2.RIGHT
+	_travelled = 0.0
+	rotation = direction.angle()
 
 
 func _consume() -> void:

@@ -4,7 +4,7 @@ extends Node2D
 ## 带前摇的范围技能占位视觉：支持扇形、指定方向上的圆形、摆锤击复合区域与矩形路径。
 ## 作为施放者的子节点，前摇与命中高亮始终跟随施放者当前位置。
 ## 前摇期间显示较淡覆盖层与攻击范围，命中生效时短暂变亮，然后消失。
-## 我方使用蓝色、敌方使用红色，敌方的不透明度略高。
+## 我方使用蓝色、敌方使用红色，敌方的不透明度略高；只绘制范围形状，不画方向箭头与中心轨迹线（D-242）。
 ## 行动锁被打断、重新开球或调试切换时由自身检查或球场效果清理移除。
 
 ## 临时技能效果分组；重新开球时由球场统一清理。
@@ -153,7 +153,6 @@ func _draw() -> void:
 		var rect := Rect2(0.0, -maxf(rect_width, 0.0) * 0.5, maxf(rect_length, 0.0), maxf(rect_width, 0.0))
 		PitchDraw.rect(self, rect, fill)
 		PitchDraw.rect(self, rect, outline, false, LINE_WIDTH, true)
-		PitchDraw.line(self, Vector2.ZERO, Vector2(maxf(rect_length, 0.0), 0.0), outline, LINE_WIDTH, true)
 		return
 
 	if shape == Shape.CIRCLE or shape == Shape.FLAIL:
@@ -166,14 +165,6 @@ func _draw() -> void:
 				PitchDraw.rect(self, strip_rect, outline, false, LINE_WIDTH, true)
 		PitchDraw.circle(self, center, maxf(radius, 0.0), fill)
 		PitchDraw.arc(self, center, maxf(radius, 0.0), 0.0, TAU, 36, outline, LINE_WIDTH, true)
-		if shape == Shape.FLAIL:
-			return
-		PitchDraw.line(self, center, center + Vector2(maxf(radius, 0.0) * 0.9, 0.0), outline, LINE_WIDTH + 0.5, true)
-		PitchDraw.colored_polygon(self, PackedVector2Array([
-			center + Vector2(maxf(radius, 0.0) * 0.9 + 8.0, 0.0),
-			center + Vector2(maxf(radius, 0.0) * 0.9, -5.0),
-			center + Vector2(maxf(radius, 0.0) * 0.9, 5.0),
-		]), outline)
 		return
 
 	var half_angle := clampf(arc_radians, 0.0, TAU) * 0.5

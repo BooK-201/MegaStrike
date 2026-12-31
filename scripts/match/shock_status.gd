@@ -120,6 +120,8 @@ static func resolve_shock(
 			var target := node as Unit
 			if target == null or target.team == attacker_team or target.is_invulnerable():
 				continue
+			if target.is_frozen_state():
+				continue
 			var offset := target.global_position - center
 			if offset.length() > blast_radius + target.get_body_radius():
 				continue

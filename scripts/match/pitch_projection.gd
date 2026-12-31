@@ -161,6 +161,15 @@ func plane_to_screen(plane_position: Vector2, space: CoordinateSpace = Coordinat
 	return _ui_to_space(_plane_to_ui_2d(plane_position), space)
 
 
+## 逻辑平面上某点沿给定方向的屏幕像素比例（UI 像素 / 逻辑像素）；供地面提示按镜头远近补偿尺寸、屏幕大小保持一致（D-243）。
+func get_plane_screen_scale(plane_position: Vector2, direction: Vector2) -> float:
+	var local_direction := direction.normalized() if not direction.is_zero_approx() else Vector2.RIGHT
+	var origin := plane_to_screen(plane_position)
+	var offset := plane_to_screen(plane_position + local_direction)
+	var scale := origin.distance_to(offset)
+	return scale if is_finite(scale) and scale > 0.0 else 1.0
+
+
 ## 任意已投影 3D 世界坐标 → 指定坐标空间的屏幕坐标。
 func world_to_screen(
 	world_position: Vector3,

@@ -29,6 +29,7 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	add_to_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
 	collision_layer = 0
 	# 只检测球（层 2）与角色/召唤物（层 4）；墙壁（层 1）与屏障（层 8）不在掩码内。
 	collision_mask = 2 | 4
@@ -57,6 +58,15 @@ func _on_body_entered(body: Node) -> void:
 
 	if body is Unit:
 		var target := body as Unit
+		if target.is_frozen_state():
+			var frozen_id := target.get_instance_id()
+			if _hit_targets.has(frozen_id):
+				return
+			_hit_targets[frozen_id] = true
+			BallLike.redirect(
+				target, maxf(ball_kick_speed, 0.0), direction,
+				owner_unit if is_instance_valid(owner_unit) else null)
+			return
 		if owner_unit == null or not is_instance_valid(owner_unit):
 			return
 		if target.team == owner_unit.team or target.is_invulnerable():
@@ -99,6 +109,23 @@ func _apply_lifesteal(actual_damage: float) -> void:
 	if owner_unit == null or not is_instance_valid(owner_unit):
 		return
 	owner_unit.heal(actual_damage * lifesteal_ratio)
+
+
+## 反射力场判定力场范围时附加的投射物半长。
+func get_reflect_radius() -> float:
+	return maxf(maxf(projectile_length, projectile_width) * 0.5, 1.0)
+
+
+## 被反射力场反弹（D-250）：沿原路反向、改为新施放者的投射物，并重置飞行时间与命中记录。
+func reflect_projectile(new_owner: Unit) -> void:
+	if _consumed or new_owner == null or not is_instance_valid(new_owner):
+		return
+	owner_unit = new_owner
+	source_slot = -1
+	direction = -direction if not direction.is_zero_approx() else Vector2.RIGHT
+	_elapsed = 0.0
+	_hit_targets.clear()
+	rotation = direction.angle()
 
 
 func _consume() -> void:

@@ -320,6 +320,9 @@ var _preview_drop_hidden_unit: Unit
 
 ## 每个单位对应的重生点；重新开球时用它回到原位。
 var _unit_spawns := {}
+## 每个单位当前职责（取值与 AiController.Role 一致）及职责对应的基准站位；替身术交换职责时同步更新。
+var _unit_roles := {}
+var _unit_homes := {}
 
 ## 左/右比分分别对应左/右两方；左门被破则右方得分，反之亦然。
 var _left_score := 0
@@ -901,6 +904,63 @@ func get_unit_reaction_time(unit: Unit) -> float:
 	return maxf(ai_reaction_time, 0.0)
 
 
+## 查询单位当前职责（取值与 AiController.Role 一致）；未知单位回退为前锋。
+func get_unit_role(unit: Unit) -> int:
+	if unit == null or not is_instance_valid(unit):
+		return AiController.Role.FORWARD
+	return int(_unit_roles.get(unit, AiController.Role.FORWARD))
+
+
+## 单位当前职责对应的基准站位；未知单位返回其当前位置。
+func get_unit_home(unit: Unit) -> Vector2:
+	if unit == null or not is_instance_valid(unit):
+		return Vector2.ZERO
+	return _unit_homes.get(unit, unit.global_position)
+
+
+## 设置单位职责并同步其 AI 控制器的职责与基准站位。
+func set_unit_role(unit: Unit, role: int) -> void:
+	if unit == null or not is_instance_valid(unit):
+		return
+	_unit_roles[unit] = role
+	var home: Vector2 = get_unit_home(unit)
+	for controller in _ai_controllers:
+		if controller.unit == unit:
+			controller.role = role
+			controller.home_position = home
+
+
+## 设置单位职责对应的基准站位并同步其 AI 控制器。
+func set_unit_home(unit: Unit, home: Vector2) -> void:
+	if unit == null or not is_instance_valid(unit):
+		return
+	_unit_homes[unit] = home
+	for controller in _ai_controllers:
+		if controller.unit == unit:
+			controller.home_position = home
+
+
+## 交换两名单位的职责与基准站位，并同步双方的 AI 控制器；由替身术调用。
+func swap_unit_roles(first: Unit, second: Unit) -> void:
+	if first == null or second == null or not is_instance_valid(first) or not is_instance_valid(second):
+		return
+	var first_role := get_unit_role(first)
+	var second_role := get_unit_role(second)
+	var first_home: Vector2 = get_unit_home(first)
+	var second_home: Vector2 = get_unit_home(second)
+	_unit_roles[first] = second_role
+	_unit_roles[second] = first_role
+	_unit_homes[first] = second_home
+	_unit_homes[second] = first_home
+	for controller in _ai_controllers:
+		if controller.unit == first:
+			controller.role = second_role
+			controller.home_position = second_home
+		elif controller.unit == second:
+			controller.role = first_role
+			controller.home_position = first_home
+
+
 ## 构建本帧只读世界快照；AI 不直接读取节点内部状态。
 func _build_world_view(perf: AiPerfSampler = null) -> WorldView:
 	var view := WorldView.new()
@@ -937,7 +997,7 @@ func _build_world_view(perf: AiPerfSampler = null) -> WorldView:
 		snapshot.unit = unit
 		snapshot.team = AiController.Team.OWN if _own_units.has(unit) else AiController.Team.ENEMY
 		var spawn: Marker2D = _unit_spawns[unit]
-		snapshot.role = AiController.Role.GOALKEEPER if spawn == own_goal_spawn or spawn == enemy_goal_spawn else AiController.Role.FORWARD
+		snapshot.role = get_unit_role(unit)
 		snapshot.position = unit.global_position
 		snapshot.velocity = unit.velocity
 		snapshot.move_speed = unit.move_speed
@@ -953,13 +1013,15 @@ func _build_world_view(perf: AiPerfSampler = null) -> WorldView:
 		snapshot.max_health = unit.max_health
 		snapshot.stunned = unit.is_stunned()
 		snapshot.imbalanced = unit.is_imbalanced()
-		snapshot.frozen = unit.is_frozen()
+		snapshot.chilled = unit.is_chilled()
+		snapshot.frozen = unit.is_frozen_state()
 		snapshot.burning = unit.is_burning()
-		snapshot.freeze_time_left = unit.get_freeze_time_left()
+		snapshot.chill_time_left = unit.get_chill_time_left()
 		snapshot.burn_time_left = unit.get_burn_time_left()
 		snapshot.action_locked = unit.is_action_locked()
 		snapshot.skill_use_blocked = unit.is_skill_use_locked()
 		snapshot.invulnerable = unit.is_invulnerable()
+		snapshot.devour_busy = unit.is_devour_busy()
 		snapshot.rocket_charge_active = unit.is_rocket_charge_active()
 		snapshot.rocket_charging = unit.is_rocket_charging()
 		snapshot.rocket_charge_direction = unit.get_rocket_charge_direction()
@@ -995,12 +1057,48 @@ func _build_world_view(perf: AiPerfSampler = null) -> WorldView:
 		turret_snapshot.body_radius = turret.get_body_radius()
 		view.turrets.append(turret_snapshot)
 
+	for node in get_tree().get_nodes_in_group(Skill.REFLECTABLE_PROJECTILE_GROUP):
+		var projectile := node as Node2D
+		if projectile == null or not is_instance_valid(projectile) or projectile.is_queued_for_deletion():
+			continue
+		var projectile_team := -1
+		var projectile_owner: Variant = projectile.get("owner_unit")
+		if projectile_owner is Unit and is_instance_valid(projectile_owner):
+			projectile_team = (
+				AiController.Team.OWN if _own_units.has(projectile_owner) else AiController.Team.ENEMY)
+		else:
+			var team_value: Variant = projectile.get("team")
+			if team_value is int:
+				projectile_team = (
+					AiController.Team.OWN if int(team_value) == Unit.TEAM_OWN else AiController.Team.ENEMY)
+		if projectile_team < 0:
+			continue
+		var projectile_snapshot := WorldView.ProjectileSnapshot.new()
+		projectile_snapshot.team = projectile_team
+		projectile_snapshot.position = projectile.global_position
+		var direction_value: Variant = projectile.get("direction")
+		if direction_value is Vector2 and not (direction_value as Vector2).is_zero_approx():
+			projectile_snapshot.direction = (direction_value as Vector2).normalized()
+		else:
+			projectile_snapshot.direction = Vector2.RIGHT
+		var speed_value: Variant = projectile.get("speed")
+		projectile_snapshot.speed = float(speed_value) if (speed_value is float or speed_value is int) else 0.0
+		var radius_value: Variant = null
+		if projectile.has_method("get_reflect_radius"):
+			radius_value = projectile.call("get_reflect_radius")
+		projectile_snapshot.radius = float(radius_value) if (radius_value is float or radius_value is int) else 8.0
+		view.projectiles.append(projectile_snapshot)
+
 	return view
 
 
 ## 把本帧 AI 意图施加到对应单位：移动、可选击打与可选技能。
 func _apply_ai_intents() -> void:
 	for controller in _ai_controllers:
+		# 取消按住蓄力必须先于击打结算：球进入攻击范围时当帧即可切回普通击打。
+		if controller.intent.cancel_skill_charge:
+			controller.unit.cancel_held_skill_charge()
+			controller.intent.cancel_skill_charge = false
 		if controller.intent.stop_charge:
 			controller.unit.request_stop_rocket_charge()
 			controller.intent.stop_charge = false
@@ -2089,6 +2187,17 @@ func plane_to_screen(
 	return viewport.get_canvas_transform() * plane_position
 
 
+## 逻辑平面上某点沿给定方向的屏幕像素比例（UI 像素 / 逻辑像素）；供玩家地面提示按镜头推近/拉远补偿尺寸、保持屏幕大小一致（D-243）。
+func get_plane_screen_scale(plane_position: Vector2, direction: Vector2) -> float:
+	if _projection != null:
+		return _projection.get_plane_screen_scale(plane_position, direction)
+	var local_direction := direction.normalized() if not direction.is_zero_approx() else Vector2.RIGHT
+	var origin := plane_to_screen(plane_position)
+	var offset := plane_to_screen(plane_position + local_direction)
+	var scale := origin.distance_to(offset)
+	return scale if is_finite(scale) and scale > 0.0 else 1.0
+
+
 ## 逻辑平面坐标叠加独立视觉高度后投影到视口 UI 坐标；2D 回退时忽略视觉高度。
 func plane_and_height_to_viewport(plane_position: Vector2, visual_height: float) -> Vector2:
 	if _projection != null:
@@ -2354,6 +2463,8 @@ func _clear_own_units() -> void:
 			continue
 		_units.erase(unit)
 		_unit_spawns.erase(unit)
+		_unit_roles.erase(unit)
+		_unit_homes.erase(unit)
 		_unit_profiles.erase(unit)
 		_match_stats.erase(unit)
 		for index in range(_ai_controllers.size() - 1, -1, -1):
@@ -3350,6 +3461,8 @@ func _register_unit(
 	if is_own:
 		_own_units.append(unit)
 	_unit_spawns[unit] = spawn
+	_unit_roles[unit] = AiController.Role.GOALKEEPER if spawn == own_goal_spawn or spawn == enemy_goal_spawn else AiController.Role.FORWARD
+	_unit_homes[unit] = spawn.position
 
 	# 玩家默认由输入驱动；作者观察模式开启 ai_control_player 时也挂 AI 控制器，其余单位按重生点槽位挂接职责。
 	if not (unit is Player) or ai_control_player:

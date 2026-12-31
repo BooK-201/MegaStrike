@@ -72,7 +72,7 @@ func _choose_ice_ring_option(
 			var advantage := ai._evaluate_enemy_skill_advantage(
 				world, other, ring.get_damage(self_state.unit), false, ai.heavy_punch_ball_range)
 			var target_value := 0.28 + float(advantage["value"]) * 0.6
-			target_value += 0.08 if not other.frozen else 0.03
+			target_value += 0.08 if not other.chilled else 0.03
 			value += target_value * (1.0 if hit_count == 0 else 0.65)
 			hit_count += 1
 		if hit_count <= 0:

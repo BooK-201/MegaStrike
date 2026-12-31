@@ -138,8 +138,7 @@ const TUNE_PARAM_LABELS := {
 	"explosion_visual_duration": "爆炸特效时长",
 	"fade_duration": "淡出时长",
 	"flight_speed": "飘行速度",
-	"freeze_duration": "冰冻时长",
-	"freeze_slow": "冰冻减速比例",
+	"freeze_duration": "寒冷时长",
 	"heal_amount": "治疗量",
 	"health_decay_per_second": "每秒生命衰减",
 	"heat_drain_per_second": "每秒热量消耗",
@@ -156,6 +155,7 @@ const TUNE_PARAM_LABELS := {
 	"kick_speed": "冲刺速度",
 	"knockback_multiplier": "击退倍率",
 	"landing_radius": "落地范围半径",
+	"landing_radius_multiplier": "落地范围体型系数",
 	"lifesteal_ratio": "吸血比例",
 	"lifetime": "存在时间",
 	"max_active_dogs": "狗狗数量上限",
@@ -169,6 +169,7 @@ const TUNE_PARAM_LABELS := {
 	"min_deploy_distance": "最小部署距离",
 	"min_radius": "最小半径",
 	"offset_distance": "偏移距离",
+	"offset_multiplier": "攻击距离体型系数",
 	"pass_speed": "传球球速",
 	"placement_radius": "部署半径",
 	"projectile_length": "投射物长度",
@@ -180,6 +181,7 @@ const TUNE_PARAM_LABELS := {
 	"pulse_radius": "冲击半径",
 	"pulse_visual_duration": "冲击特效时长",
 	"radius": "范围半径",
+	"radius_multiplier": "范围半径体型系数",
 	"reach": "攻击距离",
 	"reach_multiplier": "体型范围系数",
 	"recovery_duration": "后摇时长",
@@ -198,6 +200,7 @@ const TUNE_PARAM_LABELS := {
 	"start_radius": "初始半径",
 	"stop_time": "惯性减速时长",
 	"strip_width": "连接条宽度",
+	"strip_width_multiplier": "连接条宽度体型系数",
 	"teleport_to_path_end": "瞬移到终点",
 	"throw_speed": "投掷速度",
 	"travel_speed": "飞行速度",
@@ -212,6 +215,7 @@ const TUNE_PARAM_LABELS := {
 	"visual_duration": "特效时长",
 	"wall_slam_stun_duration": "撞墙眩晕时长",
 	"width": "宽度",
+	"width_multiplier": "宽度体型系数",
 	"width_scale": "路径宽度倍率",
 	"windup_move_speed_multiplier": "前摇移速倍率",
 	"windup_time": "前摇时长",
@@ -3038,30 +3042,37 @@ func _observe_skill_transitions() -> void:
 
 func _read_unit_status(unit: Unit) -> Dictionary:
 	return {
-		"freeze": unit.is_frozen(),
-		"freeze_time": unit.get_freeze_time_left(),
+		"chill": unit.is_chilled(),
+		"chill_time": unit.get_chill_time_left(),
+		"frozen": unit.is_frozen_state(),
 		"burn": unit.is_burning(),
 		"stun": unit.is_stunned(),
 		"imbalanced": unit.is_imbalanced(),
 	}
 
 
-## 记录靶子与施放者的状态变化：冰冻开始/延长/结束、灼伤、眩晕、失衡开始/结束。
+## 记录靶子与施放者的状态变化：寒冷开始/延长/结束、进入/解除冰冻、灼伤、眩晕、失衡开始/结束。
 func _observe_unit_changes() -> void:
 	for unit in _pitch.get_skill_lab_units():
 		var current := _read_unit_status(unit)
 		var prev: Dictionary = _unit_prev.get(unit, {})
 		if not prev.is_empty():
-			var freeze_before := bool(prev.get("freeze", false))
-			var freeze_now := bool(current["freeze"])
-			var freeze_time_before := float(prev.get("freeze_time", 0.0))
-			var freeze_time_now := float(current["freeze_time"])
-			if freeze_now and not freeze_before:
-				_append_event("冰冻：%s（剩余 %.2f 秒）" % [unit.display_name, freeze_time_now])
-			elif freeze_now and freeze_before and freeze_time_now > freeze_time_before + 0.0001:
-				_append_event("冰冻延长：%s（剩余 %.2f 秒）" % [unit.display_name, freeze_time_now])
-			elif not freeze_now and freeze_before:
-				_append_event("冰冻结束：%s" % unit.display_name)
+			var chill_before := bool(prev.get("chill", false))
+			var chill_now := bool(current["chill"])
+			var chill_time_before := float(prev.get("chill_time", 0.0))
+			var chill_time_now := float(current["chill_time"])
+			if chill_now and not chill_before:
+				_append_event("寒冷：%s（剩余 %.2f 秒）" % [unit.display_name, chill_time_now])
+			elif chill_now and chill_before and chill_time_now > chill_time_before + 0.0001:
+				_append_event("寒冷延长：%s（剩余 %.2f 秒）" % [unit.display_name, chill_time_now])
+			elif not chill_now and chill_before:
+				_append_event("寒冷结束：%s" % unit.display_name)
+			var frozen_before := bool(prev.get("frozen", false))
+			var frozen_now := bool(current["frozen"])
+			if frozen_now and not frozen_before:
+				_append_event("陷入冰冻：%s" % unit.display_name)
+			elif not frozen_now and frozen_before:
+				_append_event("解除冰冻：%s" % unit.display_name)
 			if bool(current["burn"]) and not bool(prev.get("burn", false)):
 				_append_event("灼伤：%s" % unit.display_name)
 			elif not bool(current["burn"]) and bool(prev.get("burn", false)):
@@ -3194,8 +3205,10 @@ func _format_seconds(value: float) -> String:
 
 func _status_suffix(unit: Unit) -> String:
 	var parts := PackedStringArray()
-	if unit.is_frozen():
-		parts.append("冰冻 %.2f 秒" % unit.get_freeze_time_left())
+	if unit.is_chilled():
+		parts.append("寒冷 %.2f 秒" % unit.get_chill_time_left())
+	if unit.is_frozen_state():
+		parts.append("冰冻")
 	if unit.is_burning():
 		parts.append("灼伤 %.2f 秒" % unit.get_burn_time_left())
 	if unit.is_stunned():

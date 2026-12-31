@@ -29,6 +29,8 @@ static func apply_blast(
 		var target := node as Unit
 		if target == null or target == caster or target.team == caster.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		var offset := target.global_position - center
 		if offset.length() > blast_radius + target.get_body_radius():
 			continue
@@ -51,7 +53,7 @@ static func apply_blast(
 	if ball != null:
 		var ball_offset := ball.global_position - center
 		var kick_direction := ball_offset.normalized() if not ball_offset.is_zero_approx() else fallback_direction
-		ball.redirect(maxf(ball_speed, 0.0), kick_direction, caster)
+		BallLike.redirect(ball, maxf(ball_speed, 0.0), kick_direction, caster)
 		hits += 1
 
 	return hits
@@ -83,6 +85,8 @@ static func apply_fan(
 		var target := node as Unit
 		if target == null or target == caster or target.team == caster.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		var offset := target.global_position - caster.global_position
 		if not _point_in_fan(offset, target.get_body_radius(), fan_reach, fan_direction, half_angle):
 			continue
@@ -102,9 +106,9 @@ static func apply_fan(
 	var ball := _find_ball_in_region(caster, caster.global_position, fan_reach + 32.0)
 	if ball != null:
 		var ball_offset := ball.global_position - caster.global_position
-		if _point_in_fan(ball_offset, ball.get_radius(), fan_reach, fan_direction, half_angle):
+		if _point_in_fan(ball_offset, BallLike.get_radius(ball), fan_reach, fan_direction, half_angle):
 			var kick_direction := ball_offset.normalized() if not ball_offset.is_zero_approx() else fan_direction
-			ball.redirect(maxf(ball_speed, 0.0), kick_direction, caster)
+			BallLike.redirect(ball, maxf(ball_speed, 0.0), kick_direction, caster)
 			hits += 1
 	return hits
 
@@ -134,6 +138,8 @@ static func apply_directional_circle(
 		var target := node as Unit
 		if target == null or target == caster or target.team == caster.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		if target.global_position.distance_to(center) > blast_radius + target.get_body_radius():
 			continue
 		if target.take_heavy_hit(damage, attack_direction, knockback_speed, caster):
@@ -149,8 +155,8 @@ static func apply_directional_circle(
 			hits += 1
 
 	var ball := _find_ball_in_region(caster, center, blast_radius + 32.0)
-	if ball != null and ball.global_position.distance_to(center) <= blast_radius + ball.get_radius():
-		ball.redirect(maxf(ball_speed, 0.0), attack_direction, caster)
+	if ball != null and ball.global_position.distance_to(center) <= blast_radius + BallLike.get_radius(ball):
+		BallLike.redirect(ball, maxf(ball_speed, 0.0), attack_direction, caster)
 		hits += 1
 	return hits
 
@@ -190,6 +196,8 @@ static func apply_directional_flail(
 		var target := node as Unit
 		if target == null or target == caster or target.team == caster.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		var body_radius := target.get_body_radius()
 		if circle_radius > 0.0 and target.global_position.distance_to(center) <= circle_radius + body_radius:
 			if target.take_heavy_hit(damage, attack_direction, knockback_speed, caster):
@@ -219,10 +227,10 @@ static func apply_directional_flail(
 
 	var ball := _find_flail_ball(caster, origin, center, circle_radius, circle_offset, attack_direction, half_width)
 	if ball != null:
-		if circle_radius > 0.0 and ball.global_position.distance_to(center) <= circle_radius + ball.get_radius():
-			ball.redirect(maxf(ball_speed, 0.0), attack_direction, caster)
+		if circle_radius > 0.0 and ball.global_position.distance_to(center) <= circle_radius + BallLike.get_radius(ball):
+			BallLike.redirect(ball, maxf(ball_speed, 0.0), attack_direction, caster)
 		else:
-			ball.redirect(maxf(strip_ball_speed, 0.0), attack_direction, caster)
+			BallLike.redirect(ball, maxf(strip_ball_speed, 0.0), attack_direction, caster)
 		hits += 1
 	return hits
 
@@ -249,7 +257,7 @@ static func _find_flail_ball(
 	strip_length: float,
 	direction: Vector2,
 	half_width: float
-) -> Ball:
+) -> Node2D:
 	var world := caster.get_world_2d()
 	if world == null:
 		return null
@@ -264,15 +272,15 @@ static func _find_flail_ball(
 	query.collision_mask = 2
 	query.collide_with_bodies = true
 
-	var circle_ball: Ball = null
+	var circle_ball: Node2D = null
 	var circle_distance := INF
-	var strip_ball: Ball = null
+	var strip_ball: Node2D = null
 	var strip_distance := INF
 	for result in world.direct_space_state.intersect_shape(query, 16):
-		var ball := result.get("collider") as Ball
-		if ball == null:
+		var ball := BallLike.from_collider(result.get("collider"))
+		if ball == null or BallLike.is_attack_protected(ball):
 			continue
-		var radius := ball.get_radius()
+		var radius := BallLike.get_radius(ball)
 		var distance := ball.global_position.distance_to(center)
 		if circle_radius > 0.0 and distance <= circle_radius + radius:
 			if distance < circle_distance:
@@ -309,7 +317,7 @@ static func _point_in_fan(
 
 
 ## 在圆形查询范围内找离中心最近的球；查询范围比判定区域略大，用于覆盖球的半径。
-static func _find_ball_in_region(caster: Unit, center: Vector2, query_radius: float) -> Ball:
+static func _find_ball_in_region(caster: Unit, center: Vector2, query_radius: float) -> Node2D:
 	var world := caster.get_world_2d()
 	if world == null or query_radius <= 0.0:
 		return null
@@ -321,11 +329,11 @@ static func _find_ball_in_region(caster: Unit, center: Vector2, query_radius: fl
 	query.collision_mask = 2
 	query.collide_with_bodies = true
 
-	var best: Ball = null
+	var best: Node2D = null
 	var best_distance := INF
 	for result in world.direct_space_state.intersect_shape(query, 16):
-		var ball := result.get("collider") as Ball
-		if ball == null:
+		var ball := BallLike.from_collider(result.get("collider"))
+		if ball == null or BallLike.is_attack_protected(ball):
 			continue
 		var distance := ball.global_position.distance_to(center)
 		if distance < best_distance:
@@ -334,8 +342,8 @@ static func _find_ball_in_region(caster: Unit, center: Vector2, query_radius: fl
 	return best
 
 
-## 找出圆形区域内（考虑球半径）的球；没有时返回 null。
-static func _find_ball_in_blast(caster: Unit, center: Vector2, radius: float) -> Ball:
+## 找出圆形区域内（考虑球半径）的球或冰冻角色；没有时返回 null。
+static func _find_ball_in_blast(caster: Unit, center: Vector2, radius: float) -> Node2D:
 	var world := caster.get_world_2d()
 	if world == null:
 		return null
@@ -347,11 +355,11 @@ static func _find_ball_in_blast(caster: Unit, center: Vector2, radius: float) ->
 	query.collision_mask = 2
 	query.collide_with_bodies = true
 
-	var best: Ball = null
+	var best: Node2D = null
 	var best_distance := INF
 	for result in world.direct_space_state.intersect_shape(query, 16):
-		var ball := result.get("collider") as Ball
-		if ball == null:
+		var ball := BallLike.from_collider(result.get("collider"))
+		if ball == null or BallLike.is_attack_protected(ball):
 			continue
 		var distance := ball.global_position.distance_to(center)
 		if distance < best_distance:

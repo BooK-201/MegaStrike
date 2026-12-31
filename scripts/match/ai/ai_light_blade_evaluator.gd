@@ -101,7 +101,7 @@ func _choose_light_blade_option(
 			if not _in_rect_path(self_state.position, direction, predicted, other.body_radius, path_length, half_width):
 				continue
 			var advantage := ai._evaluate_enemy_skill_advantage(
-				world, other, blade.get_damage(self_state.unit) + (6.0 if other.frozen else 0.0), true,
+				world, other, blade.get_damage(self_state.unit) + (6.0 if other.chilled else 0.0), true,
 				ai.heavy_punch_ball_range)
 			var advantage_value := float(advantage["value"]) * (1.0 if enemy_count == 0 else 0.64)
 			gross += advantage_value

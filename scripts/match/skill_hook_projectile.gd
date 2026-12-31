@@ -33,12 +33,15 @@ var _travelled := 0.0
 var _remaining := 0.0
 var _stopped := false
 var _consumed := false
+var _initial_speed := 0.0
 
 @onready var trigger: Area2D = $Trigger
 
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	add_to_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
+	_initial_speed = maxf(speed, 0.0)
 	_remaining = maxf(max_duration, 0.0)
 	rotation = direction.angle()
 	if trigger != null:
@@ -100,6 +103,15 @@ func _on_trigger_body_entered(body: Node) -> void:
 		return
 	if body is Unit:
 		var target := body as Unit
+		if target.is_frozen_state():
+			if owner_unit == null:
+				return
+			var frozen_pull_direction := owner_unit.global_position - target.global_position
+			if frozen_pull_direction.is_zero_approx():
+				frozen_pull_direction = direction
+			target.redirect_as_ball(maxf(ball_pull_speed, 0.0), frozen_pull_direction, owner_unit)
+			_consume()
+			return
 		if owner_unit == null or target.team == owner_unit.team or target.is_invulnerable():
 			return
 		_pull_target(target, owner_unit.global_position - target.global_position)
@@ -119,6 +131,25 @@ func _on_trigger_body_entered(body: Node) -> void:
 func _pull_target(target: Unit, pull_direction: Vector2) -> void:
 	var resolved := pull_direction.normalized() if not pull_direction.is_zero_approx() else direction
 	target.take_heavy_hit(damage, resolved, pull_speed, owner_unit)
+
+
+## 反射力场判定力场范围时附加的投射物半径。
+func get_reflect_radius() -> float:
+	return maxf(projectile_width, 1.0) * 0.5
+
+
+## 被反射力场反弹（D-250）：沿原路反向、改为新施放者的投射物，恢复初速与存在时间。
+func reflect_projectile(new_owner: Unit) -> void:
+	if _consumed or new_owner == null or not is_instance_valid(new_owner):
+		return
+	owner_unit = new_owner
+	source_slot = -1
+	direction = -direction if not direction.is_zero_approx() else Vector2.RIGHT
+	rotation = direction.angle()
+	_travelled = 0.0
+	_remaining = maxf(max_duration, 0.0)
+	_stopped = false
+	speed = _initial_speed
 
 
 ## 触发命中或到达存在时间后消失。

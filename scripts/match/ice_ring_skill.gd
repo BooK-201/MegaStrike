@@ -4,6 +4,11 @@ extends Skill
 ## 寒冰环：向射程内的指定落点投掷寒冰环，飞行无视地形；三段脉冲每一段都造成轻攻击与冰冻，
 ## 轻攻击同时把环内的球沿离开环心方向击飞；敌人停留在环内时其冰冻剩余时间暂停减少。
 
+## 技能试验场“数值”页的参数中文显示名；新 @export 参数必须在这里登记（D-236）。
+const PARAM_LABELS := {
+	"throw_height": "投掷高度（仅视觉）",
+}
+
 @export_group("寒冰环")
 ## 指定落点距离施放者的最大距离，单位：像素。
 @export var cast_range: float = 260.0
@@ -14,9 +19,10 @@ extends Skill
 ## 环存在期间对范围内敌人脉冲的次数与相邻脉冲间隔。
 @export var pulse_count: int = 3
 @export var pulse_interval: float = 1.0
-## 每段脉冲施加的一层冰冻时长与减速比例；多段命中时冰冻时长叠加。
+## 每段脉冲施加的寒冷时长；多段命中时寒冷时长叠加，寒冷减速统一为 35%。
 @export var freeze_duration: float = 2.0
-@export var freeze_slow: float = 0.25
+## 3D 投掷物抛物线的峰值视觉高度，单位：逻辑像素；只影响视觉表现，不改变飞行路径、落地时间与判定（D-260）。
+@export var throw_height: float = 34.0
 
 
 func _init() -> void:
@@ -47,9 +53,9 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 	ring.landing_damage = maxf(get_damage(unit), 0.0)
 	ring.landing_knockback_speed = maxf(get_knockback_speed(unit), 0.0)
 	ring.freeze_duration = maxf(freeze_duration, 0.0)
-	ring.freeze_slow = clampf(freeze_slow, 0.0, 0.9)
 	ring.landing_ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	ring.flight_time = offset.length() / maxf(throw_speed, 1.0)
+	ring.throw_height = maxf(throw_height, 0.0)
 	ring.set_meta("landing_position", landing)
 	ring.set_meta("throw_origin", unit.global_position)
 	field.add_child(ring)

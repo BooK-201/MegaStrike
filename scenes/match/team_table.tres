@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="TeamTable" format=3 uid="uid://yx0gfc8wifuj"]
+[gd_resource type="Resource" script_class="TeamTable" format=3 uid="uid://btawjwl337okh"]
 
 [ext_resource type="Script" uid="uid://dsuconsf6jcnx" path="res://scripts/match/team_table.gd" id="1_table"]
 [ext_resource type="Script" uid="uid://b66te0gm1qpaf" path="res://scripts/match/team_preset.gd" id="2_amnd5"]

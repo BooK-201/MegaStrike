@@ -4,6 +4,7 @@ extends Skill
 ## 超新星：站定蓄力，范围随蓄力时间增大直到极限；松开按键（或 AI 决定释放）时立刻在自身周围炸开。
 ## 爆炸伤害、击退与对球初速随蓄力比例线性增长，最小蓄力时保留最低比例保底，蓄满时达到最高。
 ## 爆炸同时作用于范围内的球与敌方角色；蓄力期间处于行动锁，被击退或重新开球会取消且不开始冷却。
+## 特别注明：虽带“近战”词条，爆炸半径按固定值，不随施放者体型缩放。
 
 ## AI 蓄力超新星时挂在单位身上的范围预览节点名。
 const CHARGE_PREVIEW_NAME := "SupernovaChargePreview"
@@ -13,9 +14,9 @@ const MIN_CHARGE_DAMAGE_RATIO := 0.1
 @export_group("超新星")
 ## 从最小范围蓄到最大范围所需的时间，单位：秒。
 @export var charge_time: float = 1.8
-## 刚开始蓄力时的爆炸半径，单位：像素。
+## 刚开始蓄力时的爆炸半径，单位：像素；固定值，不随体型缩放。
 @export var min_radius: float = 28.0
-## 蓄满后的爆炸半径，单位：像素。
+## 蓄满后的爆炸半径，单位：像素；固定值，不随体型缩放。
 @export var max_radius: float = 130.0
 ## 爆炸范围视觉的持续时间，单位：秒。
 @export var visual_duration: float = 0.25
@@ -115,7 +116,7 @@ func get_charge_ratio(elapsed: float) -> float:
 	return clampf(elapsed / charge_time, 0.0, 1.0)
 
 
-## 按已蓄力时间换算当前爆炸半径；未达蓄满时间时线性增长，超过后保持最大半径。
+## 按已蓄力时间换算当前爆炸半径；未达蓄满时间时线性增长，超过后保持最大半径；半径固定，不随体型缩放。
 func get_radius(elapsed: float) -> float:
 	var low := maxf(min_radius, 0.0)
 	var high := maxf(max_radius, low)

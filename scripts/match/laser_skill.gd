@@ -79,6 +79,8 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 		var target := node as Unit
 		if target == null or target == unit or target.team == unit.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		if not _point_in_rect(
 			target.global_position - unit.global_position, attack_direction, side,
 			target.get_body_radius(), attack_reach, half_width
@@ -104,10 +106,10 @@ func _apply_hit(unit: Unit, attack_direction: Vector2) -> void:
 		return
 	if not _point_in_rect(
 		ball.global_position - unit.global_position, attack_direction, side,
-		ball.get_radius(), attack_reach, half_width
+		BallLike.get_radius(ball), attack_reach, half_width
 	):
 		return
-	ball.redirect(skill_ball_speed, attack_direction, unit)
+	BallLike.redirect(ball, skill_ball_speed, attack_direction, unit)
 
 
 ## 目标圆是否接触从施放者中心向前延伸的矩形，使用与重拳相同的边缘容差。

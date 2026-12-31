@@ -18,9 +18,8 @@ const CHARGE_PREVIEW_NAME := "IceSpikeChargePreview"
 @export var projectile_speed: float = 320.0
 @export var max_distance: float = 260.0
 @export var projectile_radius: float = 5.0
-## 每枚冰锥附加的一层冰冻时长与减速比例。
+## 每枚冰锥附加的寒冷时长；寒冷减速统一为 35%。
 @export var freeze_duration: float = 1.0
-@export var freeze_slow: float = 0.28
 ## 发射期间玩家继续转向、AI 蓄力瞄准跟随目标转向的最大角速度，单位：弧度/秒。
 @export var max_turn_radians_per_second: float = 2.4
 
@@ -77,7 +76,6 @@ func release_hold(caster: Node2D, slot: int, direction: Vector2, elapsed: float)
 	volley.knockback_speed = maxf(get_knockback_speed(unit), 0.0)
 	volley.ball_kick_speed = maxf(get_ball_kick_speed(unit), 0.0)
 	volley.freeze_duration = maxf(freeze_duration, 0.0)
-	volley.freeze_slow = clampf(freeze_slow, 0.0, 0.9)
 	volley.max_turn_radians_per_second = maxf(max_turn_radians_per_second, 0.0)
 	field.add_child(volley)
 	volley.global_position = unit.global_position

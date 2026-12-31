@@ -105,6 +105,8 @@ func _sweep(inner_radius: float, outer_radius: float, delta: float) -> void:
 			continue
 		if target.team == owner_unit.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		if _hit_targets.has(target.get_instance_id()):
 			continue
 		if not _touches(
@@ -129,17 +131,16 @@ func _sweep(inner_radius: float, outer_radius: float, delta: float) -> void:
 		_hit_targets[turret.get_instance_id()] = true
 		turret.take_heavy_hit(damage, direction, knockback_speed)
 
-	for node in tree.get_nodes_in_group(Ball.GROUP_NAME):
-		var ball := node as Ball
-		if ball == null or _hit_targets.has(ball.get_instance_id()):
+	for ball in BallLike.collect(tree):
+		if _hit_targets.has(ball.get_instance_id()):
 			continue
 		if not _touches(
-			ball.global_position, ball.velocity, delta, ball.get_radius(),
+			ball.global_position, BallLike.get_velocity(ball), delta, BallLike.get_radius(ball),
 			inner_radius, outer_radius
 		):
 			continue
 		_hit_targets[ball.get_instance_id()] = true
-		ball.redirect(ball_kick_speed, direction, owner_unit)
+		BallLike.redirect(ball, ball_kick_speed, direction, owner_unit)
 
 
 ## 目标圆是否落在本次扫掠区间内；快速目标可能在相邻两帧之间穿过弧带，所以同时检查当前位置

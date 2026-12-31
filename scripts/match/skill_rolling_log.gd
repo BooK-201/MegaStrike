@@ -132,6 +132,8 @@ func _sweep(from: Vector2, to: Vector2, delta: float) -> void:
 			continue
 		if target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		var key := target.get_instance_id()
 		if _hit_cooldowns.has(key):
 			continue
@@ -158,20 +160,17 @@ func _sweep(from: Vector2, to: Vector2, delta: float) -> void:
 		_hit_cooldowns[key] = rehit_interval
 		turret.take_heavy_hit(damage, direction, knockback_speed)
 
-	for node in tree.get_nodes_in_group(Ball.GROUP_NAME):
-		var ball := node as Ball
-		if ball == null:
-			continue
+	for ball in BallLike.collect(tree):
 		var key := ball.get_instance_id()
 		if _hit_cooldowns.has(key):
 			continue
 		if not _sweep_touches(
-			from, to, ball.global_position, ball.velocity, delta,
-			ball.get_radius() + hit_radius
+			from, to, ball.global_position, BallLike.get_velocity(ball), delta,
+			BallLike.get_radius(ball) + hit_radius
 		):
 			continue
 		_hit_cooldowns[key] = rehit_interval
-		ball.redirect(ball_kick_speed, direction, owner_unit)
+		BallLike.redirect(ball, ball_kick_speed, direction, owner_unit)
 
 
 ## 移动目标可能在两帧之间穿过滚木，因此同时检查当前位置与按速度回推的上一帧位置。

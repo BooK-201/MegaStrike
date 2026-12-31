@@ -31,10 +31,11 @@ class UnitSnapshot extends RefCounted:
 	## 目标当前是否处于眩晕 / 失衡；两者都是值得追击或打伤害的窗口。
 	var stunned: bool
 	var imbalanced: bool
-	## 控制状态：是否冰冻、冰冻剩余时长与灼伤剩余时长；供新技能 AI 避免把相冲效果浪费在错误目标上。
+	## 控制状态：是否寒冷/冰冻、灼伤，以及寒冷与灼伤剩余时长；供新技能 AI 评估状态收益。
+	var chilled: bool
 	var frozen: bool
 	var burning: bool
-	var freeze_time_left: float
+	var chill_time_left: float
 	var burn_time_left: float
 
 	## 技能栏位快照：每个栏位一项，索引与 Unit 的技能栏位一致；空栏位的 id 为空字符串。
@@ -61,6 +62,8 @@ class UnitSnapshot extends RefCounted:
 	var skill_use_blocked: bool = false
 	## 当前是否为跳跃空中免伤状态。
 	var invulnerable: bool = false
+	## 是否正处于吞噬冲刺或吞入后的持续状态；期间不能再次施放吞噬。
+	var devour_busy: bool = false
 	## 是否处于火箭冲撞（含惯性减速）中。
 	var rocket_charge_active: bool = false
 	## 是否仍处于火箭冲撞的正常位移阶段（不含惯性减速）。
@@ -85,6 +88,14 @@ class TurretSnapshot extends RefCounted:
 	var team: int
 	var position: Vector2
 	var body_radius: float
+
+## 可被反射力场反射的投射物只读快照（双方都列出）；反射力场评估器按队伍过滤。
+class ProjectileSnapshot extends RefCounted:
+	var team: int
+	var position: Vector2
+	var direction: Vector2
+	var speed: float
+	var radius: float
 
 ## 同帧共享的球路轨迹：按固定步长推进的位置与速度序列，避免逐步分配字典。
 class BallTrajectory extends RefCounted:
@@ -116,6 +127,8 @@ var goal_half_height := MapPreset.CELL_SIZE * float(MapPreset.GOAL_OPENING_CELLS
 var units: Array[UnitSnapshot] = []
 ## 当前所有存活炮台的只读快照（双方都列出，使用方按队伍过滤）。
 var turrets: Array[TurretSnapshot] = []
+## 当前所有可反射投射物的只读快照（双方都列出，使用方按队伍过滤）。
+var projectiles: Array[ProjectileSnapshot] = []
 ## 只读物理空间查询入口；需要判断墙体几何的技能 AI 用它做圆形扫掠，不写入物理世界。
 var wall_space: PhysicsDirectSpaceState2D
 

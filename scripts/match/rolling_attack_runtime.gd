@@ -59,6 +59,8 @@ func _has_contact(from_position: Vector2, to_position: Vector2) -> bool:
 		var target := node as Unit
 		if target == null or target == owner or target.team == owner.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		var contact_radius: float = owner.get_body_radius() + target.get_body_radius()
 		if _segment_distance(target.global_position, from_position, to_position) <= contact_radius:
 			return true
@@ -71,11 +73,8 @@ func _has_contact(from_position: Vector2, to_position: Vector2) -> bool:
 		if _segment_distance(turret.global_position, from_position, to_position) <= contact_radius:
 			return true
 
-	for node in owner.get_tree().get_nodes_in_group(Ball.GROUP_NAME):
-		var ball := node as Ball
-		if ball == null or ball.is_attack_protected():
-			continue
-		var contact_radius: float = owner.get_body_radius() + ball.get_radius()
+	for ball in BallLike.collect(owner.get_tree()):
+		var contact_radius: float = owner.get_body_radius() + BallLike.get_radius(ball)
 		if _segment_distance(ball.global_position, from_position, to_position) <= contact_radius:
 			return true
 	return false
@@ -102,6 +101,8 @@ func _resolve_impact() -> void:
 		var target := node as Unit
 		if target == null or target == owner or target.team == owner.team or target.is_invulnerable():
 			continue
+		if target.is_frozen_state():
+			continue
 		var offset: Vector2 = target.global_position - center
 		if offset.length() > attack_radius + target.get_body_radius():
 			continue
@@ -118,14 +119,11 @@ func _resolve_impact() -> void:
 		var knockback_direction := offset.normalized() if not offset.is_zero_approx() else fallback_direction
 		turret.take_heavy_hit(damage, knockback_direction, knockback_speed)
 
-	for node in owner.get_tree().get_nodes_in_group(Ball.GROUP_NAME):
-		var ball := node as Ball
-		if ball == null or ball.is_attack_protected():
-			continue
-		if ball.global_position.distance_to(center) > attack_radius + ball.get_radius():
+	for ball in BallLike.collect(owner.get_tree()):
+		if ball.global_position.distance_to(center) > attack_radius + BallLike.get_radius(ball):
 			continue
 		# redirect() 的速度为零时直接停球；仍记为施放者命中球，不按重攻击的球速击飞。
-		ball.redirect(0.0, Vector2.ZERO, owner)
+		BallLike.redirect(ball, 0.0, Vector2.ZERO, owner)
 
 	_spawn_hit_visual(owner, center, attack_radius, hit_visual_duration, slot)
 	_start_recovery(owner, slot, recovery_duration)

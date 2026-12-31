@@ -137,21 +137,22 @@ func choose_chained_hop_offset(
 
 ## 估算一次落地轻攻击的收益：覆盖敌方角色按通用对敌价值计分，覆盖球按进攻方向小幅加分。
 func _landing_attack_score(
-	world: WorldView, _self_state: WorldView.UnitSnapshot,
+	world: WorldView, self_state: WorldView.UnitSnapshot,
 	spring: SpringJumpSkill, landing: Vector2
 ) -> float:
+	var landing_radius := spring.get_landing_radius(self_state.body_radius)
 	var value := 0.0
 	for other in world.units:
 		if other.team == ai.team or other.unit == ai.unit or other.invulnerable:
 			continue
-		if landing.distance_to(other.position) > spring.landing_radius + other.body_radius:
+		if landing.distance_to(other.position) > landing_radius + other.body_radius:
 			continue
 		var enemy_advantage := ai._evaluate_enemy_skill_advantage(
-			world, other, spring.get_damage(_self_state.unit), false, ai.heavy_punch_ball_range)
+			world, other, spring.get_damage(self_state.unit), false, ai.heavy_punch_ball_range)
 		value += maxf(float(enemy_advantage["value"]), 0.2) * 0.45
 	var ball_point := world.predict_ball_position(spring.hop_duration, 1.0)
 	if not world.ball_attack_protected \
-			and landing.distance_to(ball_point) <= spring.landing_radius + world.ball_radius:
+			and landing.distance_to(ball_point) <= landing_radius + world.ball_radius:
 		var field_width := maxf(world.field_bounds.size.x, 1.0)
 		var progress := clampf(
 			(landing.x - ball_point.x) * ai._attack_sign() / field_width, -1.0, 1.0)
@@ -168,7 +169,7 @@ func _landing_ball_contact(
 	if world.ball_attack_protected or spring.get_ball_kick_speed(self_state.unit) <= 0.0:
 		return null
 	var ball_point := world.predict_ball_position(spring.hop_duration, 1.0)
-	if landing.distance_to(ball_point) > spring.landing_radius + world.ball_radius:
+	if landing.distance_to(ball_point) > spring.get_landing_radius(self_state.body_radius) + world.ball_radius:
 		return null
 	var out_direction := ball_point - landing
 	if out_direction.is_zero_approx() and self_state.unit != null:

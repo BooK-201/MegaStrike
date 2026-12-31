@@ -29,6 +29,7 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	add_to_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
 	collision_layer = 0
 	# 命中墙壁（层 1）、球（层 2）、角色/召唤物（层 4）与屏障（层 8）都会触发爆炸。
 	collision_mask = 15
@@ -56,8 +57,9 @@ func _on_body_entered(body: Node) -> void:
 
 	if body is Unit:
 		var target := body as Unit
-		if owner_unit == null or target.team == owner_unit.team or target.is_invulnerable():
-			return
+		if not target.is_frozen_state():
+			if owner_unit == null or target.team == owner_unit.team or target.is_invulnerable():
+				return
 		_explode()
 		return
 
@@ -92,6 +94,8 @@ func _explode() -> void:
 			var target := node as Unit
 			if target == null or target.team == source_team or target.is_invulnerable():
 				continue
+			if target.is_frozen_state():
+				continue
 			var offset := target.global_position - blast_center
 			if offset.length() > blast_radius + target.get_body_radius():
 				continue
@@ -110,17 +114,14 @@ func _explode() -> void:
 				else fallback_direction)
 			turret.take_light_hit(damage, turret_radial, knockback_speed)
 
-		for node in get_tree().get_nodes_in_group(Ball.GROUP_NAME):
-			var ball := node as Ball
-			if ball == null or ball.is_attack_protected():
-				continue
+		for ball in BallLike.collect(get_tree()):
 			var ball_offset := ball.global_position - blast_center
-			if ball_offset.length() > blast_radius + ball.get_radius():
+			if ball_offset.length() > blast_radius + BallLike.get_radius(ball):
 				continue
 			var ball_radial := (
 				ball_offset.normalized() if not ball_offset.is_zero_approx()
 				else fallback_direction)
-			ball.redirect(maxf(ball_kick_speed, 0.0), ball_radial, source)
+			BallLike.redirect(ball, maxf(ball_kick_speed, 0.0), ball_radial, source)
 
 		if field != null:
 			var visual := SkillAreaVisual.new()
@@ -133,6 +134,21 @@ func _explode() -> void:
 			visual.global_position = blast_center
 
 	_consume()
+
+
+## 反射力场判定力场范围时附加的投射物半径。
+func get_reflect_radius() -> float:
+	return maxf(radius, 1.0)
+
+
+## 被反射力场反弹（D-250）：沿原路反向、改为新施放者的投射物，并重置已飞行距离。
+func reflect_projectile(new_owner: Unit) -> void:
+	if _consumed or new_owner == null or not is_instance_valid(new_owner):
+		return
+	owner_unit = new_owner
+	source_slot = -1
+	direction = -direction if not direction.is_zero_approx() else Vector2.RIGHT
+	_travelled = 0.0
 
 
 func _consume() -> void:

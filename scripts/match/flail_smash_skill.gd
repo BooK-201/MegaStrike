@@ -1,24 +1,25 @@
 class_name FlailSmashSkill
 extends Skill
 
-## 摆锤击：短暂前摇后，在指定方向上的固定距离处生成圆形重攻击范围，
+## 摆锤击：短暂前摇后，在指定方向上生成圆形重攻击范围，
 ## 并由一条连接角色与圆形的细长条覆盖两者之间的路径。
 ## 圆形按定向重攻击结算（角色、炮台与球的受击方向统一为施放时指定的方向）；
 ## 长条是轻攻击，只造成低伤害；目标有生命值时不击退，没有生命值（含这一下打到 0）时才击退。
 ## 长条命中球时只给较低的球速。
 ## 同时落在圆形与长条内的目标只按圆形结算一次。
+## 带“近战”词条：圆形距离、圆形半径与长条宽度都随施放者体型半径缩放。
 
 @export_group("摆锤击")
 ## 前摇时长，单位：秒；期间角色站定且无法行动。
 @export var windup_time: float = 0.3
-## 圆形范围中心距自身的距离，单位：像素。
-@export var offset_distance: float = 70.0
-## 圆形范围半径，单位：像素。
-@export var radius: float = 15.0
+## 圆形范围中心距自身的距离相对施放者体型半径的倍率。
+@export var offset_multiplier: float = 6.4
+## 圆形范围半径相对施放者体型半径的倍率。
+@export var radius_multiplier: float = 1.44
 ## 命中生效后范围覆盖层继续显示的时长，单位：秒。
 @export var hit_visual_duration: float = 0.14
-## 连接角色与圆形的长条宽度，单位：像素；长条从角色中心沿指定方向延伸到圆形中心。
-@export var strip_width: float = 8.0
+## 连接角色与圆形的长条宽度相对施放者体型半径的倍率；长条从角色中心沿指定方向延伸到圆形中心。
+@export var strip_width_multiplier: float = 0.8
 
 
 func _init() -> void:
@@ -40,21 +41,43 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 		return false
 
 	unit.start_skill_cooldown(slot, cooldown)
-	_spawn_range_visual(unit, slot, token, attack_direction)
-	_resolve_after_windup(unit, token, attack_direction)
+	var body_radius := unit.get_body_radius()
+	var attack_offset := get_offset(body_radius)
+	var hit_radius := get_hit_radius(body_radius)
+	var strip_width := get_strip_width(body_radius)
+	_spawn_range_visual(unit, slot, token, attack_direction, attack_offset, hit_radius, strip_width)
+	_resolve_after_windup(unit, token, attack_direction, attack_offset, hit_radius, strip_width)
 	return true
 
 
+## 圆形中心距施放者的距离 = 施放者体型半径 × 体型距离倍率；供运行时、预览与 AI 共用。
+func get_offset(body_radius: float) -> float:
+	return maxf(body_radius, 0.0) * maxf(offset_multiplier, 0.0)
+
+
+## 圆形范围半径 = 施放者体型半径 × 体型半径倍率；供运行时、预览与 AI 共用。
+func get_hit_radius(body_radius: float) -> float:
+	return maxf(body_radius, 0.0) * maxf(radius_multiplier, 0.0)
+
+
+## 连接长条宽度 = 施放者体型半径 × 体型宽度倍率；供运行时与预览共用。
+func get_strip_width(body_radius: float) -> float:
+	return maxf(body_radius, 0.0) * maxf(strip_width_multiplier, 0.0)
+
+
 ## 生成挂在施放者身上的前摇复合范围与方向指示；圆形与长条按同一方向绘制并随角色移动，视觉与判定一致。
-func _spawn_range_visual(unit: Unit, slot: int, token: int, attack_direction: Vector2) -> void:
+func _spawn_range_visual(
+	unit: Unit, slot: int, token: int, attack_direction: Vector2,
+	attack_offset: float, hit_radius: float, strip_width: float
+) -> void:
 	var visual := SkillTelegraphVisual.new()
 	visual.owner_unit = unit
 	visual.source_slot = slot
 	visual.caster = unit
 	visual.action_token = token
 	visual.shape = SkillTelegraphVisual.Shape.FLAIL
-	visual.offset_distance = maxf(offset_distance, 0.0)
-	visual.radius = maxf(radius, 0.0)
+	visual.offset_distance = maxf(attack_offset, 0.0)
+	visual.radius = maxf(hit_radius, 0.0)
 	visual.strip_width = maxf(strip_width, 0.0)
 	visual.windup_time = maxf(windup_time, 0.0)
 	visual.impact_duration = maxf(hit_visual_duration, 0.0)
@@ -64,7 +87,10 @@ func _spawn_range_visual(unit: Unit, slot: int, token: int, attack_direction: Ve
 
 
 ## 等待前摇结束；行动锁被打断或重新开球取消时不结算。
-func _resolve_after_windup(unit: Unit, token: int, attack_direction: Vector2) -> void:
+func _resolve_after_windup(
+	unit: Unit, token: int, attack_direction: Vector2,
+	attack_offset: float, hit_radius: float, strip_width: float
+) -> void:
 	var tree := unit.get_tree()
 	if tree == null:
 		return
@@ -77,12 +103,12 @@ func _resolve_after_windup(unit: Unit, token: int, attack_direction: Vector2) ->
 	var skill_knockback := maxf(get_knockback_speed(unit), 0.0)
 	var skill_ball_speed := maxf(get_ball_kick_speed(unit), 0.0)
 	SkillArea.apply_directional_flail(
-		unit, unit.global_position, attack_direction, maxf(offset_distance, 0.0), maxf(radius, 0.0),
+		unit, unit.global_position, attack_direction, maxf(attack_offset, 0.0), maxf(hit_radius, 0.0),
 		maxf(strip_width, 0.0), skill_damage, skill_knockback, skill_ball_speed,
 		skill_damage, skill_knockback, skill_ball_speed)
 
 
 ## 圆形范围中心；与预览、AI 预估共用。
-func get_hit_center(origin: Vector2, direction: Vector2) -> Vector2:
+func get_hit_center(origin: Vector2, direction: Vector2, body_radius: float) -> Vector2:
 	var resolved := direction.normalized() if not direction.is_zero_approx() else Vector2.RIGHT
-	return origin + resolved * maxf(offset_distance, 0.0)
+	return origin + resolved * get_offset(body_radius)

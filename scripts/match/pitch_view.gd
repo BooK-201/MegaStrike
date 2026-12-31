@@ -3444,6 +3444,10 @@ func _create_projectile_visual(state: Dictionary) -> Dictionary:
 			var dot := _make_mesh_instance(_unit_sphere_mesh, material)
 			root.add_child(dot)
 			arc_dots.append(dot)
+	var shadow := _make_mesh_instance(_unit_disc_mesh, _shadow_material)
+	shadow.name = "Shadow"
+	shadow.position = Vector3(0.0, SHADOW_DECAL_Y, 0.0)
+	root.add_child(shadow)
 	return {
 		"root": root,
 		"pool_key": StringName("projectile:" + kind),
@@ -3461,6 +3465,7 @@ func _create_projectile_visual(state: Dictionary) -> Dictionary:
 		"highlight_material": highlight_material,
 		"arc_segments": arc_segments,
 		"arc_dots": arc_dots,
+		"shadow": shadow,
 	}
 
 
@@ -3468,7 +3473,15 @@ func _update_projectile_visual(projectile: Node2D, entry: Dictionary) -> void:
 	var state: Dictionary = projectile.get_perspective_visual_state()
 	var root := entry["root"] as Node3D
 	root.visible = projectile.visible and bool(state.get("body_visible", true))
-	root.position = plane_to_ground(projectile.global_position)
+	var root_position := plane_to_ground(projectile.global_position)
+	# 投掷类 3D 圆球（D-257）：按飞行进度叠加抛物线视觉高度，只改 3D 表现，不写回逻辑位置。
+	var arc_height := maxf(float(state.get("arc_height", 0.0)), 0.0) * logic_to_world_scale
+	var arc_offset := 0.0
+	if arc_height > 0.0 and state.has("flight_progress"):
+		var flight_progress := clampf(float(state.get("flight_progress", 0.0)), 0.0, 1.0)
+		arc_offset = arc_height * 4.0 * flight_progress * (1.0 - flight_progress)
+		root_position.y += arc_offset
+	root.position = root_position
 	var direction: Vector2 = state.get("direction", Vector2.RIGHT)
 	var kind := String(entry["kind"])
 	if kind == "boomerang":
@@ -3486,6 +3499,13 @@ func _update_projectile_visual(projectile: Node2D, entry: Dictionary) -> void:
 	else:
 		_set_material_color(entry["body_material"] as StandardMaterial3D, state["body_color"])
 	var radius := maxf(float(state.get("radius", 1.0)), 0.0) * logic_to_world_scale
+	var shadow := entry.get("shadow") as MeshInstance3D
+	if shadow != null:
+		# 投掷物地面影子（D-260）：留在逻辑位置的地面投影处，不随抛物线抬升。
+		shadow.visible = root.visible and kind == "orb" and state.has("flight_progress") and radius > 0.0
+		shadow.position = Vector3(0.0, SHADOW_DECAL_Y - arc_offset, 0.0)
+		var shadow_scale := radius * SHADOW_DISC_RADIUS_SCALE
+		shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
 	var body_top := radius * 2.0
 	if kind == "boomerang":
 		var ring_y := radius * 0.35
@@ -3706,7 +3726,7 @@ func _update_preview_visual(preview: SkillSpringJumpPreview, entry: Dictionary) 
 		root.visible = false
 		return
 	root.visible = true
-	var color: Color = owner_unit.get_body_color()
+	var color: Color = SkillSpringJumpPreview.PREVIEW_COLOR
 	var fill_color := Color(color, SkillSpringJumpPreview.PREVIEW_FILL_ALPHA)
 	var outline_color := Color(color.lightened(0.35), SkillSpringJumpPreview.PREVIEW_LINE_ALPHA)
 	var target_color := Color(outline_color, PREVIEW_TARGET_ALPHA)

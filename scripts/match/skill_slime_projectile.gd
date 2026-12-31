@@ -31,6 +31,7 @@ var _consumed := false
 
 func _ready() -> void:
 	add_to_group(EFFECT_GROUP_NAME)
+	add_to_group(Skill.REFLECTABLE_PROJECTILE_GROUP)
 	var circle := collision_shape.shape.duplicate() as CircleShape2D
 	if circle != null:
 		circle.radius = maxf(projectile_radius, 1.0)
@@ -53,6 +54,10 @@ func _on_body_entered(body: Node) -> void:
 		return
 	if body is Unit:
 		var target := body as Unit
+		if target.is_frozen_state():
+			BallLike.redirect(target, maxf(ball_kick_speed, 0.0), direction, owner_unit)
+			_consume(true)
+			return
 		if (
 			owner_unit != null
 			and target.team != owner_unit.team
@@ -111,6 +116,22 @@ func _spawn_summon() -> void:
 
 	SlimeSummonFactory.spawn(
 		field, owner_unit, source_slot, team, body_color, global_position, summon_profile)
+
+
+## 反射力场判定力场范围时附加的投射物半径。
+func get_reflect_radius() -> float:
+	return maxf(projectile_radius, 1.0)
+
+
+## 被反射力场反弹（D-250）：沿原路反向、改为新施放者的队伍与投射物，并重置已飞行距离。
+func reflect_projectile(new_owner: Unit) -> void:
+	if _consumed or new_owner == null or not is_instance_valid(new_owner):
+		return
+	owner_unit = new_owner
+	team = new_owner.team
+	source_slot = -1
+	direction = -direction if not direction.is_zero_approx() else Vector2.RIGHT
+	_travelled = 0.0
 
 
 ## 由球场在重新开球或替换来源技能栏位时调用：立即停止并消失。

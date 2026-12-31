@@ -3,7 +3,7 @@
 > 本文件是 **match 模块新增技能与配套 AI 的作业流程卡（操作清单）**，不是机制设计文档。
 > 机制以 [design_decisions.md](design_decisions.md) 的 `CONFIRMED` 决策为准，协作规矩以 [../AGENTS.md](../AGENTS.md) 与 [../project_rules.md](../project_rules.md) 为准；冲突时停止，不自行临时处理。
 > **授权前提**：本卡只说明怎么做；新增/修改任何 `.gd`、`.tscn`、`.tres` 仍需用户当轮明确说“开始实现/加技能”。
-> 最后核对时点：D-236（技能参数中文名由脚本 `PARAM_LABELS` 提供）、D-235（球高速指数减速与试验场球速参数）、D-234（滚木：按住蓄力 + 滚动体）、D-231（震荡附魔与事件驱动球状态）、D-230（星坠）、D-229（AI 性格五轴与复合贡献向量）、2026-12-28 压测口径与 AI 热路径优化方法、2026-12-29 流程复盘（请求预算、开工输入分级、接口速查、验证口径、文档锚点）；技能表 40 个技能；行号会漂移，**一律先 grep 锚点再读行段**，不要依赖固定行号。
+> 最后核对时点：D-258（近战词条攻击范围随体型；光之刃长度、超新星半径与位移长度除外）、D-257（投掷类 3D 球体与抛物线表现、移除 2D 投掷本体）、D-256（吞噬：瞄准冲刺预览、按被吞敌人攻击力固定掉血、吞敌最短吐出时间、成功吞噬不打断冲刺）、D-255（吞噬：前摇冲刺、包球与吞敌状态、共用史莱姆包裹配置）、D-254（替身术：交换位置与职责及持续换回）、D-253（投掷类技能透视实体圆球）、D-252（牵引光束普通攻击打断与首帧穿墙修复）、D-251（暴风雪：跟随自身的持续范围寒冷）、D-250（反射力场与可反射投射物接口）、D-249（追球冲刺）、D-248（引力井）、D-247（棉花炸弹与新词条“投掷”）、D-245（牵引光束与新词条“偏移”、`BallLike` 偏移接口）、D-236（技能参数中文名由脚本 `PARAM_LABELS` 提供）、D-235（球高速指数减速与试验场球速参数）、D-234（滚木：按住蓄力 + 滚动体）、D-231（震荡附魔与事件驱动球状态）、D-230（星坠）、D-229（AI 性格五轴与复合贡献向量）、2026-12-28 压测口径与 AI 热路径优化方法、2026-12-29 流程复盘（请求预算、开工输入分级、接口速查、验证口径、文档锚点）；技能表 48 个技能；行号会漂移，**一律先 grep 锚点再读行段**，不要依赖固定行号。
 > **请求预算见第 7 节**：一个新技能的目标是 10 轮请求以内；接口签名查 4.10，不要为此去读控制器与单位脚本。
 
 ## 1. 开工输入（机制与词条缺项先问，其余按默认并列入交付说明）
@@ -23,6 +23,7 @@
 
 - 用户当轮给出的是新机制而没有决策编号时，按 `project_rules.md` 第 8 节“正式决策变更 → 先记录再改”，**开工前**先在决策表追加编号再实现；决策只写用户给出的机制，其余实现口径注明不属于确认范围（样板 D-188、D-230）。
 - 词条以用户给出的为准，不要按“独立飞行的攻击体”自行推断“投射物”：用户说明投射物会被屏障阻挡，而无视屏障的穿透技能不算（先例：星坠，D-230，只带“穿透、重攻击”）。
+- 近战词条特点（D-258）：带“近战”词条的新技能，其攻击范围尺寸（矩形长宽、扇形半径、圆形半径等）应按施放者体型半径换算，并在运行时、预览与 AI 评估中共用同一份换算；位移长度不随体型缩放（先例：飞踢冲刺距离、弹簧跳跃单跳距离）；如遇特别注明（如光之刃长度、超新星半径）按其固定口径处理。
 
 **机制细节清单**（提示词没覆盖、又会影响玩法的项，逐项核对）：
 
@@ -89,6 +90,7 @@ git show 797b65e -- scripts/match/butterfly_dance_skill.gd scripts/match/ai/ai_b
 
 - 入表顺序：先写完新脚本并跑一次 `--import` 生成 `.uid`，再写技能表的 `ext_resource`（见 4.3 与第 5 节）。
 - `skill_lab.gd` 已 `preload` 共享 `skill_table.tres`；只要第 3 步入表，技能试验场即可选到，不必为试验场改代码。
+- 带“投射物”词条的新投射物运行时要在 `_ready()` 加入 `Skill.REFLECTABLE_PROJECTILE_GROUP`，并实现 `get_reflect_radius()` 与 `reflect_projectile(new_owner)`，否则反射力场与 AI 投射物快照看不到它（D-250）。
 - 评估器由 `AiController._init()` 遍历数组自动 `new()` + `bind()`；**普通技能不要加** `_missile_evaluator` 那样的 const/专用字段，那是每帧特殊调用的历史特例（grep `MISSILE_EVALUATOR_SCRIPT` 可见）。
 - `_evaluate_skills()` 每帧遍历全部评估器并调用 `evaluate()`，没有“是否装备”的统一守门；**未装备本技能必须由评估器自己处理**（见 4.4 骨架）。
 
@@ -147,6 +149,7 @@ func activate(caster: Node2D, slot: int, direction: Vector2) -> bool:
 
 - 投射物、召唤物、持续区域参考第 2 节对应样板；碰撞层、分组、伤害结算沿用同类，不新造通道。
 - 效果节点约定：加入 `skill_effects` 组，带 `owner_unit`、`source_slot` 与 `dismiss()`；重新开球、试验场复位与 `Unit.replace_skill_slot()` 靠这三样清理（样板 `skill_bat_swarm.gd`）。
+- 需要改变所属单位位移、碰撞、显隐或体型的持续状态，可写单位级运行时（样板 `devour_runtime.gd`：在 `Unit._init()` 绑定、`_physics_process()` 推进、`reset_state()`/`_exit_tree()`/`replace_skill_slot()` 清理，并在受击与生命归零钩子里处理打断）；对应 AI 快照状态按需加入 `WorldView.UnitSnapshot`（先例 `devour_busy`）。
 - 命中判定：常规飞行体用 `Area2D` + 碰撞掩码；需要无视地形与屏障时，掩码不含墙壁与屏障层，或者直接用几何判定。形状特殊（非矩形、圆形）或每帧变形的判定，优先写成静态几何函数，让运行时与 AI 评估器共用（先例 `SkillStarFall.circle_intersects_arc()`）。目标可能在两帧之间穿过较薄的判定区：每帧按“上一帧位置到当前位置”的扫掠区间结算。
 - 本体显示的默认做法（即 4.9 所说的“既有 2D 绘制”）：节点里调用 `PitchDraw.register(self)`，在 `_draw()` 中用 `PitchDraw.circle / arc / rect / line / dashed_line / colored_polygon / polyline / set_transform` 绘制；透视反馈覆盖层会把这些图形重录并投影到地面，普通 2D 与透视视角都能看到（样板 `skill_heal_pulse.gd`、`skill_star_fall.gd`）。带 `get_perspective_visual_state()` 的节点才会由 `PitchView` 生成 3D 占位，属于第 3 节第 9 项。
 - 纯代码能生成的视觉优先复用 `SkillTelegraphVisual`、`SkillAreaVisual` 与既有 `skill_*` 运行时；确需新场景才建 `scenes/match/skill_<id>.tscn`，并遵守“脚本/场景镜像目录”。
@@ -284,6 +287,8 @@ func has_skill(self_state: WorldView.UnitSnapshot) -> bool:
 
 新技能默认只接逻辑与既有地面绘制（D-188、D-189 批次与星坠 D-230 都是这个口径，显示做法见 4.2）。投射物/召唤物的只读 3D 占位映射与完整迁移属 `docs/match.md` 第 14 节范围，需用户另行授权；3D 表现不得反向驱动物理或玩法。
 
+- “投掷”词条技能的默认透视视觉（D-253、D-257、D-260）：3D 实体圆球（`kind = "orb"`，半径按技能）+ 各技能独立的 `@export throw_height`（只影响视觉的抛物线峰值高度，须登记 `PARAM_LABELS`），运行时 `get_perspective_visual_state()` 返回 `flight_progress` 与 `arc_height = throw_height`；`PitchView` 会在地面逻辑位置自动显示半透明黑色影子（不随抛物线抬升）。新投掷技能默认按此接入。
+
 ### 4.10 接口速查（核对时点同文首；与代码不一致时以代码为准，并回填本卡）
 
 评估器一侧（`ai` 是所属的 `AiController`，只读 `WorldView` 快照）：
@@ -303,7 +308,7 @@ func has_skill(self_state: WorldView.UnitSnapshot) -> bool:
 | `ai.get_personality_weighted_value(purpose, skill_name, value, contributions = [])` | `float` | 评估器内部给同类候选排序 |
 | `AiController.SKILL_MIN_ADVANTAGE` | 常量 | 默认收益门槛 |
 
-- 快照字段（只读）：`world.units`（每个元素是 `UnitSnapshot`，常用 `position`、`velocity`、`body_radius`、`team`、`unit`、`invulnerable`、`health`、`max_health`、`stunned`）；`world.ball_position`、`ball_velocity`、`ball_radius`、`ball_attack_protected`；`world.predict_ball_position(time, velocity_scale = 1.0)`（帧内缓存）；`world.prediction_horizon`；`world.evaluator_cache`；`self_state.skills`、`position`、`body_radius`、`unit`。
+- 快照字段（只读）：`world.units`（每个元素是 `UnitSnapshot`，常用 `position`、`velocity`、`body_radius`、`team`、`unit`、`invulnerable`、`health`、`max_health`、`stunned`）；`world.ball_position`、`ball_velocity`、`ball_radius`、`ball_attack_protected`；`world.predict_ball_position(time, velocity_scale = 1.0)`（帧内缓存）；`world.prediction_horizon`；`world.evaluator_cache`；`self_state.skills`、`position`、`body_radius`、`unit`、`role`、`devour_busy`。
 - `ActualBallContact.make(expected, confidence, point, out_direction, out_speed, kind, source, value_counted = false, purpose = "")`：`Kind` 用 `PRIMARY`（主要目的就是处理球）或 `INCIDENTAL`（附带击球），`Source` 用 `DIRECT_PATH` 或 `AREA_SWEEP`。附带击球即使没有球路收益也要登记，供控制器做自家球门风险判断。
 
 运行时一侧：
@@ -319,7 +324,10 @@ func has_skill(self_state: WorldView.UnitSnapshot) -> bool:
 | `Ball.redirect(speed, direction, attacker = null, normal_strike = false)`、`get_radius()`、`velocity` | 击球；球被召唤物包裹控制时自动无效；普通击球传 `normal_strike = true` 才触发球状态，技能击球保持默认 false |
 | `Ball.add_status(status)`、`get_status(id)`、`clear_statuses()`、`get_shock_stack_count()`、`notify_owner_slot_replaced(owner_unit, slot)`、`get_last_attacker()` | 事件驱动的球状态登记：`BallStatus` 子类只在 `on_normal_struck()` / `on_wall_bounce()` / `on_owner_slot_replaced()` / `on_reset()` 被调用，不逐帧轮询（样板 `shock_status.gd`） |
 | `ShockStatus.resolve_shock(ball, radius, damage, knockback_speed, attacker_team, source, visual_duration = 0.0, visual_owner = null, visual_slot = -1)` | 以球心结算一次不作用于球自身的重攻击冲击，攻击不属于 `attacker_team` 的角色与炮台 |
+| `BallLike.collect(tree)`、`BallLike.get_radius(target)`、`BallLike.get_velocity(target)`、`BallLike.add_velocity(target, delta_velocity)`、`BallLike.redirect(target, speed, direction, attacker, normal_strike)` | 球类目标统一入口：实际球体 `Ball` 与冰冻角色统一按球处理；`add_velocity()` 供偏移等持续效果逐帧累加速度（D-244、D-245） |
 | `Unit.GROUP_NAME`、`SkillTurret.GROUP_NAME`、`Ball.GROUP_NAME` | 几何判定时遍历用的分组 |
+| `unit.is_devour_busy()` / `begin_devour_hold(holder)` / `end_devour_hold(holder)` / `is_devour_held()` | 吞噬冲刺或吞入状态的查询；被吞状态进入（隐藏、关闭碰撞、不可行动与受伤）与解除 |
+| `unit.clear_motion_for_swap()`、`pitch.get_unit_role(unit)` / `swap_unit_roles(a, b)` / `set_unit_role(unit, role)` / `set_unit_home(unit, home)` | 位置交换前清理运动；单位职责与职责基准站位的查询、交换与恢复（同步 AI 控制器） |
 
 ## 5. 验证（先自查，再尽量一轮跑完；headless 只读，不弹窗、不开编辑器）
 
@@ -379,7 +387,7 @@ grep -n "<当前技能数>个\|其余<当前技能数减一>个\|skill_authoring
    - **第 0 节 当前实现**：在最新批次的 bullet 之后加一条。
    - **3.5.2 技能**：技能名单行追加技能名；“技能词条”归属行补充新技能的词条；在 `### 3.5.3` 之前加一条详述 bullet，写清判定形状、冷却时机、打断处理、结束与清理，长条目拆短行；参数表加新技能的参数行与查询方法行。
    - **表现与清理**：“技能预览”行加一句预览形状（有专属预览时）；“调试切换”行的技能表顺序加上技能名；“重置范围”行加上新效果的清理（有运行时效果时）。
-   - **第 7 节 AI**：在 `## 8. 得分与重置` 之前，按 `grep -n '^### 7\.'` 得到的最大编号顺延追加（当前最大为 `7.38`，下一个用 `7.39`）；不要插进作者工具小节 `7.34`、`7.35` 中间，也不要顺手重编号既有小节（主题路由按编号引用）。内容写评估器文件、候选锚点、收益口径、性格贡献向量口径（若用）、成本模型、压测次均/最大/帧均贡献与决策号。
+   - **第 7 节 AI**：在 `## 8. 得分与重置` 之前，按 `grep -n '^### 7\.'` 得到的最大编号顺延追加（当前最大为 `7.39`，下一个用 `7.40`）；不要插进作者工具小节 `7.34`、`7.35` 中间，也不要顺手重编号既有小节（主题路由按编号引用）。内容写评估器文件、候选锚点、收益口径、性格贡献向量口径（若用）、成本模型、压测次均/最大/帧均贡献与决策号。
 3. `project_index.md`：第 1 节 match 摘要行的技能数加一，并追加短语与决策号；第 2 节目录树加上新的技能脚本、运行时脚本，并更新评估器计数；第 5 节主题路由里“AI 如何使用技能”的小节范围与本卡行的内容描述保持最新。
 4. `docs/history.md`：出现可复用教训时追加到教训节，不是每次必写。
 5. 本卡：注册点、锚点、样板或接口有变化时，更新本卡与文首的核对时点。

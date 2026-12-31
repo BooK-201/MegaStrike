@@ -54,7 +54,7 @@ func has_melee_skill(self_state: WorldView.UnitSnapshot) -> bool:
 func _choose_hammer_swing_option(
 	world: WorldView, self_state: WorldView.UnitSnapshot, swing: HammerSwingSkill
 ) -> Dictionary:
-	var reach := maxf(swing.reach, 0.0)
+	var reach := swing.get_reach(self_state.body_radius)
 	var half_angle := swing.get_half_angle()
 	if reach <= 0.0 or half_angle <= 0.0:
 		return {"reason_code": "no_range", "reason_text": "重锤挥击没有有效范围"}

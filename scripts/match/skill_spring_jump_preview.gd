@@ -3,13 +3,15 @@ extends Node2D
 
 ## 弹簧跳跃的玩家跳跃预览：只用于玩家本人操控的角色（Player 且 input_enabled）。
 ## 显示下一跳的落点范围——以当前这一跳的落点（origin_position）为圆心的最大距离圈、
-## 按此刻鼠标实时计算的下一落点轨迹与落地轻攻击范围（含落点伤害范围）。
+## 按此刻鼠标实时计算的下一落点与落地轻攻击范围（含落点伤害范围）；不绘制轨迹虚线（D-242）。
 ## 其他施放者不会使用本预览，改由 SkillSpringJumpDamageTelegraph 只显示落点伤害范围。
 ## 只作表现，不参与判定；本次跳跃落地、整条连跳结束或重新开球时清理。
 
 const EFFECT_GROUP_NAME: StringName = &"skill_effects"
 ## 连跳预览专用分组：每次起跳替换同一单位同一栏位的旧预览。
 const GROUP_NAME: StringName = &"spring_jump_previews"
+## 玩家预览统一使用我方蓝色（D-242）。
+const PREVIEW_COLOR := SkillTelegraphVisual.OWN_RANGE_COLOR
 const PREVIEW_FILL_ALPHA := 0.16
 const PREVIEW_LINE_ALPHA := 0.8
 
@@ -84,12 +86,11 @@ func _update_landing() -> void:
 func _draw() -> void:
 	if owner_unit == null or not is_instance_valid(owner_unit) or hop_range <= 0.0:
 		return
-	var color := owner_unit.get_body_color()
+	var color := PREVIEW_COLOR
 	var fill := Color(color, PREVIEW_FILL_ALPHA)
 	var outline := Color(color.lightened(0.35), PREVIEW_LINE_ALPHA)
 	var landing := landing_position - origin_position
 	draw_arc(Vector2.ZERO, hop_range, 0.0, TAU, 48, Color(outline, 0.55), 1.5, true)
-	draw_dashed_line(Vector2.ZERO, landing, outline, 1.6, 8.0, true)
 	draw_circle(landing, maxf(attack_radius, 1.0), fill)
 	draw_arc(landing, maxf(attack_radius, 1.0), 0.0, TAU, 40, outline, 1.8, true)
 	draw_circle(landing, maxf(owner_unit.get_body_radius(), 3.0), Color(outline, 0.55))

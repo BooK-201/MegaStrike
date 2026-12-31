@@ -19,7 +19,6 @@ var damage := 14.0
 var knockback_speed := 220.0
 var ball_kick_speed := 0.0
 var freeze_duration := 1.0
-var freeze_slow := 0.28
 var max_turn_radians_per_second := 2.4
 
 var _shots_left := 0
@@ -86,7 +85,6 @@ func _fire_spike() -> bool:
 	spike.knockback_speed = knockback_speed
 	spike.ball_kick_speed = ball_kick_speed
 	spike.freeze_duration = freeze_duration
-	spike.freeze_slow = freeze_slow
 	field.add_child(spike)
 	spike.global_position = owner_unit.global_position + direction * (owner_unit.get_body_radius() + radius + 2.0)
 	return true
